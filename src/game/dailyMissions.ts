@@ -38,7 +38,7 @@ export const DAILY_SWEEP_BONUS = {
   xp: 250,
 };
 
-export const COIMBATORE_CORRIDOR_KM_SCALE = 25;
+export const COIMBATORE_CORRIDOR_KM_SCALE = 1.6;
 
 export const DAILY_MISSION_POOL: DailyMissionDef[] = [
   {
@@ -211,8 +211,8 @@ export function isCoimbatoreCityRouteOrZone(
   );
   const cbtStopsCount = route.stops.filter((id) => cbtStopIds.has(id)).length;
   if (cbtStopsCount >= 2) return true;
-  // Also count driving inside Coimbatore metro / MTP corridor bounds
-  return busX >= -520 && busX <= -140 && busZ >= -290 && busZ <= 220;
+  // Also count driving inside Coimbatore metro / MTP corridor bounds (60x world scale)
+  return busX >= -31200 && busX <= -8400 && busZ >= -17400 && busZ <= 13200;
 }
 
 export function applyLiveDrivingToMissions(

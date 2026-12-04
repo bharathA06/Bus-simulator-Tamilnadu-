@@ -4,9 +4,13 @@ import {
   UPHOLSTERY_STYLES,
   WHEEL_STYLES,
 } from './constants';
+import { VehicleConditionState } from './gameStore';
 import {
   createBusSideLiveryTexture,
+  createDamageTextures,
   createLiveDashboardController,
+  createShopSignTexture,
+  createTerminalBoardTexture,
   LiveCockpitMetrics,
 } from './textures';
 
@@ -103,9 +107,11 @@ export function createCoimbatoreBus(
   ) => void;
   updateWheelTurn: (turnAngle: number, rollAngle: number) => void;
   setDoorOpen: (isOpen: boolean) => void;
-  updateWipers: (isRaining: boolean, time: number, intensity?: number) => void;
-  updateWetLook: (isWet: boolean) => void;
+  updateWipers: (isRaining: boolean, timeOrPhase: number, intensityOrUseDirect?: number | boolean) => void;
+  updateWetLook: (wetness: number | boolean) => void;
   setDirtLevel?: (dirtPct: number) => void;
+  setReflectionIntensity?: (mult: number) => void;
+  applyDamageVisuals?: (condition: VehicleConditionState) => void;
   updateDashboard?: (metrics: LiveCockpitMetrics) => void;
   setSignalStates?: (opts: {
     headlights: boolean;
@@ -116,6 +122,9 @@ export function createCoimbatoreBus(
     rightSignal: boolean;
     gear: string;
     gearShiftAnim?: number;
+    clutchPressed?: boolean;
+    throttle?: number;
+    rollTilt?: number;
     time: number;
   }) => void;
 } {
@@ -227,6 +236,48 @@ export function createCoimbatoreBus(
   rightDecal.rotation.y = Math.PI / 2;
   busGroup.add(rightDecal);
 
+  // Localized Visual Damage Decals (scratches/dents + shattered windshield layer)
+  const damageTexSet = createDamageTextures(anisotropy);
+  const physLeftPanelDamageMat = new THREE.MeshStandardMaterial({
+    map: damageTexSet.dentScratchMap,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    roughness: 0.72,
+  });
+  const physRightPanelDamageMat = physLeftPanelDamageMat.clone();
+  const frontDamageMat = physLeftPanelDamageMat.clone();
+  const rearDamageMat = physLeftPanelDamageMat.clone();
+
+  // +X is physical left (door side), -X is physical right (driver side)
+  const physLeftPanelDamageOverlay = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 1.1), physLeftPanelDamageMat);
+  physLeftPanelDamageOverlay.position.set(1.268, 1.22, 0);
+  physLeftPanelDamageOverlay.rotation.y = Math.PI / 2;
+  physLeftPanelDamageOverlay.visible = false;
+
+  const physRightPanelDamageOverlay = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 1.1), physRightPanelDamageMat);
+  physRightPanelDamageOverlay.position.set(-1.268, 1.22, 0);
+  physRightPanelDamageOverlay.rotation.y = -Math.PI / 2;
+  physRightPanelDamageOverlay.visible = false;
+
+  const frontDamageOverlay = new THREE.Mesh(new THREE.PlaneGeometry(2.38, 1.05), frontDamageMat);
+  frontDamageOverlay.position.set(0, 1.2, 4.905);
+  frontDamageOverlay.visible = false;
+
+  const rearDamageOverlay = new THREE.Mesh(new THREE.PlaneGeometry(2.38, 1.05), rearDamageMat);
+  rearDamageOverlay.position.set(0, 1.2, -4.775);
+  rearDamageOverlay.rotation.y = Math.PI;
+  rearDamageOverlay.visible = false;
+
+  busGroup.add(
+    physLeftPanelDamageOverlay,
+    physRightPanelDamageOverlay,
+    frontDamageOverlay,
+    rearDamageOverlay
+  );
+
   // Wheel arch rubber flares
   const archGeom = new THREE.TorusGeometry(0.66, 0.08, 8, 16, Math.PI);
   [
@@ -256,7 +307,7 @@ export function createCoimbatoreBus(
     busGroup.add(rp);
   });
 
-  // Rear bulkhead solid panel with rear glass window
+  // Rear bulkhead solid panel with rear glass window + rear chrome bumper
   const rearUpper = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.45, 0.15), bodyMaterial);
   rearUpper.position.set(0, 2.7, -4.68);
   busGroup.add(rearUpper);
@@ -264,6 +315,11 @@ export function createCoimbatoreBus(
   const rearLower = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.15, 0.15), bodyMaterial);
   rearLower.position.set(0, 1.2, -4.68);
   busGroup.add(rearLower);
+
+  const rearBumperMesh = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.28, 0.22), chromeMaterial);
+  rearBumperMesh.position.set(0, 0.58, -4.82);
+  rearBumperMesh.castShadow = true;
+  busGroup.add(rearBumperMesh);
 
   const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 0.06), glassMaterial);
   rearGlass.position.set(0, 2.22, -4.68);
@@ -281,12 +337,27 @@ export function createCoimbatoreBus(
   browMesh.rotation.x = 0.12;
   busGroup.add(browMesh);
 
-  // Sloped panoramic windshield glass + center split mullion
+  // Sloped panoramic windshield glass + center split mullion + crack overlay
   const windshieldMesh = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.12, 0.06), glassMaterial);
   windshieldMesh.position.set(0, 2.24, 4.74);
   windshieldMesh.rotation.x = -0.14;
   windshieldMesh.renderOrder = 3;
   busGroup.add(windshieldMesh);
+
+  const windshieldCrackMat = new THREE.MeshBasicMaterial({
+    map: damageTexSet.windshieldCrackTex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const windshieldCrackOverlay = new THREE.Mesh(new THREE.PlaneGeometry(2.24, 1.08), windshieldCrackMat);
+  windshieldCrackOverlay.position.set(0, 2.24, 4.778);
+  windshieldCrackOverlay.rotation.x = -0.14;
+  windshieldCrackOverlay.renderOrder = 4;
+  windshieldCrackOverlay.visible = false;
+  busGroup.add(windshieldCrackOverlay);
 
   const centerMullion = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.14, 0.08), blackTrimMaterial);
   centerMullion.position.set(0, 2.24, 4.75);
@@ -380,6 +451,43 @@ export function createCoimbatoreBus(
   }
   busGroup.add(rackGroup);
 
+  // Rooftop HVAC AC Condenser Pods (Express / Deluxe / SETC / Sleeper / Luxury)
+  const acPodsGroup = new THREE.Group();
+  const acShellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf8fafc,
+    roughness: 0.26,
+    metalness: 0.25,
+    clearcoat: 0.8,
+  });
+  const acVentMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
+  [-1.7, 0.85].forEach((podZ) => {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.28, 2.05), acShellMat);
+    pod.position.set(0, 3.24, podZ);
+    pod.castShadow = true;
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 1.55), acVentMat);
+    vent.position.set(0, 3.38, podZ);
+    acPodsGroup.add(pod, vent);
+  });
+  busGroup.add(acPodsGroup);
+
+  // Double-tier Sleeper Berth Window Framing & Privacy Curtains (for isSleeper coaches)
+  const sleeperFramingGroup = new THREE.Group();
+  const berthRailGeom = new THREE.BoxGeometry(0.06, 0.06, 8.75);
+  const leftBerthRail = new THREE.Mesh(berthRailGeom, bodyMaterial);
+  leftBerthRail.position.set(-1.21, 2.38, 0.05);
+  const rightBerthRail = new THREE.Mesh(berthRailGeom, bodyMaterial);
+  rightBerthRail.position.set(1.21, 2.38, 0.05);
+  const curtainMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.75 });
+  for (let cz = -3.8; cz <= 3.0; cz += 1.7) {
+    const cL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.42), curtainMat);
+    cL.position.set(-1.14, 2.52, cz);
+    const cR = cL.clone();
+    cR.position.x = 1.14;
+    sleeperFramingGroup.add(cL, cR);
+  }
+  sleeperFramingGroup.add(leftBerthRail, rightBerthRail);
+  busGroup.add(sleeperFramingGroup);
+
   // 7. Chrome Roof Air Horn Trumpets (4-Barrel Kovai Fanfare)
   const hornGroup = new THREE.Group();
   const trumpetTubeGeom = new THREE.CylinderGeometry(0.045, 0.13, 0.72, 12);
@@ -397,29 +505,32 @@ export function createCoimbatoreBus(
   bumperMesh.castShadow = true;
   busGroup.add(bumperMesh);
 
-  // Radiator Grille frame + 4 horizontal chrome slats
+  // Radiator Grille frame + 4 horizontal chrome slats grouped for impact deformation
+  const frontGrilleGroup = new THREE.Group();
+  frontGrilleGroup.position.set(0, 1.18, 4.88);
   const grilleBacking = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.48, 0.06), blackTrimMaterial);
-  grilleBacking.position.set(0, 1.18, 4.88);
-  busGroup.add(grilleBacking);
-  for (let gy = 1.02; gy <= 1.34; gy += 0.1) {
+  frontGrilleGroup.add(grilleBacking);
+  for (let gy = -0.16; gy <= 0.16; gy += 0.1) {
     const slat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 0.08), chromeMaterial);
-    slat.position.set(0, gy, 4.9);
-    busGroup.add(slat);
+    slat.position.set(0, gy, 0.02);
+    frontGrilleGroup.add(slat);
   }
+  busGroup.add(frontGrilleGroup);
 
-  // Headlight housings + dual glowing lenses
-  const headlampMat = new THREE.MeshStandardMaterial({
+  // Headlight housings + dual glowing lenses (individual materials so broken side turns dark)
+  const leftHeadlampMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xfffbeb,
     emissiveIntensity: 0.4,
     roughness: 0.1,
   });
+  const rightHeadlampMat = leftHeadlampMat.clone();
   const lampGeom = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 16);
   lampGeom.rotateX(Math.PI / 2);
 
-  const leftLamp = new THREE.Mesh(lampGeom, headlampMat);
+  const leftLamp = new THREE.Mesh(lampGeom, leftHeadlampMat);
   leftLamp.position.set(-0.96, 1.14, 4.9);
-  const rightLamp = new THREE.Mesh(lampGeom, headlampMat);
+  const rightLamp = new THREE.Mesh(lampGeom, rightHeadlampMat);
   rightLamp.position.set(0.96, 1.14, 4.9);
   busGroup.add(leftLamp, rightLamp);
 
@@ -427,7 +538,7 @@ export function createCoimbatoreBus(
   const beamGeom = new THREE.ConeGeometry(3.4, 22, 16, 1, true);
   beamGeom.translate(0, -11, 0);
   beamGeom.rotateX(-Math.PI / 2);
-  const beamMat = new THREE.MeshBasicMaterial({
+  const leftBeamMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
     transparent: true,
     opacity: 0.0,
@@ -435,10 +546,11 @@ export function createCoimbatoreBus(
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
-  const leftBeamMesh = new THREE.Mesh(beamGeom, beamMat);
+  const rightBeamMat = leftBeamMat.clone();
+  const leftBeamMesh = new THREE.Mesh(beamGeom, leftBeamMat);
   leftBeamMesh.position.set(-0.96, 1.14, 4.95);
   leftBeamMesh.rotation.x = 0.08;
-  const rightBeamMesh = new THREE.Mesh(beamGeom, beamMat);
+  const rightBeamMesh = new THREE.Mesh(beamGeom, rightBeamMat);
   rightBeamMesh.position.set(0.96, 1.14, 4.95);
   rightBeamMesh.rotation.x = 0.08;
   busGroup.add(leftBeamMesh, rightBeamMesh);
@@ -455,11 +567,12 @@ export function createCoimbatoreBus(
   busGroup.add(rightHeadlight, rightHeadlight.target);
 
   // Working Brake Lamps, Reverse Lamps & Amber Corner Turn Indicators
-  const tailLightMat = new THREE.MeshStandardMaterial({
+  const leftTailLightMat = new THREE.MeshStandardMaterial({
     color: 0x991b1b,
     emissive: 0xef4444,
     emissiveIntensity: 0.5,
   });
+  const rightTailLightMat = leftTailLightMat.clone();
   const reverseLightMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
     emissive: 0xffffff,
@@ -477,9 +590,9 @@ export function createCoimbatoreBus(
   });
 
   const tailGeom = new THREE.BoxGeometry(0.32, 0.16, 0.06);
-  const leftTail = new THREE.Mesh(tailGeom, tailLightMat);
+  const leftTail = new THREE.Mesh(tailGeom, leftTailLightMat);
   leftTail.position.set(-0.98, 1.05, -4.76);
-  const rightTail = new THREE.Mesh(tailGeom, tailLightMat);
+  const rightTail = new THREE.Mesh(tailGeom, rightTailLightMat);
   rightTail.position.set(0.98, 1.05, -4.76);
   busGroup.add(leftTail, rightTail);
 
@@ -622,6 +735,19 @@ export function createCoimbatoreBus(
   gearStickGroup.add(stickShaft, stickKnob);
   busGroup.add(gearStickGroup);
 
+  // Driver Footwell Pedals (Clutch, Service Brake, Accelerator)
+  const pedalGeom = new THREE.BoxGeometry(0.08, 0.14, 0.03);
+  const clutchPedal = new THREE.Mesh(pedalGeom, blackTrimMaterial);
+  clutchPedal.position.set(-0.80, 1.06, 4.02);
+  clutchPedal.rotation.x = -0.35;
+  const brakePedal = new THREE.Mesh(pedalGeom, blackTrimMaterial);
+  brakePedal.position.set(-0.66, 1.06, 4.02);
+  brakePedal.rotation.x = -0.35;
+  const accelPedal = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.03), chromeMaterial);
+  accelPedal.position.set(-0.52, 1.05, 4.02);
+  accelPedal.rotation.x = -0.4;
+  busGroup.add(clutchPedal, brakePedal, accelPedal);
+
   // Auspicious Tamil Nadu Marigold Flower Garland on Windshield
   const garlandGroup = new THREE.Group();
   const marigoldOrange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.7 });
@@ -662,6 +788,21 @@ export function createCoimbatoreBus(
   const rightRail = new THREE.Mesh(grabRailGeom, chromeMaterial);
   rightRail.position.set(0.55, 2.75, -0.8);
   busGroup.add(leftRail, rightRail);
+
+  // Driver bulkhead safety extinguisher & warm overhead ceiling light strip
+  const extBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.06, 0.34, 10),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 })
+  );
+  extBody.position.set(-1.05, 1.25, 3.62);
+  const ceilingStripMat = new THREE.MeshStandardMaterial({
+    color: 0xffedd5,
+    emissive: 0xfef3c7,
+    emissiveIntensity: 0.5,
+  });
+  const ceilingStrip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 6.8), ceilingStripMat);
+  ceilingStrip.position.set(0, 2.91, -0.5);
+  busGroup.add(extBody, ceilingStrip);
 
   // Cabin dome light
   const cabinLight = new THREE.PointLight(0xffedd5, 0.8, 8.5);
@@ -730,6 +871,33 @@ export function createCoimbatoreBus(
   busGroup.add(rlWheel, rrWheel);
   rearWheels.push(rlWheel, rrWheel);
 
+  // Multi-Axle Tag Wheels (for B11R Luxury Volvo class)
+  const tandemAxleGroup = new THREE.Group();
+  const tlWheel = createWheel(false);
+  tlWheel.position.set(-1.2, 0.55, -3.65);
+  const trWheel = createWheel(false);
+  trWheel.position.set(1.2, 0.55, -3.65);
+  const tagArchL = new THREE.Mesh(archGeom, blackTrimMaterial);
+  tagArchL.position.set(-1.24, 0.56, -3.65);
+  tagArchL.rotation.y = Math.PI / 2;
+  const tagArchR = new THREE.Mesh(archGeom, blackTrimMaterial);
+  tagArchR.position.set(1.24, 0.56, -3.65);
+  tagArchR.rotation.y = Math.PI / 2;
+  tandemAxleGroup.add(tlWheel, trWheel, tagArchL, tagArchR);
+  busGroup.add(tandemAxleGroup);
+  rearWheels.push(tlWheel, trWheel);
+
+  // Class-specific roof / sleeper / multi-axle visibility sync
+  const applyBusClassFeatures = (targetLivery: BusLivery) => {
+    const isOpenRoofClass =
+      targetLivery.id === 'tnstc_ordinary' || targetLivery.id === 'tnstc_mofussil';
+    rackGroup.visible = isOpenRoofClass;
+    acPodsGroup.visible = !isOpenRoofClass;
+    sleeperFramingGroup.visible = Boolean(targetLivery.isSleeper);
+    tandemAxleGroup.visible = targetLivery.id === 'private_luxury_volvo';
+  };
+  applyBusClassFeatures(livery);
+
   // Rubber Mudflaps behind rear wheels
   const flapGeom = new THREE.BoxGeometry(0.5, 0.42, 0.04);
   const leftFlap = new THREE.Mesh(flapGeom, blackTrimMaterial);
@@ -763,6 +931,13 @@ export function createCoimbatoreBus(
   shadowPlane.position.set(0, 0.025, 0);
   busGroup.add(shadowPlane);
 
+  let lastVisualSignature = `${livery.id}|${livery.bodyColorHex}|${livery.stripeColorHex}|${livery.defaultReg}|${livery.stripeColorHex}|${0x991b1b}`;
+  let leftHeadlightBroken = false;
+  let rightHeadlightBroken = false;
+  let leftTaillightBroken = false;
+  let rightTaillightBroken = false;
+  let doorJammedState = false;
+
   return {
     busGroup,
     frontWheels,
@@ -777,26 +952,46 @@ export function createCoimbatoreBus(
       const stripeHex = custom?.stripeColorHex ?? newL.stripeColorHex;
       const rimObj = WHEEL_STYLES.find((w) => w.id === custom?.wheelStyleId);
       const uphObj = UPHOLSTERY_STYLES.find((u) => u.id === custom?.upholsteryId);
+      const reg = custom?.registrationNumber || newL.defaultReg;
+      const rimHex = rimObj ? rimObj.hex : stripeHex;
+      const seatHex = uphObj ? uphObj.hex : 0x991b1b;
+
+      const sig = `${newL.id}|${bodyHex}|${stripeHex}|${reg}|${rimHex}|${seatHex}`;
+      if (sig === lastVisualSignature) return;
+      lastVisualSignature = sig;
 
       bodyMaterial.color.setHex(bodyHex);
       stripeMaterial.color.setHex(stripeHex);
-      rimMaterial.color.setHex(rimObj ? rimObj.hex : stripeHex);
-      if (uphObj) seatMat.color.setHex(uphObj.hex);
-      drawPlate(custom?.registrationNumber || newL.defaultReg);
+      roofMaterial.color.setHex(newL.roofColorHex);
+      rimMaterial.color.setHex(rimHex);
+      seatMat.color.setHex(seatHex);
+      applyBusClassFeatures(newL);
+      drawPlate(reg);
 
       const hexToCss = (h: number) => `#${h.toString(16).padStart(6, '0')}`;
       const newTexSet = createBusSideLiveryTexture(newL, anisotropy, {
         bodyHexStr: hexToCss(bodyHex),
         stripeHexStr: hexToCss(stripeHex),
-        registration: custom?.registrationNumber || newL.defaultReg,
+        registration: reg,
       });
+      const oldMap = liveryPlaneMat.map;
+      const oldBump = liveryPlaneMat.bumpMap;
       liveryPlaneMat.map = newTexSet.map;
       liveryPlaneMat.bumpMap = newTexSet.bumpMap;
       liveryPlaneMat.needsUpdate = true;
+      if (oldMap && oldMap !== newTexSet.map) oldMap.dispose();
+      if (oldBump && oldBump !== newTexSet.bumpMap && oldBump !== oldMap) oldBump.dispose();
+
+      const oldLed = ledMat.map;
+      const oldLedEmissive = ledMat.emissiveMap;
       const newLedTex = createLedBoardTexture(newL.ledTamil, newL.ledEnglish);
       ledMat.map = newLedTex;
       ledMat.emissiveMap = newLedTex;
       ledMat.needsUpdate = true;
+      if (oldLed && oldLed !== newLedTex) oldLed.dispose();
+      if (oldLedEmissive && oldLedEmissive !== oldLed && oldLedEmissive !== newLedTex) {
+        oldLedEmissive.dispose();
+      }
     },
     updateWheelTurn: (turnAngle: number, rollAngle: number) => {
       frontWheels.forEach((w) => {
@@ -811,13 +1006,27 @@ export function createCoimbatoreBus(
       steeringGroup.rotation.z = -turnAngle * 2.6;
     },
     setDoorOpen: (isOpen: boolean) => {
-      doorsGroup.position.x = isOpen ? 1.46 : 1.24;
-      doorsGroup.scale.z = isOpen ? 0.25 : 1.0;
+      if (doorJammedState) {
+        doorsGroup.position.x = isOpen ? 1.33 : 1.24;
+        doorsGroup.scale.z = isOpen ? 0.65 : 1.0;
+        doorsGroup.rotation.z = isOpen ? 0.08 : 0.03;
+      } else {
+        doorsGroup.position.x = isOpen ? 1.46 : 1.24;
+        doorsGroup.scale.z = isOpen ? 0.25 : 1.0;
+        doorsGroup.rotation.z = 0;
+      }
     },
-    updateWipers: (isRaining: boolean, time: number, intensity: number = 1.0) => {
+    updateWipers: (isRaining: boolean, timeOrPhase: number, intensityOrUseDirect: number | boolean = 1.0) => {
+      if (intensityOrUseDirect === true) {
+        const angle = -0.38 + Math.max(0, Math.min(1, timeOrPhase)) * 1.15;
+        leftWiperGroup.rotation.z = angle;
+        rightWiperGroup.rotation.z = angle;
+        return;
+      }
+      const intensity = typeof intensityOrUseDirect === 'number' ? intensityOrUseDirect : 1.0;
       if (isRaining) {
         const speed = intensity > 0.5 ? 9.5 : 5.8;
-        const sweep = (Math.sin(time * speed) + 1) * 0.5;
+        const sweep = (Math.sin(timeOrPhase * speed) + 1) * 0.5;
         const angle = -0.38 + sweep * 1.15;
         leftWiperGroup.rotation.z = angle;
         rightWiperGroup.rotation.z = angle;
@@ -826,17 +1035,101 @@ export function createCoimbatoreBus(
         rightWiperGroup.rotation.z += (-0.38 - rightWiperGroup.rotation.z) * 0.2;
       }
     },
-    updateWetLook: (isWet: boolean) => {
-      bodyMaterial.roughness = isWet ? 0.08 : 0.28;
-      bodyMaterial.clearcoatRoughness = isWet ? 0.04 : 0.14;
-      stripeMaterial.roughness = isWet ? 0.08 : 0.25;
-      liveryPlaneMat.roughness = isWet ? 0.08 : 0.25;
-      glassMaterial.roughness = isWet ? 0.02 : 0.05;
+    updateWetLook: (wetness: number | boolean) => {
+      const w = typeof wetness === 'boolean' ? (wetness ? 1 : 0) : Math.max(0, Math.min(1, wetness));
+      bodyMaterial.roughness = 0.28 - w * 0.2;
+      bodyMaterial.clearcoatRoughness = 0.14 - w * 0.11;
+      stripeMaterial.roughness = 0.25 - w * 0.17;
+      liveryPlaneMat.roughness = 0.25 - w * 0.17;
+      glassMaterial.roughness = 0.05 - w * 0.03;
     },
     setDirtLevel: (dirtPct: number) => {
       const norm = Math.max(0, Math.min(1, dirtPct / 100));
       bodyMaterial.clearcoat = 0.9 - norm * 0.65;
       liveryPlaneMat.roughness = 0.25 + norm * 0.55;
+    },
+    setReflectionIntensity: (mult: number) => {
+      const m = Math.max(0.1, Math.min(1.8, mult));
+      bodyMaterial.envMapIntensity = m;
+      stripeMaterial.envMapIntensity = m;
+      chromeMaterial.envMapIntensity = m * 1.15;
+      glassMaterial.envMapIntensity = m;
+    },
+    applyDamageVisuals: (condition: VehicleConditionState) => {
+      const z = condition.zones;
+      const frontDent = Math.max(0, Math.min(1, z.bumperFrontDent));
+      const grilleDent = Math.max(0, Math.min(1, z.grilleDamaged));
+      const rearDent = Math.max(0, Math.min(1, z.bumperRearDent));
+      const leftDent = Math.max(0, Math.min(1, z.leftBodyDent));
+      const rightDent = Math.max(0, Math.min(1, z.rightBodyDent));
+
+      // Front bumper push-in, drop & crooked twist
+      bumperMesh.position.set(0, 0.6 - frontDent * 0.12, 4.86 - frontDent * 0.16);
+      bumperMesh.rotation.z = frontDent * 0.06;
+      bumperMesh.rotation.x = frontDent * 0.08;
+
+      // Grille bend & push-in
+      frontGrilleGroup.position.set(0, 1.18 - grilleDent * 0.05, 4.88 - grilleDent * 0.1);
+      frontGrilleGroup.rotation.z = -grilleDent * 0.055;
+
+      // Rear bumper push-in & sag
+      rearBumperMesh.position.set(0, 0.58 - rearDent * 0.1, -4.82 + rearDent * 0.13);
+      rearBumperMesh.rotation.z = -rearDent * 0.05;
+
+      // Surface scratch & crease decals
+      physLeftPanelDamageOverlay.visible = leftDent > 0.04;
+      physLeftPanelDamageMat.opacity = Math.min(0.88, leftDent * 0.92);
+
+      physRightPanelDamageOverlay.visible = rightDent > 0.04;
+      physRightPanelDamageMat.opacity = Math.min(0.88, rightDent * 0.92);
+
+      frontDamageOverlay.visible = frontDent > 0.05;
+      frontDamageMat.opacity = Math.min(0.85, frontDent * 0.9);
+
+      rearDamageOverlay.visible = rearDent > 0.05;
+      rearDamageMat.opacity = Math.min(0.85, rearDent * 0.9);
+
+      // Laminated windshield cracks (levels 0..3)
+      windshieldCrackOverlay.visible = z.windshieldCracks > 0;
+      windshieldCrackMat.opacity =
+        z.windshieldCracks >= 3 ? 0.92 : z.windshieldCracks === 2 ? 0.7 : z.windshieldCracks === 1 ? 0.45 : 0;
+
+      // Side mirrors bend/droop on side or corner scrapes
+      if (z.leftMirrorDamaged) {
+        leftStalk.rotation.z = Math.PI / 1.8;
+        leftMirrorHead.position.set(-1.46, 2.08, 4.35);
+        leftMirrorHead.rotation.set(0.35, 0.25, 0.65);
+      } else {
+        leftStalk.rotation.z = Math.PI / 3;
+        leftMirrorHead.position.set(-1.58, 2.46, 4.48);
+        leftMirrorHead.rotation.set(0, 0, 0);
+      }
+      if (z.rightMirrorDamaged) {
+        rightStalk.rotation.z = -Math.PI / 1.8;
+        rightMirrorHead.position.set(1.46, 2.08, 4.35);
+        rightMirrorHead.rotation.set(0.35, -0.25, -0.65);
+      } else {
+        rightStalk.rotation.z = -Math.PI / 3;
+        rightMirrorHead.position.set(1.58, 2.46, 4.48);
+        rightMirrorHead.rotation.set(0, 0, 0);
+      }
+
+      leftHeadlightBroken = z.leftHeadlightBroken;
+      rightHeadlightBroken = z.rightHeadlightBroken;
+      leftTaillightBroken = z.leftTaillightBroken;
+      rightTaillightBroken = z.rightTaillightBroken;
+      doorJammedState = z.doorJammed;
+
+      leftLamp.visible = !leftHeadlightBroken;
+      rightLamp.visible = !rightHeadlightBroken;
+      if (leftHeadlightBroken) {
+        leftHeadlight.intensity = 0;
+        leftBeamMat.opacity = 0;
+      }
+      if (rightHeadlightBroken) {
+        rightHeadlight.intensity = 0;
+        rightBeamMat.opacity = 0;
+      }
     },
     updateDashboard: (metrics) => {
       liveDash.update(metrics);
@@ -850,11 +1143,21 @@ export function createCoimbatoreBus(
       rightSignal,
       gear,
       gearShiftAnim = 0,
+      clutchPressed = false,
+      throttle = 0,
+      rollTilt = 0,
       time,
     }) => {
-      headlampMat.emissiveIntensity = highBeam ? 3.8 : headlights ? 2.4 : 0.35;
-      beamMat.opacity = highBeam ? 0.26 : headlights ? 0.14 : 0.0;
-      tailLightMat.emissiveIntensity = braking ? 3.5 : headlights ? 1.1 : 0.3;
+      const hlIntensity = highBeam ? 3.8 : headlights ? 2.4 : 0.35;
+      const beamOp = highBeam ? 0.26 : headlights ? 0.14 : 0.0;
+      leftHeadlampMat.emissiveIntensity = leftHeadlightBroken ? 0 : hlIntensity;
+      rightHeadlampMat.emissiveIntensity = rightHeadlightBroken ? 0 : hlIntensity;
+      leftBeamMat.opacity = leftHeadlightBroken ? 0 : beamOp;
+      rightBeamMat.opacity = rightHeadlightBroken ? 0 : beamOp;
+
+      const tlIntensity = braking ? 3.5 : headlights ? 1.1 : 0.3;
+      leftTailLightMat.emissiveIntensity = leftTaillightBroken ? 0 : tlIntensity;
+      rightTailLightMat.emissiveIntensity = rightTaillightBroken ? 0 : tlIntensity;
       reverseLightMat.emissiveIntensity = reverse ? 2.8 : 0.0;
 
       const blink = Math.sin(time * 8.5) > 0;
@@ -878,6 +1181,12 @@ export function createCoimbatoreBus(
       if (isShifting) {
         shiftArmGroup.position.z = 3.72 + gearOffset * 0.35;
       }
+
+      // Footwell pedal travel & auspicious garland sway
+      clutchPedal.rotation.x = clutchPressed ? -0.72 : -0.35;
+      brakePedal.rotation.x = braking ? -0.7 : -0.35;
+      accelPedal.rotation.x = -0.4 - Math.max(0, throttle) * 0.34;
+      garlandGroup.rotation.z = rollTilt * 0.75 + Math.sin(time * 2.2) * 0.015;
     },
   };
 }
@@ -1066,11 +1375,34 @@ export function createBusShelter(nameTamil: string, nameEnglish: string): THREE.
     shelter.add(pillar);
   });
 
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.12, 3.8), roofMat);
-  roof.position.set(0, 3.32, -0.35);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.14, 3.9), roofMat);
+  roof.position.set(0, 3.34, -0.32);
   roof.rotation.x = 0.08;
   roof.castShadow = true;
   shelter.add(roof);
+
+  // Backlit Glass Route Map Display & Rear Screen
+  const backPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(9.2, 2.2, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 })
+  );
+  backPanel.position.set(0, 1.55, -1.55);
+  const routeGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2, 1.4, 0.12),
+    new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+    })
+  );
+  routeGlass.position.set(-3.1, 1.65, -1.48);
+  const safetyTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(10.4, 0.06, 0.35),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 })
+  );
+  safetyTrim.position.set(0, 0.29, 1.92);
+  shelter.add(backPanel, routeGlass, safetyTrim);
 
   // Illuminated Shelter Signboard
   const canvas = document.createElement('canvas');
@@ -1098,15 +1430,15 @@ export function createBusShelter(nameTamil: string, nameEnglish: string): THREE.
       map: signTex,
       emissive: 0xffffff,
       emissiveMap: signTex,
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.42,
     })
   );
-  signMesh.position.set(0, 3.3, 1.48);
+  signMesh.position.set(0, 3.32, 1.54);
   shelter.add(signMesh);
 
-  // Stainless Steel Seating Bench
-  const bench = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.48, 0.65), benchMat);
-  bench.position.set(0, 0.48, -1.15);
+  // Stainless Steel Seating Bench with dividers
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.48, 0.65), benchMat);
+  bench.position.set(0.6, 0.48, -1.1);
   shelter.add(bench);
 
   return shelter;
@@ -1227,33 +1559,78 @@ export function createRoadsideTree(isPalm: boolean = false): THREE.Group {
 }
 
 /**
- * 3D Animated Passenger Character
+ * 3D Animated Articulated Passenger Character (Commuter / Saree / Student / Vendor)
  */
-export function createPassengerCharacter(colorHex: number): THREE.Group {
+export function createPassengerCharacter(
+  colorHex: number,
+  style: 'commuter' | 'saree' | 'student' | 'vendor' = 'commuter'
+): THREE.Group {
   const passenger = new THREE.Group();
 
   const skinMat = new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.8 });
   const hairMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 });
   const clothMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.72 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), skinMat);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.155, 10, 10), skinMat);
   head.position.y = 1.62;
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.165, 10, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
-  hair.position.y = 1.63;
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+  hair.position.y = 1.635;
   passenger.add(head, hair);
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.16, 0.66, 10), clothMat);
-  torso.position.y = 1.18;
-  torso.castShadow = true;
-  passenger.add(torso);
+  if (style === 'saree') {
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), hairMat);
+    bun.position.set(0, 1.56, -0.15);
+    const blouse = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.34, 10), clothMat);
+    blouse.position.y = 1.3;
+    const drape = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.22, 0.84, 10), clothMat);
+    drape.position.y = 0.72;
+    const border = new THREE.Mesh(new THREE.CylinderGeometry(0.223, 0.225, 0.1, 10), accentMat);
+    border.position.y = 0.34;
+    const pallu = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.54, 0.28), accentMat);
+    pallu.position.set(-0.13, 1.24, 0);
+    pallu.rotation.z = 0.25;
+    passenger.add(bun, blouse, drape, border, pallu);
+  } else {
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.155, 0.62, 10), clothMat);
+    torso.position.y = 1.18;
+    torso.castShadow = true;
+    passenger.add(torso);
 
-  const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.82), darkMat);
-  leftLeg.position.set(-0.1, 0.41, 0);
-  const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.82), darkMat);
-  rightLeg.position.set(0.1, 0.41, 0);
+    if (style === 'student') {
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.14), darkMat);
+      bag.position.set(0, 1.18, -0.2);
+      passenger.add(bag);
+    } else if (style === 'vendor') {
+      const satchel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 0.24), accentMat);
+      satchel.position.set(0.22, 1.0, 0);
+      passenger.add(satchel);
+    }
+  }
+
+  // Pivoted arms at shoulders (y = 1.40) and legs at hips (y = 0.82) for walking/boarding swing
+  const armGeom = new THREE.CylinderGeometry(0.048, 0.042, 0.5, 8);
+  armGeom.translate(0, -0.22, 0);
+  const leftArm = new THREE.Mesh(armGeom, clothMat);
+  leftArm.position.set(-0.22, 1.4, 0);
+  const rightArm = new THREE.Mesh(armGeom, clothMat);
+  rightArm.position.set(0.22, 1.4, 0);
+  passenger.add(leftArm, rightArm);
+
+  const legGeom = new THREE.CylinderGeometry(0.068, 0.056, 0.78, 8);
+  legGeom.translate(0, -0.39, 0);
+  const leftLeg = new THREE.Mesh(legGeom, darkMat);
+  leftLeg.position.set(-0.095, 0.82, 0);
+  const rightLeg = new THREE.Mesh(legGeom, darkMat);
+  rightLeg.position.set(0.095, 0.82, 0);
+  if (style === 'saree') {
+    leftLeg.visible = false;
+    rightLeg.visible = false;
+  }
   passenger.add(leftLeg, rightLeg);
 
+  passenger.userData.limbs = { leftArm, rightArm, leftLeg, rightLeg };
   return passenger;
 }
 
@@ -1389,12 +1766,31 @@ export function createPetrolBunk(brandName: string = 'BHARAT PETROLEUM'): THREE.
   bunk.add(roof, trim);
 
   [-2.5, 2.5].forEach((px) => {
-    const island = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.24, 3.6), concreteMat);
+    const island = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 3.8), concreteMat);
     island.position.set(px, 0.24, 0);
-    const disp = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.65, 0.9), pumpMat);
-    disp.position.set(px, 1.1, 0);
-    bunk.add(island, disp);
+    const disp = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.75, 0.95), pumpMat);
+    disp.position.set(px, 1.15, 0);
+    const screen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.38, 0.98),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.7 })
+    );
+    screen.position.set(px, 1.5, 0);
+    const bollardF = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.95, 8), fasciaMat);
+    bollardF.position.set(px, 0.65, 1.65);
+    const bollardB = bollardF.clone();
+    bollardB.position.z = -1.65;
+    bunk.add(island, disp, screen, bollardF, bollardB);
   });
+
+  // Illuminated Price Totem Pylon at Bunk Entrance
+  const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.2, 0.55), canopyMat);
+  pylon.position.set(-7.6, 3.1, 5.2);
+  const pylonSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.92, 2.4, 0.6),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0xfacc15, emissiveIntensity: 0.45 })
+  );
+  pylonSign.position.set(-7.6, 4.4, 5.2);
+  bunk.add(pylon, pylonSign);
 
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -1408,12 +1804,13 @@ export function createPetrolBunk(brandName: string = 'BHARAT PETROLEUM'): THREE.
   ctx.fillText(`${brandName} · DIESEL`, 256, 62);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(11, 1.4),
-    new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 })
-  );
+  const signMat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.42 });
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(11, 1.4), signMat);
   sign.position.set(0, 5.35, 5.84);
-  bunk.add(sign);
+  const signBack = new THREE.Mesh(new THREE.PlaneGeometry(11, 1.4), signMat);
+  signBack.position.set(0, 5.35, -5.84);
+  signBack.rotation.y = Math.PI;
+  bunk.add(sign, signBack);
 
   return bunk;
 }
@@ -1425,23 +1822,38 @@ export function createTollPlaza(): THREE.Group {
   const toll = new THREE.Group();
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
   const boothMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.1, metalness: 0.6 });
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.45 });
   const amberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.8 });
+  const greenArrowMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 1.8 });
 
-  // Center & outer divider toll booths
+  // Center & outer divider glazed toll booths
   [-9.5, 0, 9.5].forEach((bx) => {
-    const island = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.35, 7.5), concreteMat);
+    const island = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.35, 7.8), concreteMat);
     island.position.set(bx, 0.17, 0);
     const booth = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.2, 3.6), boothMat);
     booth.position.set(bx, 1.8, 0);
     booth.castShadow = true;
-    toll.add(island, booth);
+    const windowBand = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.95, 3.1), glassMat);
+    windowBand.position.set(bx, 2.35, 0);
+    toll.add(island, booth, windowBand);
   });
 
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(22.5, 1.1, 7.2), canopyMat);
   canopy.position.set(0, 5.8, 0);
   canopy.castShadow = true;
-  toll.add(canopy);
+  const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(22.7, 0.22, 7.4), amberMat);
+  canopyTrim.position.set(0, 5.2, 0);
+  toll.add(canopy, canopyTrim);
+
+  // FASTag open lane green beacons above pass-through lanes
+  [-4.8, 4.8].forEach((lx) => {
+    const laneLight = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.25), greenArrowMat);
+    laneLight.position.set(lx, 4.95, 3.66);
+    const laneLightBack = laneLight.clone();
+    laneLightBack.position.z = -3.66;
+    toll.add(laneLight, laneLightBack);
+  });
 
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -1612,4 +2024,488 @@ export function createConstructionZone(): THREE.Group {
 
   return grp;
 }
+
+export type CommercialShopKind =
+  | 'bakery'
+  | 'tiffin'
+  | 'pharmacy'
+  | 'supermarket'
+  | 'silks'
+  | 'hardware'
+  | 'fruit_stall';
+
+/**
+ * Detailed Tamil Nadu Commercial Shopfront (+Z front facade) with illuminated interior, awning & signage
+ */
+export function createCommercialShopfront(
+  kind: CommercialShopKind,
+  titleTa: string,
+  titleEn: string,
+  brandColorHex: number = 0x0f766e
+): THREE.Group {
+  const shop = new THREE.Group();
+  const width = kind === 'supermarket' || kind === 'silks' ? 11.2 : 8.2;
+  const height = kind === 'supermarket' || kind === 'silks' ? 5.6 : 4.6;
+  const depth = 6.4;
+
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: brandColorHex, roughness: 0.45 });
+  const interiorMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: 0xfde68a,
+    emissiveIntensity: 0.32,
+    roughness: 0.6,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.12,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.38,
+  });
+  const counterMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.65 });
+  const shutterMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.35 });
+
+  // Granite stepped plinth
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.8, 0.36, depth + 1.2), plinthMat);
+  plinth.position.set(0, 0.18, 0.3);
+  plinth.receiveShadow = true;
+  shop.add(plinth);
+
+  // Back + side walls enclosure so front bay opens onto recessed shop interior
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.45), wallMat);
+  backWall.position.set(0, height / 2 + 0.36, -depth / 2 + 0.22);
+  backWall.castShadow = true;
+
+  const sideWallL = new THREE.Mesh(new THREE.BoxGeometry(0.45, height, depth), wallMat);
+  sideWallL.position.set(-width / 2 + 0.22, height / 2 + 0.36, 0);
+  sideWallL.castShadow = true;
+  const sideWallR = sideWallL.clone();
+  sideWallR.position.x = width / 2 - 0.22;
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 0.42, depth + 0.8), wallMat);
+  roof.position.set(0, height + 0.52, 0.2);
+  roof.castShadow = true;
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(width + 0.8, 0.55, depth + 1.0), accentMat);
+  parapet.position.set(0, height + 0.96, 0.2);
+
+  // Warm-lit interior ceiling & counter display
+  const interiorBack = new THREE.Mesh(new THREE.PlaneGeometry(width - 1.0, height - 0.8), interiorMat);
+  interiorBack.position.set(0, height * 0.5 + 0.36, -depth / 2 + 0.48);
+
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(width * 0.62, 1.05, 0.9), counterMat);
+  counter.position.set(0, 0.88, 0.65);
+
+  const displayCase = new THREE.Mesh(new THREE.BoxGeometry(width * 0.58, 0.72, 0.78), glassMat);
+  displayCase.position.set(0, 1.72, 0.65);
+
+  // Rolled shutter casing + striped awning sunshade over entrance
+  const shutterBox = new THREE.Mesh(new THREE.BoxGeometry(width - 0.9, 0.42, 0.48), shutterMat);
+  shutterBox.position.set(0, 3.15, depth / 2 - 0.12);
+
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(width + 0.2, 0.14, 1.85), accentMat);
+  awning.position.set(0, 2.95, depth / 2 + 0.78);
+  awning.rotation.x = 0.24;
+  awning.castShadow = true;
+
+  // Bilingual glowing shop fascia board
+  const accentCss = '#' + brandColorHex.toString(16).padStart(6, '0');
+  const signTex = createShopSignTexture(titleTa, titleEn, '#fde047', '#0f172a');
+  const signMat = new THREE.MeshStandardMaterial({
+    map: signTex,
+    emissive: 0xffffff,
+    emissiveMap: signTex,
+    emissiveIntensity: 0.55,
+    roughness: 0.35,
+  });
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 1.18, 0.18), signMat);
+  signBoard.position.set(0, height - 0.2, depth / 2 + 0.18);
+
+  // Category-specific landmarks (Medical cross / bakery jars / fruit crates / textile stand)
+  if (kind === 'pharmacy') {
+    const crossMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.4,
+    });
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.22), crossMat);
+    crossV.position.set(width / 2 - 0.6, height - 0.2, depth / 2 + 0.35);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.32, 0.22), crossMat);
+    crossH.position.set(width / 2 - 0.6, height - 0.2, depth / 2 + 0.35);
+    shop.add(crossV, crossH);
+  } else if (kind === 'fruit_stall' || kind === 'bakery') {
+    const crateColors = [0xf97316, 0xeab308, 0x16a34a];
+    for (let i = -1; i <= 1; i++) {
+      const crate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.58, 0.75),
+        new THREE.MeshStandardMaterial({ color: crateColors[i + 1], roughness: 0.7 })
+      );
+      crate.position.set(i * 1.25, 0.65, depth / 2 + 0.45);
+      shop.add(crate);
+    }
+  } else {
+    // Decorative accent strip along facade pillars
+    const pillarStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, height - 0.5, 0.18),
+      new THREE.MeshStandardMaterial({ color: accentCss, roughness: 0.4 })
+    );
+    pillarStrip.position.set(-width / 2 + 0.22, height / 2 + 0.36, depth / 2 + 0.05);
+    const pillarStripR = pillarStrip.clone();
+    pillarStripR.position.x = width / 2 - 0.22;
+    shop.add(pillarStrip, pillarStripR);
+  }
+
+  shop.add(
+    backWall,
+    sideWallL,
+    sideWallR,
+    roof,
+    parapet,
+    interiorBack,
+    counter,
+    displayCase,
+    shutterBox,
+    awning,
+    signBoard
+  );
+  return shop;
+}
+
+export type InstitutionalBuildingKind = 'hospital' | 'school' | 'cinema' | 'village_house' | 'workshop';
+
+/**
+ * Tamil Nadu Institutional & Vernacular Landmarks (+Z facing street)
+ */
+export function createInstitutionalBuilding(
+  kind: InstitutionalBuildingKind,
+  titleEn: string,
+  titleTa: string
+): THREE.Group {
+  const grp = new THREE.Group();
+
+  if (kind === 'village_house') {
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf5e6c8, roughness: 0.85 });
+    const tileMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 });
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.9 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.85 });
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.5, 7.6), plinthMat);
+    plinth.position.set(0, 0.25, 0);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.2, 6.2), wallMat);
+    body.position.set(0, 2.1, -0.3);
+    body.castShadow = true;
+    const roofPitch = new THREE.Mesh(new THREE.ConeGeometry(6.8, 2.5, 4), tileMat);
+    roofPitch.rotation.y = Math.PI / 4;
+    roofPitch.position.set(0, 4.9, -0.2);
+    roofPitch.castShadow = true;
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 0.15), woodMat);
+    door.position.set(0, 1.55, 2.82);
+
+    // Front thinnai verandah pillars
+    [-3.4, -1.4, 1.4, 3.4].forEach((px) => {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.8, 8), woodMat);
+      p.position.set(px, 1.9, 3.35);
+      grp.add(p);
+    });
+    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.16, 1.6), tileMat);
+    porchRoof.position.set(0, 3.35, 3.15);
+    porchRoof.rotation.x = 0.25;
+    grp.add(plinth, body, roofPitch, door, porchRoof);
+    return grp;
+  }
+
+  const w = kind === 'hospital' ? 20 : kind === 'cinema' ? 18 : 16;
+  const h = kind === 'hospital' ? 10.5 : kind === 'cinema' ? 9.5 : 7.6;
+  const d = kind === 'cinema' ? 18 : 13;
+
+  const wallHex =
+    kind === 'hospital' ? 0xf8fafc : kind === 'school' ? 0xfef3c7 : kind === 'cinema' ? 0x1e1b4b : 0x475569;
+  const accentHex =
+    kind === 'hospital' ? 0x0284c7 : kind === 'school' ? 0xb91c1c : kind === 'cinema' ? 0xf43f5e : 0xf59e0b;
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: wallHex, roughness: 0.72 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.45 });
+  const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.65 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  body.position.set(0, h / 2, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  const fascia = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.7, d + 0.6), accentMat);
+  fascia.position.set(0, h + 0.25, 0);
+
+  const portico = new THREE.Mesh(new THREE.BoxGeometry(w * 0.42, 0.45, 3.6), accentMat);
+  portico.position.set(0, 3.6, d / 2 + 1.8);
+  const porticoWin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, h * 0.46, 0.25), glassMat);
+  porticoWin.position.set(0, h * 0.56, d / 2 + 0.08);
+
+  const signTex = createShopSignTexture(
+    titleTa,
+    titleEn,
+    kind === 'cinema' ? '#fda4af' : '#fde047',
+    kind === 'hospital' ? '#075985' : '#0f172a'
+  );
+  const signMat = new THREE.MeshStandardMaterial({
+    map: signTex,
+    emissive: 0xffffff,
+    emissiveMap: signTex,
+    emissiveIntensity: 0.55,
+  });
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 1.5, 0.2), signMat);
+  sign.position.set(0, kind === 'hospital' ? h - 1.2 : 4.8, d / 2 + 0.35);
+
+  if (kind === 'hospital') {
+    const redCrossMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.3,
+    });
+    const rv = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.1, 0.28), redCrossMat);
+    rv.position.set(0, h + 1.6, d / 2);
+    const rh = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 0.28), redCrossMat);
+    rh.position.set(0, h + 1.6, d / 2);
+    grp.add(rv, rh);
+  } else if (kind === 'school') {
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8, roughness: 0.25 });
+    const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.8, 8), poleMat);
+    flagPole.position.set(-w * 0.36, 2.4, d / 2 + 2.4);
+    grp.add(flagPole);
+  } else if (kind === 'cinema') {
+    const neonFin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 5.2, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 1.5 })
+    );
+    neonFin.position.set(w * 0.36, h + 1.2, d / 2 + 0.3);
+    grp.add(neonFin);
+  }
+
+  grp.add(body, fascia, portico, porticoWin, sign);
+  return grp;
+}
+
+/**
+ * Major Tamil Nadu City Bus Terminus Concourse (Placed behind kerbside bay; +Z faces roadway)
+ */
+export function createMajorBusTerminal(
+  nameTa: string,
+  nameEn: string,
+  platformCount: number = 4
+): THREE.Group {
+  const term = new THREE.Group();
+  const width = 26;
+  const depth = 16;
+
+  const concourseMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.42, metalness: 0.28 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.72, roughness: 0.3 });
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+  const boothWallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 });
+  const boothGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x0284c7,
+    emissive: 0xbae6fd,
+    emissiveIntensity: 0.25,
+    roughness: 0.2,
+  });
+
+  // Raised passenger concourse deck
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(width, 0.36, depth), concourseMat);
+  deck.position.set(0, 0.18, 0);
+  deck.receiveShadow = true;
+  term.add(deck);
+
+  // Structural canopy columns & Bay number boards
+  const baySpacing = (width - 6) / Math.max(1, platformCount - 1);
+  for (let i = 0; i < platformCount; i++) {
+    const px = -((width - 6) / 2) + i * baySpacing;
+    const colFront = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 5.4, 10), steelMat);
+    colFront.position.set(px, 2.85, depth / 2 - 1.2);
+    colFront.castShadow = true;
+    const colBack = colFront.clone();
+    colBack.position.z = -depth / 2 + 1.4;
+    term.add(colFront, colBack);
+
+    const bayTag = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, 0.16), yellowMat);
+    bayTag.position.set(px, 4.1, depth / 2 - 0.9);
+    term.add(bayTag);
+  }
+
+  // Sweeping cantilever terminal roof
+  const mainRoof = new THREE.Mesh(new THREE.BoxGeometry(width + 1.4, 0.55, depth + 2.2), roofMat);
+  mainRoof.position.set(0, 5.65, 0.5);
+  mainRoof.castShadow = true;
+  const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(width + 1.6, 0.22, depth + 2.4), yellowMat);
+  roofTrim.position.set(0, 5.32, 0.5);
+  term.add(mainRoof, roofTrim);
+
+  // Bilingual Illuminated Terminus Board
+  const boardTex = createTerminalBoardTexture(nameTa, nameEn, platformCount);
+  const boardMat = new THREE.MeshStandardMaterial({
+    map: boardTex,
+    emissive: 0xffffff,
+    emissiveMap: boardTex,
+    emissiveIntensity: 0.55,
+  });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(15.5, 2.3, 0.25), boardMat);
+  board.position.set(0, 6.9, depth / 2 + 0.9);
+  term.add(board);
+
+  // Ticket Booking & Enquiry Office Pavilion
+  const office = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.3, 4.2), boothWallMat);
+  office.position.set(-5.8, 1.9, -3.2);
+  office.castShadow = true;
+  const officeGlass = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.25, 4.26), boothGlassMat);
+  officeGlass.position.set(-5.8, 2.25, -3.2);
+  const ticketSignTex = createShopSignTexture('டிக்கெட் முன்பதிவு', 'TNSTC · TICKET COUNTER', '#fde047', '#065f46');
+  const ticketSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 0.85),
+    new THREE.MeshStandardMaterial({
+      map: ticketSignTex,
+      emissive: 0xffffff,
+      emissiveMap: ticketSignTex,
+      emissiveIntensity: 0.45,
+    })
+  );
+  ticketSign.position.set(-5.8, 3.25, -1.04);
+  term.add(office, officeGlass, ticketSign);
+
+  // Waiting Lounge Benches + Aavin / Tea Counter
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 });
+  for (let b = 0; b < 3; b++) {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.48, 0.72), benchMat);
+    bench.position.set(2.5 + b * 3.4, 0.6, 1.4);
+    term.add(bench);
+  }
+
+  const teaKiosk = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.9, 3.4), boothWallMat);
+  teaKiosk.position.set(8.5, 1.65, -3.4);
+  const kioskRoof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.28, 3.8), yellowMat);
+  kioskRoof.position.set(8.5, 3.2, -3.4);
+  term.add(teaKiosk, kioskRoof);
+
+  return term;
+}
+
+/**
+ * Tamil Nadu 108 Emergency Ambulance with Flashing Lightbar
+ */
+export function createAmbulance(): {
+  group: THREE.Group;
+  wheels: THREE.Object3D[];
+  redBeacon: THREE.MeshStandardMaterial;
+  blueBeacon: THREE.MeshStandardMaterial;
+} {
+  const g = new THREE.Group();
+  const wheels: THREE.Object3D[] = [];
+  const bodyMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.22, clearcoat: 0.8 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.08 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
+  const redBeacon = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.8 });
+  const blueBeacon = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.2 });
+
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.65, 5.2), bodyMat);
+  chassis.position.set(0, 1.15, 0);
+  chassis.castShadow = true;
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.24, 5.22), stripeMat);
+  stripe.position.set(0, 1.05, 0);
+  const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.65, 1.45), glassMat);
+  cabGlass.position.set(0, 1.55, 1.55);
+
+  const barRed = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.32), redBeacon);
+  barRed.position.set(-0.36, 2.08, 1.1);
+  const barBlue = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.32), blueBeacon);
+  barBlue.position.set(0.36, 2.08, 1.1);
+
+  const wg = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12);
+  wg.rotateZ(Math.PI / 2);
+  [
+    [-0.95, 0.36, 1.65],
+    [0.95, 0.36, 1.65],
+    [-0.95, 0.36, -1.6],
+    [0.95, 0.36, -1.6],
+  ].forEach(([wx, wy, wz]) => {
+    const w = new THREE.Mesh(wg, tireMat);
+    w.position.set(wx, wy, wz);
+    g.add(w);
+    wheels.push(w);
+  });
+
+  g.add(chassis, stripe, cabGlass, barRed, barBlue);
+  return { group: g, wheels, redBeacon, blueBeacon };
+}
+
+/**
+ * Tamil Nadu Yellow School Bus
+ */
+export function createSchoolBus(): { group: THREE.Group; wheels: THREE.Object3D[] } {
+  const g = new THREE.Group();
+  const wheels: THREE.Object3D[] = [];
+  const bodyMat = new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.3, clearcoat: 0.55 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.4 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.25, 2.05, 7.6), bodyMat);
+  body.position.set(0, 1.45, 0);
+  body.castShadow = true;
+  const band = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.26, 7.62), stripeMat);
+  band.position.set(0, 1.25, 0);
+  const winBand = new THREE.Mesh(new THREE.BoxGeometry(2.27, 0.72, 6.8), glassMat);
+  winBand.position.set(0, 1.98, 0.1);
+
+  const wg = new THREE.CylinderGeometry(0.42, 0.42, 0.28, 12);
+  wg.rotateZ(Math.PI / 2);
+  [
+    [-1.05, 0.42, 2.3],
+    [1.05, 0.42, 2.3],
+    [-1.05, 0.42, -2.2],
+    [1.05, 0.42, -2.2],
+  ].forEach(([wx, wy, wz]) => {
+    const w = new THREE.Mesh(wg, tireMat);
+    w.position.set(wx, wy, wz);
+    g.add(w);
+    wheels.push(w);
+  });
+
+  g.add(body, band, winBand);
+  return { group: g, wheels };
+}
+
+/**
+ * Indian Urban Gearless Scooter + Rider
+ */
+export function createScooter(colorHex: number = 0x0ea5e9): { group: THREE.Group; wheels: THREE.Object3D[] } {
+  const g = new THREE.Group();
+  const wheels: THREE.Object3D[] = [];
+  const paintMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.3, metalness: 0.4 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85 });
+  const riderMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 });
+
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 0.42), paintMat);
+  apron.position.set(0, 0.62, 0.44);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.85), paintMat);
+  body.position.set(0, 0.56, -0.25);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.65), darkMat);
+  seat.position.set(0, 0.78, -0.22);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.52, 0.22), riderMat);
+  torso.position.set(0, 1.12, -0.15);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 10, 10), paintMat);
+  helmet.position.set(0, 1.5, -0.08);
+
+  const wg = new THREE.CylinderGeometry(0.22, 0.22, 0.1, 12);
+  wg.rotateZ(Math.PI / 2);
+  [0.52, -0.5].forEach((wz) => {
+    const w = new THREE.Mesh(wg, darkMat);
+    w.position.set(0, 0.22, wz);
+    g.add(w);
+    wheels.push(w);
+  });
+
+  g.add(apron, body, seat, torso, helmet);
+  return { group: g, wheels };
+}
+
 

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ROAD_NETWORK, getTerrainHeight } from './constants';
 import { TrafficDensity, TrafficSpeedMode } from './gameStore';
 import { getSignalState } from './navigationSystem';
-import { createAiBus, createAutoRickshaw, createMotorbike } from './proceduralModels';
+import { createAiBus, createAmbulance, createAutoRickshaw, createMotorbike, createSchoolBus, createScooter } from './proceduralModels';
 
 export const TRAFFIC_DENSITY_COUNTS: Record<TrafficDensity, number> = {
   off: 0,
@@ -35,7 +35,7 @@ type TurnPhase = {
 
 export interface TrafficVehicle {
   mesh: THREE.Group;
-  type: 'auto' | 'car' | 'bike' | 'lorry' | 'bus';
+  type: 'auto' | 'car' | 'bike' | 'lorry' | 'bus' | 'scooter' | 'school_bus' | 'ambulance';
   x: number;
   z: number;
   speed: number;
@@ -45,15 +45,43 @@ export interface TrafficVehicle {
   lane: 'vertical' | 'horizontal';
   roadCoord: number;
   laneOffset: number;
+  baseLaneOffset: number;
+  targetLaneOffset: number;
   direction: 1 | -1;
   boundsRadius: number;
+  massKg: number;
+  hitCooldown: number;
+  hazardTimer: number;
   wheels: THREE.Object3D[];
   leftIndMat?: THREE.MeshStandardMaterial;
   rightIndMat?: THREE.MeshStandardMaterial;
+  beaconRed?: THREE.MeshStandardMaterial;
+  beaconBlue?: THREE.MeshStandardMaterial;
   turnPhase: TurnPhase | null;
   plannedTurn: 'straight' | 'left' | 'right' | 'uturn';
   lastDecisionCoord: number;
 }
+
+export interface TrafficCollisionResult {
+  collided: boolean;
+  vehicle?: TrafficVehicle;
+  hitWorldX?: number;
+  hitWorldZ?: number;
+  targetVelX?: number;
+  targetVelZ?: number;
+  targetMassKg?: number;
+}
+
+const VEHICLE_MASS_KG: Record<TrafficVehicle['type'], number> = {
+  scooter: 135,
+  bike: 185,
+  auto: 420,
+  car: 1450,
+  ambulance: 3200,
+  school_bus: 8800,
+  bus: 11500,
+  lorry: 14500,
+};
 
 function getLanePosition(
   lane: 'vertical' | 'horizontal',
@@ -83,7 +111,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     busHeading?: number,
     timeSec?: number,
     viewRadius?: number
-  ) => { collided: boolean; vehicle?: TrafficVehicle };
+  ) => TrafficCollisionResult;
   setTrafficLights: (lightsOn: boolean) => void;
   dispose: () => void;
 } {
@@ -263,111 +291,80 @@ export function createTrafficSystem(scene: THREE.Scene): {
   const carColors = [0xf8fafc, 0xd97706, 0x2563eb, 0xdc2626, 0x475569, 0x0f766e];
   const bikeColors = [0xdc2626, 0x1d4ed8, 0x0f766e, 0xf59e0b];
 
-  const spawnConfigs: Array<{
-    roadCoord: number;
-    along: number;
+  const vehicleSpecs: Array<{
+    type: TrafficVehicle['type'];
     offset: number;
-    type: 'auto' | 'car' | 'bike' | 'lorry' | 'bus';
     lane: 'vertical' | 'horizontal';
     dir: 1 | -1;
+    initAlongOffset: number;
   }> = [
-    // Coimbatore – Salem NH-544 (X=-240)
-    { roadCoord: -240, along: -410, offset: 5.2, type: 'auto', lane: 'vertical', dir: 1 },
-    { roadCoord: -240, along: -210, offset: 2.8, type: 'car', lane: 'vertical', dir: 1 },
-    { roadCoord: -240, along: -110, offset: 5.2, type: 'bike', lane: 'vertical', dir: -1 },
-    { roadCoord: -240, along: 35, offset: 2.8, type: 'bus', lane: 'vertical', dir: -1 },
-    { roadCoord: -240, along: 220, offset: 2.8, type: 'lorry', lane: 'vertical', dir: 1 },
-    { roadCoord: -240, along: 380, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-
-    // Nilgiri Ghat & Pollachi Hwy (X=-480)
-    { roadCoord: -480, along: -430, offset: 5.2, type: 'car', lane: 'vertical', dir: 1 },
-    { roadCoord: -480, along: -210, offset: 5.2, type: 'bike', lane: 'vertical', dir: -1 },
-    { roadCoord: -480, along: 140, offset: 2.8, type: 'lorry', lane: 'vertical', dir: 1 },
-    { roadCoord: -480, along: 360, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-
-    // Erode – Dindigul – Tirunelveli NH-44 (X=0)
-    { roadCoord: 0, along: -340, offset: 2.8, type: 'bus', lane: 'vertical', dir: 1 },
-    { roadCoord: 0, along: -115, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-    { roadCoord: 0, along: 140, offset: 2.8, type: 'car', lane: 'vertical', dir: 1 },
-    { roadCoord: 0, along: 430, offset: 5.2, type: 'bike', lane: 'vertical', dir: -1 },
-
-    // Trichy – Madurai Heritage Hwy (X=240)
-    { roadCoord: 240, along: -390, offset: 2.8, type: 'car', lane: 'vertical', dir: 1 },
-    { roadCoord: 240, along: -135, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-    { roadCoord: 240, along: 165, offset: 2.8, type: 'bus', lane: 'vertical', dir: 1 },
-    { roadCoord: 240, along: 355, offset: 5.2, type: 'bike', lane: 'vertical', dir: -1 },
-
-    // Chennai CMBT – ECR – Rameswaram Trunk (X=480)
-    { roadCoord: 480, along: -420, offset: 2.8, type: 'bus', lane: 'vertical', dir: 1 },
-    { roadCoord: 480, along: -215, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-    { roadCoord: 480, along: 45, offset: 2.8, type: 'car', lane: 'vertical', dir: 1 },
-    { roadCoord: 480, along: 245, offset: 2.8, type: 'lorry', lane: 'vertical', dir: -1 },
-
-    // Northern Express NH-48 (Z=-520)
-    { roadCoord: -520, along: -185, offset: 2.8, type: 'car', lane: 'horizontal', dir: 1 },
-    { roadCoord: -520, along: 215, offset: 2.8, type: 'lorry', lane: 'horizontal', dir: -1 },
-
-    // Kongu – Trichy Industrial Corridor (Z=-260)
-    { roadCoord: -260, along: -175, offset: 5.2, type: 'auto', lane: 'horizontal', dir: 1 },
-    { roadCoord: -260, along: 65, offset: 2.8, type: 'car', lane: 'horizontal', dir: -1 },
-    { roadCoord: -260, along: 335, offset: 5.2, type: 'bike', lane: 'horizontal', dir: 1 },
-
-    // Singanallur – Cauvery Cross Hwy (Z=0)
-    { roadCoord: 0, along: -180, offset: 5.2, type: 'auto', lane: 'horizontal', dir: 1 },
-    { roadCoord: 0, along: 130, offset: 2.8, type: 'bus', lane: 'horizontal', dir: -1 },
-
-    // Madurai – Palani Hwy (Z=260)
-    { roadCoord: 260, along: -110, offset: 2.8, type: 'car', lane: 'horizontal', dir: 1 },
-    { roadCoord: 260, along: 190, offset: 5.2, type: 'auto', lane: 'horizontal', dir: -1 },
-
-    // Southern Coastal Hwy (Z=520)
-    { roadCoord: 520, along: -80, offset: 2.8, type: 'car', lane: 'horizontal', dir: 1 },
-    { roadCoord: 520, along: 190, offset: 5.2, type: 'bike', lane: 'horizontal', dir: -1 },
-
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -240 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: -140 },
+    { type: 'scooter', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: -80 },
+    { type: 'bus', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 65 },
+    { type: 'lorry', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: 195 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 310 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -260 },
+    { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -120 },
+    { type: 'school_bus', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: 150 },
+    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 290 },
+    { type: 'bus', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: -360 },
+    { type: 'ambulance', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: -40 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 110 },
+    { type: 'scooter', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 250 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -330 },
+    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -180 },
+    { type: 'bus', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: 90 },
+    { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 220 },
+    { type: 'school_bus', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: -420 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: -200 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 25 },
+    { type: 'lorry', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: 380 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -400 },
+    { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: -1, initAlongOffset: 360 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -300 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 165 },
+    { type: 'scooter', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: -70 },
+    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: 410 },
+    { type: 'bus', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: -470 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -220 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 440 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: 55 },
+    { type: 'bike', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: -335 },
     // Heavy / Peak Rush Additional Tamil Nadu Fleet (34..66)
-    { roadCoord: -240, along: -315, offset: 2.8, type: 'car', lane: 'vertical', dir: -1 },
-    { roadCoord: -240, along: -65, offset: 2.8, type: 'bus', lane: 'vertical', dir: 1 },
-    { roadCoord: -240, along: 120, offset: 5.2, type: 'bike', lane: 'vertical', dir: 1 },
-    { roadCoord: -240, along: 295, offset: 2.8, type: 'car', lane: 'vertical', dir: -1 },
-    { roadCoord: -240, along: 465, offset: 5.2, type: 'auto', lane: 'vertical', dir: 1 },
-
-    { roadCoord: -480, along: -325, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-    { roadCoord: -480, along: -60, offset: 2.8, type: 'bus', lane: 'vertical', dir: 1 },
-    { roadCoord: -480, along: 255, offset: 2.8, type: 'car', lane: 'vertical', dir: -1 },
-
-    { roadCoord: 0, along: -460, offset: 2.8, type: 'lorry', lane: 'vertical', dir: 1 },
-    { roadCoord: 0, along: -215, offset: 5.2, type: 'bike', lane: 'vertical', dir: 1 },
-    { roadCoord: 0, along: 35, offset: 2.8, type: 'car', lane: 'vertical', dir: -1 },
-    { roadCoord: 0, along: 285, offset: 5.2, type: 'auto', lane: 'vertical', dir: 1 },
-
-    { roadCoord: 240, along: -480, offset: 5.2, type: 'bike', lane: 'vertical', dir: -1 },
-    { roadCoord: 240, along: -245, offset: 2.8, type: 'lorry', lane: 'vertical', dir: 1 },
-    { roadCoord: 240, along: 40, offset: 5.2, type: 'auto', lane: 'vertical', dir: -1 },
-    { roadCoord: 240, along: 265, offset: 2.8, type: 'car', lane: 'vertical', dir: 1 },
-
-    { roadCoord: 480, along: -325, offset: 5.2, type: 'bike', lane: 'vertical', dir: 1 },
-    { roadCoord: 480, along: -95, offset: 2.8, type: 'bus', lane: 'vertical', dir: -1 },
-    { roadCoord: 480, along: 145, offset: 5.2, type: 'auto', lane: 'vertical', dir: 1 },
-    { roadCoord: 480, along: 375, offset: 2.8, type: 'car', lane: 'vertical', dir: -1 },
-
-    { roadCoord: -520, along: -365, offset: 5.2, type: 'auto', lane: 'horizontal', dir: 1 },
-    { roadCoord: -520, along: -45, offset: 2.8, type: 'bus', lane: 'horizontal', dir: -1 },
-    { roadCoord: -520, along: 360, offset: 5.2, type: 'bike', lane: 'horizontal', dir: 1 },
-
-    { roadCoord: -260, along: -380, offset: 2.8, type: 'lorry', lane: 'horizontal', dir: -1 },
-    { roadCoord: -260, along: -55, offset: 5.2, type: 'auto', lane: 'horizontal', dir: 1 },
-    { roadCoord: -260, along: 185, offset: 2.8, type: 'car', lane: 'horizontal', dir: -1 },
-
-    { roadCoord: 0, along: -365, offset: 2.8, type: 'car', lane: 'horizontal', dir: 1 },
-    { roadCoord: 0, along: -65, offset: 5.2, type: 'bike', lane: 'horizontal', dir: -1 },
-    { roadCoord: 0, along: 310, offset: 2.8, type: 'lorry', lane: 'horizontal', dir: 1 },
-
-    { roadCoord: 260, along: -355, offset: 5.2, type: 'bike', lane: 'horizontal', dir: -1 },
-    { roadCoord: 260, along: 45, offset: 2.8, type: 'bus', lane: 'horizontal', dir: 1 },
-    { roadCoord: 260, along: 355, offset: 5.2, type: 'auto', lane: 'horizontal', dir: -1 },
-
-    { roadCoord: 520, along: -335, offset: 2.8, type: 'lorry', lane: 'horizontal', dir: 1 },
-    { roadCoord: 520, along: 45, offset: 5.2, type: 'auto', lane: 'horizontal', dir: -1 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: -275 },
+    { type: 'ambulance', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: -105 },
+    { type: 'scooter', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 85 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 280 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 485 },
+    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -350 },
+    { type: 'bus', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -155 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: -1, initAlongOffset: 270 },
+    { type: 'lorry', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: -450 },
+    { type: 'bike', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -170 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 45 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 340 },
+    { type: 'scooter', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -460 },
+    { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: -245 },
+    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 120 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: 330 },
+    { type: 'bike', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -385 },
+    { type: 'school_bus', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: -60 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 215 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 395 },
+    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: -375 },
+    { type: 'bus', offset: 2.8, lane: 'horizontal', dir: -1, initAlongOffset: -35 },
+    { type: 'scooter', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: 440 },
+    { type: 'lorry', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: -495 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -15 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 175 },
+    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -295 },
+    { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -90 },
+    { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: 250 },
+    { type: 'bike', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: -315 },
+    { type: 'bus', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 135 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 355 },
+    { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: -415 },
   ];
 
   const pickNextTurn = (): 'straight' | 'left' | 'right' | 'uturn' => {
@@ -378,16 +375,154 @@ export function createTrafficSystem(scene: THREE.Scene): {
     return 'uturn';
   };
 
-  spawnConfigs.forEach((cfg, idx) => {
+  const minZLoop = ROAD_NETWORK.minZ + 35;
+  const maxZLoop = ROAD_NETWORK.maxZ - 35;
+  const minXLoop = ROAD_NETWORK.minX + 35;
+  const maxXLoop = ROAD_NETWORK.maxX - 35;
+
+  const findNearestRoadCoord = (target: number, candidates: readonly number[]): number => {
+    let best = candidates[0];
+    let bestDist = Math.abs(target - best);
+    for (let i = 1; i < candidates.length; i++) {
+      const d = Math.abs(target - candidates[i]);
+      if (d < bestDist) {
+        bestDist = d;
+        best = candidates[i];
+      }
+    }
+    return best;
+  };
+
+  const nearbyVerticalPool: number[] = [];
+  const nearbyHorizontalPool: number[] = [];
+
+  const repositionVehicleIntoBubble = (
+    veh: TrafficVehicle,
+    selfIdx: number,
+    busX: number,
+    busZ: number,
+    busHeading: number,
+    viewRadius: number
+  ) => {
+    const outerRadius = Math.max(460, viewRadius + 160);
+    const minRing = 155;
+    const maxRing = Math.max(minRing + 180, outerRadius);
+
+    nearbyVerticalPool.length = 0;
+    for (const vx of ROAD_NETWORK.verticalX) {
+      if (Math.abs(vx - busX) <= outerRadius) nearbyVerticalPool.push(vx);
+    }
+    nearbyHorizontalPool.length = 0;
+    for (const hz of ROAD_NETWORK.horizontalZ) {
+      if (Math.abs(hz - busZ) <= outerRadius) nearbyHorizontalPool.push(hz);
+    }
+
+    const busFx = Math.sin(busHeading);
+    const busFz = Math.cos(busHeading);
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      let useVertical = veh.lane === 'vertical';
+      if (useVertical && nearbyVerticalPool.length === 0 && nearbyHorizontalPool.length > 0) {
+        useVertical = false;
+      } else if (!useVertical && nearbyHorizontalPool.length === 0 && nearbyVerticalPool.length > 0) {
+        useVertical = true;
+      }
+
+      const roadCoord = useVertical
+        ? nearbyVerticalPool.length > 0
+          ? nearbyVerticalPool[Math.floor(Math.random() * nearbyVerticalPool.length)]
+          : findNearestRoadCoord(busX, ROAD_NETWORK.verticalX)
+        : nearbyHorizontalPool.length > 0
+        ? nearbyHorizontalPool[Math.floor(Math.random() * nearbyHorizontalPool.length)]
+        : findNearestRoadCoord(busZ, ROAD_NETWORK.horizontalZ);
+
+      const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+      const signBias =
+        attempt < 4
+          ? useVertical
+            ? busFz >= 0
+              ? 1
+              : -1
+            : busFx >= 0
+            ? 1
+            : -1
+          : Math.random() < 0.5
+          ? 1
+          : -1;
+      const span = minRing + Math.random() * (maxRing - minRing);
+
+      let candX: number;
+      let candZ: number;
+      if (useVertical) {
+        candX = getLanePosition('vertical', roadCoord, dir, veh.laneOffset);
+        const baseZ = Math.abs(roadCoord - busX) <= maxRing ? busZ : Math.max(minZLoop, Math.min(maxZLoop, busZ));
+        candZ = Math.max(minZLoop, Math.min(maxZLoop, baseZ + signBias * span));
+      } else {
+        candZ = getLanePosition('horizontal', roadCoord, dir, veh.laneOffset);
+        const baseX = Math.abs(roadCoord - busZ) <= maxRing ? busX : Math.max(minXLoop, Math.min(maxXLoop, busX));
+        candX = Math.max(minXLoop, Math.min(maxXLoop, baseX + signBias * span));
+      }
+
+      const bdx = candX - busX;
+      const bdz = candZ - busZ;
+      if (bdx * bdx + bdz * bdz < 36 * 36) continue;
+
+      let crowded = false;
+      for (let j = 0; j < activeLimit; j++) {
+        if (j === selfIdx) continue;
+        const other = vehicles[j];
+        const odx = candX - other.x;
+        const odz = candZ - other.z;
+        if (odx * odx + odz * odz < 24 * 24) {
+          crowded = true;
+          break;
+        }
+      }
+      if (crowded && attempt < 5) continue;
+
+      veh.lane = useVertical ? 'vertical' : 'horizontal';
+      veh.roadCoord = roadCoord;
+      veh.direction = dir;
+      veh.x = candX;
+      veh.z = candZ;
+      veh.heading =
+        veh.lane === 'vertical'
+          ? dir === 1
+            ? 0
+            : Math.PI
+          : dir === 1
+          ? Math.PI / 2
+          : -Math.PI / 2;
+      veh.turnPhase = null;
+      veh.plannedTurn = pickNextTurn();
+      veh.lastDecisionCoord = -999999;
+      veh.mesh.position.set(veh.x, getTerrainHeight(veh.x, veh.z), veh.z);
+      veh.mesh.rotation.y = veh.heading;
+      return;
+    }
+  };
+
+  // Seed initial traffic bubble around Gandhipuram Coimbatore (-14400, -9900)
+  const initSpawnX = -14400;
+  const initSpawnZ = -9900;
+  const initHorizZ = -15600;
+
+  vehicleSpecs.forEach((cfg, idx) => {
     let mesh: THREE.Group;
     let wheels: THREE.Object3D[] = [];
     let leftIndMat: THREE.MeshStandardMaterial | undefined;
     let rightIndMat: THREE.MeshStandardMaterial | undefined;
+    let beaconRed: THREE.MeshStandardMaterial | undefined;
+    let beaconBlue: THREE.MeshStandardMaterial | undefined;
 
     if (cfg.type === 'auto') {
       mesh = createAutoRickshaw();
     } else if (cfg.type === 'bike') {
       const built = createMotorbike(bikeColors[idx % bikeColors.length]);
+      mesh = built.group;
+      wheels = built.wheels;
+    } else if (cfg.type === 'scooter') {
+      const built = createScooter(bikeColors[idx % bikeColors.length]);
       mesh = built.group;
       wheels = built.wheels;
     } else if (cfg.type === 'lorry') {
@@ -400,6 +535,16 @@ export function createTrafficSystem(scene: THREE.Scene): {
       const built = createAiBus(idx % 2 === 0 ? 0x0284c7 : 0x1e3a8a, 0xf8fafc);
       mesh = built.group;
       wheels = built.wheels;
+    } else if (cfg.type === 'school_bus') {
+      const built = createSchoolBus();
+      mesh = built.group;
+      wheels = built.wheels;
+    } else if (cfg.type === 'ambulance') {
+      const built = createAmbulance();
+      mesh = built.group;
+      wheels = built.wheels;
+      beaconRed = built.redBeacon;
+      beaconBlue = built.blueBeacon;
     } else {
       const built = createCityCar(carColors[idx % carColors.length]);
       mesh = built.group;
@@ -408,8 +553,15 @@ export function createTrafficSystem(scene: THREE.Scene): {
       rightIndMat = built.rightIndMat;
     }
 
-    const x = cfg.lane === 'vertical' ? getLanePosition('vertical', cfg.roadCoord, cfg.dir, cfg.offset) : cfg.along;
-    const z = cfg.lane === 'horizontal' ? getLanePosition('horizontal', cfg.roadCoord, cfg.dir, cfg.offset) : cfg.along;
+    const roadCoord = cfg.lane === 'vertical' ? initSpawnX : initHorizZ;
+    const x =
+      cfg.lane === 'vertical'
+        ? getLanePosition('vertical', roadCoord, cfg.dir, cfg.offset)
+        : initSpawnX + cfg.initAlongOffset;
+    const z =
+      cfg.lane === 'horizontal'
+        ? getLanePosition('horizontal', roadCoord, cfg.dir, cfg.offset)
+        : initSpawnZ + cfg.initAlongOffset;
     mesh.position.set(x, getTerrainHeight(x, z), z);
 
     const heading =
@@ -425,12 +577,14 @@ export function createTrafficSystem(scene: THREE.Scene): {
     scene.add(mesh);
 
     const baseTargetSpeed =
-      cfg.type === 'lorry'
-        ? 10.5
+      cfg.type === 'lorry' || cfg.type === 'school_bus'
+        ? 10.2
+        : cfg.type === 'ambulance'
+        ? 19.5
         : cfg.type === 'bus'
         ? 13.0
-        : cfg.type === 'bike'
-        ? 14.5
+        : cfg.type === 'bike' || cfg.type === 'scooter'
+        ? 14.0
         : 12.0 + Math.random() * 6;
 
     vehicles.push({
@@ -438,30 +592,37 @@ export function createTrafficSystem(scene: THREE.Scene): {
       type: cfg.type,
       x,
       z,
-      speed: cfg.type === 'bike' ? 13 : 10 + Math.random() * 5,
+      speed: cfg.type === 'bike' || cfg.type === 'scooter' ? 13 : 10 + Math.random() * 5,
       baseTargetSpeed,
       targetSpeed: baseTargetSpeed * speedMult,
       heading,
       lane: cfg.lane,
-      roadCoord: cfg.roadCoord,
+      roadCoord,
       laneOffset: cfg.offset,
+      baseLaneOffset: cfg.offset,
+      targetLaneOffset: cfg.offset,
       direction: cfg.dir,
       boundsRadius:
-        cfg.type === 'bike'
+        cfg.type === 'bike' || cfg.type === 'scooter'
           ? 1.05
           : cfg.type === 'auto'
           ? 1.55
           : cfg.type === 'lorry'
           ? 2.8
-          : cfg.type === 'bus'
-          ? 3.8
-          : 2.1,
+          : cfg.type === 'bus' || cfg.type === 'school_bus'
+          ? 3.7
+          : 2.15,
+      massKg: VEHICLE_MASS_KG[cfg.type],
+      hitCooldown: 0,
+      hazardTimer: 0,
       wheels,
       leftIndMat,
       rightIndMat,
+      beaconRed,
+      beaconBlue,
       turnPhase: null,
       plannedTurn: pickNextTurn(),
-      lastDecisionCoord: -9999,
+      lastDecisionCoord: -999999,
     });
   });
 
@@ -551,11 +712,6 @@ export function createTrafficSystem(scene: THREE.Scene): {
     }
   };
 
-  const minZLoop = ROAD_NETWORK.minZ + 20;
-  const maxZLoop = ROAD_NETWORK.maxZ - 20;
-  const minXLoop = ROAD_NETWORK.minX + 20;
-  const maxXLoop = ROAD_NETWORK.maxX - 20;
-
   return {
     vehicles,
     getActiveVehicles: () => vehicles.slice(0, activeLimit),
@@ -569,30 +725,24 @@ export function createTrafficSystem(scene: THREE.Scene): {
       activeLimit = Math.min(vehicles.length, TRAFFIC_DENSITY_COUNTS[density] ?? 33);
       speedMult = TRAFFIC_SPEED_MULTS[speedMode] ?? 1.0;
 
-      vehicles.forEach((veh, idx) => {
+      for (let idx = 0; idx < vehicles.length; idx++) {
+        const veh = vehicles[idx];
         veh.targetSpeed = veh.baseTargetSpeed * speedMult;
         if (idx >= activeLimit) {
           veh.mesh.visible = false;
           veh.turnPhase = null;
         } else {
-          veh.mesh.visible = true;
-          if (idx >= prevLimit && busX !== undefined && busZ !== undefined) {
-            // Avoid spawning newly activated traffic directly on top of the player bus
-            if (Math.hypot(veh.x - busX, veh.z - busZ) < 26) {
-              if (veh.lane === 'vertical') {
-                veh.z += veh.direction * 48;
-                if (veh.z > maxZLoop) veh.z = minZLoop + 10;
-                if (veh.z < minZLoop) veh.z = maxZLoop - 10;
-              } else {
-                veh.x += veh.direction * 48;
-                if (veh.x > maxXLoop) veh.x = minXLoop + 10;
-                if (veh.x < minXLoop) veh.x = maxXLoop - 10;
-              }
-              veh.mesh.position.set(veh.x, getTerrainHeight(veh.x, veh.z), veh.z);
+          if (busX !== undefined && busZ !== undefined) {
+            const dx = veh.x - busX;
+            const dz = veh.z - busZ;
+            const dSq = dx * dx + dz * dz;
+            if (idx >= prevLimit && (dSq < 28 * 28 || dSq > 720 * 720)) {
+              repositionVehicleIntoBubble(veh, idx, busX, busZ, 0, 420);
             }
           }
+          veh.mesh.visible = true;
         }
-      });
+      }
     },
     updateTraffic: (
       delta: number,
@@ -601,9 +751,15 @@ export function createTrafficSystem(scene: THREE.Scene): {
       busHeading: number = 0,
       timeSec: number = 0,
       viewRadius: number = 420
-    ) => {
+    ): TrafficCollisionResult => {
       let collided = false;
       let hitVeh: TrafficVehicle | undefined;
+      let hitWorldX: number | undefined;
+      let hitWorldZ: number | undefined;
+      let targetVelX: number | undefined;
+      let targetVelZ: number | undefined;
+      let targetMassKg: number | undefined;
+
       if (activeLimit <= 0) {
         return { collided: false, vehicle: undefined };
       }
@@ -612,36 +768,74 @@ export function createTrafficSystem(scene: THREE.Scene): {
       const busSin = Math.sin(busHeading);
       const busCos = Math.cos(busHeading);
       const busSpineOffsets = [3.1, 0, -2.9];
+      const recycleRadius = Math.max(580, viewRadius + 240);
+      const recycleRadiusSq = recycleRadius * recycleRadius;
+      const visibleRadiusSq = (viewRadius + 90) * (viewRadius + 90);
 
       for (let selfIdx = 0; selfIdx < activeLimit; selfIdx++) {
         const veh = vehicles[selfIdx];
-        let minBusDist = Infinity;
-        let nearestSpineDx = busX - veh.x;
-        let nearestSpineDz = busZ - veh.z;
-        for (const off of busSpineOffsets) {
-          const bx = busX + busSin * off;
-          const bz = busZ + busCos * off;
-          const ddx = bx - veh.x;
-          const ddz = bz - veh.z;
-          const dist = Math.hypot(ddx, ddz);
-          if (dist < minBusDist) {
-            minBusDist = dist;
-            nearestSpineDx = ddx;
-            nearestSpineDz = ddz;
-          }
+        if (veh.hitCooldown > 0) veh.hitCooldown = Math.max(0, veh.hitCooldown - delta);
+        if (veh.hazardTimer > 0) veh.hazardTimer = Math.max(0, veh.hazardTimer - delta);
+
+        const centerDx = busX - veh.x;
+        const centerDz = busZ - veh.z;
+        const centerDistSq = centerDx * centerDx + centerDz * centerDz;
+
+        // Recycle vehicles that drift outside the active highway bubble back ahead/around the bus
+        if (centerDistSq > recycleRadiusSq) {
+          repositionVehicleIntoBubble(veh, selfIdx, busX, busZ, busHeading, viewRadius);
+          continue;
         }
 
-        if (minBusDist < veh.boundsRadius + 1.25) {
-          collided = true;
-          hitVeh = veh;
+        let minBusDistSq = centerDistSq;
+        let nearestSpineDx = centerDx;
+        let nearestSpineDz = centerDz;
+        let nearestSpineX = busX;
+        let nearestSpineZ = busZ;
+        if (centerDistSq < 36 * 36) {
+          minBusDistSq = Infinity;
+          for (let sIdx = 0; sIdx < 3; sIdx++) {
+            const off = busSpineOffsets[sIdx];
+            const bx = busX + busSin * off;
+            const bz = busZ + busCos * off;
+            const ddx = bx - veh.x;
+            const ddz = bz - veh.z;
+            const dSq = ddx * ddx + ddz * ddz;
+            if (dSq < minBusDistSq) {
+              minBusDistSq = dSq;
+              nearestSpineDx = ddx;
+              nearestSpineDz = ddz;
+              nearestSpineX = bx;
+              nearestSpineZ = bz;
+            }
+          }
+          const hitThresh = veh.boundsRadius + 1.25;
+          if (minBusDistSq < hitThresh * hitThresh) {
+            collided = true;
+            if (!hitVeh) {
+              hitVeh = veh;
+              hitWorldX = (nearestSpineX + veh.x) * 0.5;
+              hitWorldZ = (nearestSpineZ + veh.z) * 0.5;
+              targetVelX = Math.sin(veh.heading) * veh.speed;
+              targetVelZ = Math.cos(veh.heading) * veh.speed;
+              targetMassKg = veh.massKg;
+            }
+            if (veh.hitCooldown <= 0) {
+              veh.hitCooldown = 1.6;
+              veh.hazardTimer = 4.5;
+              veh.speed *= 0.15;
+            }
+          }
         }
 
         const fx = Math.sin(veh.heading);
         const fz = Math.cos(veh.heading);
         let mustStop = false;
         let mustSlow = false;
+        let desiredOffset = veh.baseLaneOffset;
+        let shiftingLane = false;
 
-        if (minBusDist < 15.0) {
+        if (minBusDistSq < 225) {
           const forwardBus = nearestSpineDx * fx + nearestSpineDz * fz;
           const lateralBus = Math.abs(nearestSpineDx * fz - nearestSpineDz * fx);
           if (forwardBus > 0 && forwardBus < 14 && lateralBus < 2.9) {
@@ -650,21 +844,67 @@ export function createTrafficSystem(scene: THREE.Scene): {
           }
         }
 
+        let slowLeadAhead = false;
+        let innerLaneBlocked = false;
+        let yieldingToAmbulance = false;
+
         for (let j = 0; j < activeLimit; j++) {
           if (j === selfIdx) continue;
           const other = vehicles[j];
           const dxO = other.x - veh.x;
           const dzO = other.z - veh.z;
-          const distO = Math.hypot(dxO, dzO);
-          if (distO < 14) {
+          const dSq = dxO * dxO + dzO * dzO;
+          if (dSq < 625) {
             const fwdO = dxO * fx + dzO * fz;
             const latO = Math.abs(dxO * fz - dzO * fx);
-            if (fwdO > 0 && fwdO < 12 && latO < 2.2) {
+            if (fwdO > 0 && fwdO < 12 && latO < 2.15) {
               mustStop = fwdO < 6.8;
               mustSlow = true;
-              break;
+            }
+            if (
+              other.lane === veh.lane &&
+              other.direction === veh.direction &&
+              other.roadCoord === veh.roadCoord
+            ) {
+              // Fast vehicles detect slow lorry/auto/school_bus ahead in kerb lane to overtake via inner lane
+              if (
+                fwdO > 8 &&
+                fwdO < 23 &&
+                Math.abs(other.laneOffset - veh.laneOffset) < 1.35 &&
+                other.speed < veh.targetSpeed - 1.5
+              ) {
+                slowLeadAhead = true;
+              }
+              if (other.laneOffset < 3.6 && fwdO > -14 && fwdO < 18) {
+                innerLaneBlocked = true;
+              }
+              // Yield to oncoming-from-behind 108 Ambulance by pulling onto outer kerb lane
+              if (other.type === 'ambulance' && fwdO < 0 && fwdO > -32) {
+                yieldingToAmbulance = true;
+              }
             }
           }
+        }
+
+        if (yieldingToAmbulance) {
+          desiredOffset = 5.4;
+          shiftingLane = Math.abs(veh.laneOffset - desiredOffset) > 0.2;
+        } else if (
+          slowLeadAhead &&
+          !innerLaneBlocked &&
+          (veh.type === 'car' || veh.type === 'bus' || veh.type === 'ambulance')
+        ) {
+          desiredOffset = 2.7;
+          shiftingLane = Math.abs(veh.laneOffset - desiredOffset) > 0.2;
+        }
+        veh.targetLaneOffset = desiredOffset;
+
+        const isVisible = minBusDistSq <= visibleRadiusSq;
+
+        if (isVisible && veh.beaconRed && veh.beaconBlue) {
+          const sirenFlash = Math.sin(timeSec * 14) > 0;
+          veh.beaconRed.emissiveIntensity = sirenFlash ? 3.2 : 0.25;
+          veh.beaconBlue.emissiveIntensity = sirenFlash ? 0.25 : 3.2;
         }
 
         if (veh.turnPhase) {
@@ -697,11 +937,13 @@ export function createTrafficSystem(scene: THREE.Scene): {
             veh.heading = Math.atan2(dxdt, dzdt);
           }
 
-          if (veh.leftIndMat) {
-            veh.leftIndMat.emissiveIntensity = tp.signalSide === 'left' && blinkOn ? 2.8 : 0;
-          }
-          if (veh.rightIndMat) {
-            veh.rightIndMat.emissiveIntensity = tp.signalSide === 'right' && blinkOn ? 2.8 : 0;
+          if (isVisible) {
+            if (veh.leftIndMat) {
+              veh.leftIndMat.emissiveIntensity = tp.signalSide === 'left' && blinkOn ? 2.8 : 0;
+            }
+            if (veh.rightIndMat) {
+              veh.rightIndMat.emissiveIntensity = tp.signalSide === 'right' && blinkOn ? 2.8 : 0;
+            }
           }
         } else {
           const axisPos = veh.lane === 'vertical' ? veh.z : veh.x;
@@ -709,7 +951,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
           let approachingSignalStop = false;
           let approachingIndicator: 'left' | 'right' | null = null;
 
-          for (const cCoord of crossCoords) {
+          for (let cIdx = 0; cIdx < crossCoords.length; cIdx++) {
+            const cCoord = crossCoords[cIdx];
             const distToCenter = (cCoord - axisPos) * veh.direction;
             if (distToCenter > 10 && distToCenter < 24) {
               const ix = veh.lane === 'vertical' ? veh.roadCoord : cCoord;
@@ -740,7 +983,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
           if (!veh.turnPhase && veh.plannedTurn === 'uturn') {
             const uturnBays =
               veh.lane === 'vertical' ? ROAD_NETWORK.uturnBaysVerticalZ : ROAD_NETWORK.uturnBaysHorizontalX;
-            for (const bayCoord of uturnBays) {
+            for (let uIdx = 0; uIdx < uturnBays.length; uIdx++) {
+              const bayCoord = uturnBays[uIdx];
               const distToBay = (bayCoord - axisPos) * veh.direction;
               if (distToBay > 6 && distToBay < 18) {
                 approachingIndicator = 'right';
@@ -786,54 +1030,69 @@ export function createTrafficSystem(scene: THREE.Scene): {
             }
           }
 
-          if (veh.leftIndMat) {
-            veh.leftIndMat.emissiveIntensity = approachingIndicator === 'left' && blinkOn ? 2.6 : 0;
-          }
-          if (veh.rightIndMat) {
-            veh.rightIndMat.emissiveIntensity = approachingIndicator === 'right' && blinkOn ? 2.6 : 0;
+          if (isVisible) {
+            const hazardFlash = veh.hazardTimer > 0 && blinkOn;
+            const overtakingSign = shiftingLane && veh.targetLaneOffset < veh.laneOffset ? 'right' : null;
+            const yieldSign = shiftingLane && veh.targetLaneOffset > veh.laneOffset ? 'left' : null;
+            const activeInd = approachingIndicator ?? overtakingSign ?? yieldSign;
+            if (veh.leftIndMat) {
+              veh.leftIndMat.emissiveIntensity = hazardFlash || (activeInd === 'left' && blinkOn) ? 2.6 : 0;
+            }
+            if (veh.rightIndMat) {
+              veh.rightIndMat.emissiveIntensity = hazardFlash || (activeInd === 'right' && blinkOn) ? 2.6 : 0;
+            }
           }
 
-          if (mustStop || approachingSignalStop) {
+          if (mustStop || approachingSignalStop || veh.hazardTimer > 2.8) {
             veh.speed = Math.max(0, veh.speed - 22 * delta);
-          } else if (mustSlow) {
+          } else if (mustSlow || veh.hazardTimer > 0) {
             veh.speed = Math.max(3, veh.speed - 10 * delta);
           } else {
             veh.speed += (veh.targetSpeed - veh.speed) * 0.9 * delta;
           }
 
+          // Smoothly interpolate lateral offset for lane shifts / overtaking / yielding
+          veh.laneOffset += (veh.targetLaneOffset - veh.laneOffset) * Math.min(1, delta * 2.6);
+
           if (veh.lane === 'vertical') {
             veh.z += veh.direction * veh.speed * delta;
+            veh.x = getLanePosition('vertical', veh.roadCoord, veh.direction, veh.laneOffset);
             if (veh.direction === 1 && veh.z > maxZLoop) {
-              veh.z = minZLoop;
-              veh.lastDecisionCoord = -9999;
+              repositionVehicleIntoBubble(veh, selfIdx, busX, busZ, busHeading, viewRadius);
             } else if (veh.direction === -1 && veh.z < minZLoop) {
-              veh.z = maxZLoop;
-              veh.lastDecisionCoord = -9999;
+              repositionVehicleIntoBubble(veh, selfIdx, busX, busZ, busHeading, viewRadius);
             }
           } else {
             veh.x += veh.direction * veh.speed * delta;
+            veh.z = getLanePosition('horizontal', veh.roadCoord, veh.direction, veh.laneOffset);
             if (veh.direction === 1 && veh.x > maxXLoop) {
-              veh.x = minXLoop;
-              veh.lastDecisionCoord = -9999;
+              repositionVehicleIntoBubble(veh, selfIdx, busX, busZ, busHeading, viewRadius);
             } else if (veh.direction === -1 && veh.x < minXLoop) {
-              veh.x = maxXLoop;
-              veh.lastDecisionCoord = -9999;
+              repositionVehicleIntoBubble(veh, selfIdx, busX, busZ, busHeading, viewRadius);
             }
           }
         }
 
-        veh.mesh.visible = minBusDist <= viewRadius + 90;
-        if (veh.mesh.visible) {
+        veh.mesh.visible = isVisible;
+        if (isVisible) {
           const wheelSpin = (veh.speed * delta) / 0.32;
-          veh.wheels.forEach((w) => {
-            w.rotation.x += wheelSpin;
-          });
+          for (let w = 0; w < veh.wheels.length; w++) {
+            veh.wheels[w].rotation.x += wheelSpin;
+          }
           veh.mesh.position.set(veh.x, getTerrainHeight(veh.x, veh.z), veh.z);
           veh.mesh.rotation.y = veh.heading;
         }
       }
 
-      return { collided, vehicle: hitVeh };
+      return {
+        collided,
+        vehicle: hitVeh,
+        hitWorldX,
+        hitWorldZ,
+        targetVelX,
+        targetVelZ,
+        targetMassKg,
+      };
     },
     setTrafficLights: (lightsOn: boolean) => {
       headLampMats.forEach((m) => {
@@ -844,7 +1103,25 @@ export function createTrafficSystem(scene: THREE.Scene): {
       });
     },
     dispose: () => {
-      vehicles.forEach((v) => scene.remove(v.mesh));
+      const disposedGeoms = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      vehicles.forEach((v) => {
+        scene.remove(v.mesh);
+        v.mesh.traverse((obj) => {
+          const meshObj = obj as THREE.Mesh;
+          if (meshObj.geometry && !disposedGeoms.has(meshObj.geometry)) {
+            disposedGeoms.add(meshObj.geometry);
+            meshObj.geometry.dispose();
+          }
+          const mats = Array.isArray(meshObj.material) ? meshObj.material : [meshObj.material];
+          for (const mat of mats) {
+            if (mat && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        });
+      });
       vehicles.length = 0;
     },
   };

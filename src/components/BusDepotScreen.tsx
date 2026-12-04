@@ -21,8 +21,12 @@ import {
   ACHIEVEMENTS,
   BUS_SHOP_SPECS,
   PlayerProgress,
+  calculateRepairCost,
+  calculateWashCost,
   getCareerLevel,
+  getEffectiveBusCustomization,
 } from '../game/gameStore';
+import { BusCoachArtwork } from './BusCoachArtwork';
 import { DailyMissionsPanel } from './DailyMissionsPanel';
 
 interface BusDepotScreenProps {
@@ -64,6 +68,9 @@ export function BusDepotScreen({
     BUS_LIVERIES.find((b) => b.id === progress.selectedBusId) || BUS_LIVERIES[0];
   const activeSpec =
     BUS_SHOP_SPECS.find((s) => s.liveryId === activeBus.id) || BUS_SHOP_SPECS[0];
+  const activeCustom = getEffectiveBusCustomization(progress, activeBus.id);
+  const repairCost = calculateRepairCost(progress.vehicleHealthPct);
+  const washCost = calculateWashCost(progress.dirtinessPct);
 
   const scheduleShifts: Array<{ shift: string; tod: TimeOfDayId; weather: WeatherId }> = [
     { shift: '06:15 AM Express', tod: 'day', weather: 'sunny' },
@@ -117,72 +124,72 @@ export function BusDepotScreen({
   };
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-30 bg-neutral-950/96 text-white flex flex-col overflow-hidden select-none">
+    <div className="fixed inset-0 h-[100dvh] z-30 bg-neutral-950/96 text-white flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Header */}
-      <header className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 border-b border-white/10 bg-neutral-900 shrink-0">
+      <header className="flex items-center justify-between gap-2 px-3 lg:px-5 py-1.5 lg:py-2 border-b border-white/10 bg-neutral-900 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             Menu
           </button>
           <div className="min-w-0">
-            <h1 className="text-xs sm:text-base font-black truncate">
+            <h1 className="font-heading text-lg lg:text-2xl tracking-wide leading-none truncate">
               Tamil Nadu Transport Bus Depot
             </h1>
-            <p className="hidden sm:block text-[11px] text-neutral-400 truncate">
+            <p className="hidden lg:block text-[11px] text-neutral-400 mt-0.5 truncate">
               {progress.driverName} · Lvl {levelInfo.level} {levelInfo.rank}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-emerald-500/30 text-xs font-mono font-black text-emerald-400 tabular-nums">
+          <div className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl bg-neutral-950 border border-emerald-500/30 text-xs font-mono font-black text-emerald-400 tabular-nums">
             ₹{progress.money.toLocaleString('en-IN')}
           </div>
           <button
             onClick={onOpenGarage}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold transition-colors cursor-pointer"
+            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold transition-colors cursor-pointer"
           >
             <Wrench className="w-4 h-4" />
-            <span className="hidden sm:inline">Garage</span>
+            <span className="hidden lg:inline">Garage</span>
           </button>
         </div>
       </header>
 
       {/* Compact Career Stats Strip */}
-      <div className="px-3 sm:px-5 pt-2 grid grid-cols-4 gap-2 shrink-0">
-        <div className="px-2.5 py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
-          <span className="text-[10px] sm:text-[11px] text-neutral-400 truncate">Trips</span>
-          <span className="text-xs sm:text-sm font-black font-mono tabular-nums text-white">
+      <div className="px-3 lg:px-5 pt-1.5 lg:pt-2 grid grid-cols-4 gap-1.5 lg:gap-2 shrink-0">
+        <div className="px-2 lg:px-2.5 py-1 lg:py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
+          <span className="text-[10px] lg:text-[11px] text-neutral-400 truncate">Trips</span>
+          <span className="text-xs lg:text-sm font-black font-mono tabular-nums text-white">
             {progress.completedRoutesCount}
           </span>
         </div>
-        <div className="px-2.5 py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
-          <span className="text-[10px] sm:text-[11px] text-neutral-400 truncate">Distance</span>
-          <span className="text-xs sm:text-sm font-black font-mono tabular-nums text-emerald-400">
+        <div className="px-2 lg:px-2.5 py-1 lg:py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
+          <span className="text-[10px] lg:text-[11px] text-neutral-400 truncate">Distance</span>
+          <span className="text-xs lg:text-sm font-black font-mono tabular-nums text-emerald-400">
             {progress.totalKmDriven.toFixed(1)} km
           </span>
         </div>
-        <div className="px-2.5 py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
-          <span className="text-[10px] sm:text-[11px] text-neutral-400 truncate">Fuel/Toll</span>
-          <span className="text-xs sm:text-sm font-black font-mono tabular-nums text-amber-300">
+        <div className="px-2 lg:px-2.5 py-1 lg:py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
+          <span className="text-[10px] lg:text-[11px] text-neutral-400 truncate">Fuel/Toll</span>
+          <span className="text-xs lg:text-sm font-black font-mono tabular-nums text-amber-300">
             ₹{(progress.totalFuelSpent + progress.totalTollsPaid).toLocaleString('en-IN')}
           </span>
         </div>
-        <div className="px-2.5 py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
-          <span className="text-[10px] sm:text-[11px] text-neutral-400 truncate">Coach</span>
-          <span className="text-xs sm:text-sm font-black font-mono tabular-nums text-sky-300">
+        <div className="px-2 lg:px-2.5 py-1 lg:py-1.5 rounded-xl bg-neutral-900 border border-white/10 flex items-center justify-between gap-1">
+          <span className="text-[10px] lg:text-[11px] text-neutral-400 truncate">Coach</span>
+          <span className="text-xs lg:text-sm font-black font-mono tabular-nums text-sky-300">
             {Math.round(progress.vehicleHealthPct)}%
           </span>
         </div>
       </div>
 
-      {/* Category Tabs + Pager (Zero Horizontal Scroll) */}
-      <div className="px-3 sm:px-5 pt-2 flex items-center justify-between gap-2 shrink-0">
-        <div className="grid grid-cols-5 gap-1.5 flex-1 max-w-3xl">
+      {/* Category Tabs + Pager */}
+      <div className="px-3 lg:px-5 pt-1.5 lg:pt-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="grid grid-cols-5 gap-1 lg:gap-1.5 flex-1 max-w-3xl">
           {(
             [
               { id: 'dispatch', label: 'Dispatch', icon: CalendarClock },
@@ -206,7 +213,7 @@ export function BusDepotScreen({
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded-xl text-[10px] sm:text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap truncate ${
+                className={`min-h-[32px] lg:min-h-[36px] inline-flex items-center justify-center gap-1 lg:gap-1.5 px-1.5 lg:px-2 py-1 rounded-xl text-[10px] lg:text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap truncate ${
                   active
                     ? 'bg-emerald-600 border-emerald-400 text-white'
                     : 'bg-neutral-900 border-white/10 text-neutral-300 hover:bg-neutral-800'
@@ -224,7 +231,7 @@ export function BusDepotScreen({
             <button
               disabled={currentPage === 0}
               onClick={() => handlePageDelta(-1)}
-              className="min-h-[34px] min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+              className="min-h-[30px] min-w-[30px] lg:min-h-[34px] lg:min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -234,7 +241,7 @@ export function BusDepotScreen({
             <button
               disabled={currentPage >= totalPages - 1}
               onClick={() => handlePageDelta(1)}
-              className="min-h-[34px] min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+              className="min-h-[30px] min-w-[30px] lg:min-h-[34px] lg:min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -242,10 +249,10 @@ export function BusDepotScreen({
         )}
       </div>
 
-      {/* Non-Scrolling Body */}
-      <div className="flex-1 min-h-0 overflow-hidden p-3 sm:p-5 flex items-center">
+      {/* Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 lg:p-5 flex items-center">
         {tab === 'dispatch' && (
-          <div className="w-full grid grid-cols-3 gap-2.5 sm:gap-4">
+          <div className="w-full grid grid-cols-3 gap-2 lg:gap-4">
             {visibleRoutes.map((route, idx) => {
               const globalIdx = safeDispatchPage * DISPATCH_PER_PAGE + idx;
               const locked = route.unlockLevel > levelInfo.level;
@@ -253,20 +260,20 @@ export function BusDepotScreen({
               return (
                 <div
                   key={route.id}
-                  className="rounded-2xl bg-neutral-900 border border-white/10 p-3 sm:p-4 flex flex-col justify-between gap-2.5"
+                  className="rounded-2xl bg-neutral-900 border border-white/10 p-2.5 lg:p-4 flex flex-col justify-between gap-2"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-1 text-[10px] sm:text-xs mb-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px] lg:text-xs mb-1">
                       <span className="font-mono font-black text-amber-400">
                         BAY {globalIdx + 1} · {route.code}
                       </span>
                       <span className="text-neutral-400 font-mono truncate">{slot.shift}</span>
                     </div>
-                    <h3 className="text-xs sm:text-sm font-black text-white leading-snug line-clamp-1">
+                    <h3 className="text-xs lg:text-sm font-black text-white leading-snug line-clamp-1">
                       {route.titleEn}
                     </h3>
                     <p className="text-[11px] text-emerald-400 mt-0.5 truncate">{route.titleTa}</p>
-                    <p className="hidden sm:block text-xs text-neutral-400 mt-1.5 line-clamp-2">
+                    <p className="hidden lg:block text-xs text-neutral-400 mt-1.5 line-clamp-2">
                       {route.description}
                     </p>
                   </div>
@@ -277,14 +284,14 @@ export function BusDepotScreen({
                       <span className="text-neutral-500"> · {route.stops.length} stops</span>
                     </div>
                     {locked ? (
-                      <div className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-neutral-800 text-neutral-400 text-[11px] font-bold">
+                      <div className="min-h-[32px] lg:min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-neutral-800 text-neutral-400 text-[11px] font-bold">
                         <Lock className="w-3 h-3 text-amber-400" />
                         Lvl {route.unlockLevel}
                       </div>
                     ) : (
                       <button
                         onClick={() => onLaunchScheduledRoute(route, slot.tod, slot.weather)}
-                        className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition-colors cursor-pointer"
+                        className="min-h-[32px] lg:min-h-[34px] inline-flex items-center gap-1 px-2.5 lg:px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition-colors cursor-pointer"
                       >
                         <Play className="w-3 h-3 fill-current" />
                         Dispatch
@@ -309,25 +316,34 @@ export function BusDepotScreen({
         )}
 
         {tab === 'fleet' && (
-          <div className="w-full max-w-4xl mx-auto rounded-2xl bg-neutral-900 border border-white/10 p-3.5 sm:p-5 space-y-3">
+          <div className="w-full max-w-4xl mx-auto rounded-2xl bg-neutral-900 border border-white/10 p-2.5 lg:p-5 space-y-2.5 lg:space-y-3.5">
             <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400">
-                  Active Depot Bay
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-28 lg:w-36 rounded-xl bg-neutral-950/90 border border-white/10 p-1.5 shrink-0">
+                  <BusCoachArtwork
+                    livery={activeBus}
+                    bodyColorHex={activeCustom.bodyColorHex}
+                    stripeColorHex={activeCustom.stripeColorHex}
+                    registrationNumber={activeCustom.registrationNumber}
+                    wheelStyleId={activeCustom.wheelStyleId}
+                    compact
+                  />
                 </div>
-                <h2 className="text-sm sm:text-lg font-black text-white truncate">{activeBus.name}</h2>
-                <p className="text-[11px] text-neutral-400 truncate">
-                  {activeSpec.chassisModel} · {(activeSpec.weightKg / 1000).toFixed(1)}T ·{' '}
-                  {activeSpec.lengthMeters}m · {activeSpec.seats} Seats
-                </p>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                    Active Depot Bay · {activeCustom.registrationNumber}
+                  </div>
+                  <h2 className="text-xs sm:text-sm lg:text-lg font-black text-white truncate">{activeBus.name}</h2>
+                  <p className="text-[10px] lg:text-[11px] text-neutral-400 truncate">
+                    {activeSpec.chassisModel} · {(activeSpec.weightKg / 1000).toFixed(1)}T ·{' '}
+                    {activeSpec.lengthMeters}m · {activeSpec.seats} Seats
+                  </p>
+                </div>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-neutral-950 font-mono font-black text-xs shrink-0">
-                {activeBus.defaultReg}
-              </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3 sm:p-4 rounded-xl bg-neutral-950 border border-white/10 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
+              <div className="p-2.5 lg:p-4 rounded-xl bg-neutral-950 border border-white/10 space-y-2">
                 <div className="flex justify-between text-xs">
                   <span className="text-neutral-400">Mechanical Health</span>
                   <span className="font-mono font-black text-emerald-400 tabular-nums">
@@ -341,16 +357,16 @@ export function BusDepotScreen({
                   />
                 </div>
                 <button
-                  disabled={progress.vehicleHealthPct >= 99 || progress.money < 150}
+                  disabled={repairCost === 0 || progress.money < repairCost}
                   onClick={onRepairBus}
-                  className="w-full min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-black flex items-center justify-center gap-2 cursor-pointer font-mono tabular-nums"
                 >
                   <Wrench className="w-4 h-4" />
-                  Depot Overhaul (-₹150)
+                  {repairCost === 0 ? 'Coach Healthy (100%)' : `Depot Overhaul (-₹${repairCost})`}
                 </button>
               </div>
 
-              <div className="p-3 sm:p-4 rounded-xl bg-neutral-950 border border-white/10 space-y-2.5">
+              <div className="p-2.5 lg:p-4 rounded-xl bg-neutral-950 border border-white/10 space-y-2">
                 <div className="flex justify-between text-xs">
                   <span className="text-neutral-400">Highway Mud &amp; Dust</span>
                   <span className="font-mono font-black text-amber-300 tabular-nums">
@@ -364,12 +380,12 @@ export function BusDepotScreen({
                   />
                 </div>
                 <button
-                  disabled={progress.dirtinessPct <= 2 || progress.money < 80}
+                  disabled={washCost === 0 || progress.money < washCost}
                   onClick={onWashBus}
-                  className="w-full min-h-[38px] rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[38px] rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-black flex items-center justify-center gap-2 cursor-pointer font-mono tabular-nums"
                 >
                   <Droplets className="w-4 h-4" />
-                  High-Pressure Wash (-₹80)
+                  {washCost === 0 ? 'Bodywork Spotless' : `High-Pressure Wash (-₹${washCost})`}
                 </button>
               </div>
             </div>

@@ -2,10 +2,19 @@ import {
   BUS_SHOP_SPECS,
   BusCustomization,
   ControlScheme,
+  CrashReport,
+  DayNightCycleSpeedMode,
   GameMode,
   GameSettings,
+  RepairServiceId,
   SpeedUnit,
   TrafficDensity,
+  VehicleConditionState,
+  calculateRefuelEstimate,
+  calculateRepairCost,
+  calculateSelectiveRepairCost,
+  calculateWashCost,
+  getEffectiveRealism,
 } from './gameStore';
 import { TRAFFIC_SPEED_MULTS } from './trafficSystem';
 import {
@@ -16,6 +25,7 @@ import {
   HIGHWAY_FACILITIES,
   ROAD_NETWORK,
   ROUTES,
+  TIME_OF_DAY_PRESETS,
   TRAFFIC_RULES,
   BusLivery,
   RouteDefinition,
@@ -26,7 +36,7 @@ import {
 import { BusPhysics } from './busPhysics';
 import { busAudio } from '../audio/busAudio';
 import { FacilityPrompt, GameTelemetry, ReplayFrame, RuleAlertEvent } from './gameEngine';
-import { checkWrongWay, getZoneSpeedLimit, navigationGraph } from './navigationSystem';
+import { checkWrongWay, getSignalState, getZoneSpeedLimit, navigationGraph } from './navigationSystem';
 import { ConvoyPeerTelemetry } from './convoySync';
 
 interface SimpleTrafficVeh {
@@ -50,6 +60,11 @@ export class CanvasEngine {
   private frameId: number = 0;
   private lastTime: number = performance.now();
   private elapsedSec: number = 0;
+  private resizeObserver?: ResizeObserver;
+  private orientationResizeTimer: number = 0;
+  private viewW: number = 1280;
+  private viewH: number = 720;
+  private dpr: number = 1;
 
   private physics: BusPhysics;
   private activeRoute: RouteDefinition = ROUTES[0];
@@ -59,6 +74,14 @@ export class CanvasEngine {
   private cameraMode: number = 0;
   private timeOfDay: TimeOfDayId = 'day';
   private weather: WeatherId = 'sunny';
+  private fromWeather: WeatherId = 'sunny';
+  private targetWeather: WeatherId = 'sunny';
+  private weatherBlend: number = 1.0;
+  private weatherHoldTimer: number = 46;
+  private dynamicWeatherEnabled: boolean = true;
+  private rainIntensity: number = 0;
+  private mistIntensity: number = 0;
+  private roadWetness: number = 0;
   private headlightsOn: boolean = false;
   private highBeam: boolean = false;
   private activeHornId: number = 0;
@@ -81,12 +104,18 @@ export class CanvasEngine {
   private freeRoamFinalStopCompleted = false;
   private boardingTimer = 0;
   private isBoardingActive = false;
+  private boardingTargetCount = 0;
+  private boardingDoneCount = 0;
+  private boardingFareAccum = 0;
+  private boardingStopId = '';
 
   private ruleAlert: RuleAlertEvent | null = null;
   private ruleAlertTimer = 0;
   private ruleAlertSeq = 0;
   private wrongWayCooldown = 0;
   private speedFineCooldown = 0;
+  private redLightCooldown = 0;
+  private lastRedLightJunction = '';
   private ignitionReminderCooldown = 0;
 
   // Cab & Operations State
@@ -112,6 +141,7 @@ export class CanvasEngine {
   private fareBonusMult: number = 1.0;
   private distanceTraveledMeters: number = 0;
   private collisionCountTrip: number = 0;
+  private latestCrashReport: CrashReport | null = null;
 
   private traffic: SimpleTrafficVeh[] = [];
   private activeTrafficLimit: number = 18;
@@ -119,9 +149,19 @@ export class CanvasEngine {
   private convoyPeers: ConvoyPeerTelemetry[] = [];
   private cameraYawOffset = 0;
   private cameraPitchOffset = 0;
+  private mirrorPeek: 'left' | 'right' | null = null;
+  private weatherCycleMult: number = 1.0;
+  private dayNightCycleSpeed: DayNightCycleSpeedMode = 'slow';
+  private dayNightProgressTimer: number = 0;
+  private wasStalled: boolean = false;
+  private brakeOverheatAlertCooldown: number = 0;
   private isPaused: boolean = true;
   private keysHeld: Record<string, boolean> = {};
   private mobileInputsActive = false;
+  private emaFps = 60;
+  private emaFrameMs = 16.6;
+  private telemetryEmitAccum = 0;
+  private currentQuality: 'low' | 'medium' | 'high' | 'ultra' = 'medium';
 
   private onTelemetryCallback?: (t: GameTelemetry) => void;
   private onRouteFinishCallback?: (
@@ -205,11 +245,16 @@ export class CanvasEngine {
     }
   }
 
+  public async preloadWorldAsync(onProgress?: (pct: number) => void): Promise<void> {
+    if (onProgress) onProgress(1);
+  }
+
   public setGameMode(mode: GameMode) {
     this.gameMode = mode;
   }
 
   public setShowcaseOrbit(_active: boolean) {}
+  public setShowcasePreset(_preset: 'front' | 'rear' | 'left' | 'right' | 'interior') {}
 
   public applySettings(settings: GameSettings, applyDefaultCamera: boolean = false) {
     this.speedUnit = settings.speedUnit;
@@ -217,6 +262,19 @@ export class CanvasEngine {
     if (applyDefaultCamera) {
       this.cameraMode = settings.defaultCamera;
     }
+    this.currentQuality = settings.graphicsQuality ?? 'medium';
+    this.dynamicWeatherEnabled = settings.dynamicWeatherEnabled ?? true;
+    const effectiveRealism = getEffectiveRealism(settings);
+    this.physics.applyRealismConfig(effectiveRealism.config);
+    busAudio.setSoundQuality(effectiveRealism.config.soundQuality);
+    this.dayNightCycleSpeed = effectiveRealism.config.dayNightCycleSpeed;
+    this.weatherCycleMult =
+      effectiveRealism.config.weatherFrequency === 'frequent'
+        ? 0.55
+        : effectiveRealism.config.weatherFrequency === 'calm'
+          ? 1.75
+          : 1.0;
+
     this.physics.setSteeringSensitivity(settings.steeringSensitivity);
     this.physics.setAutoReverse(settings.autoReverse);
     this.physics.setManualGearbox(!!settings.manualGearbox);
@@ -251,44 +309,44 @@ export class CanvasEngine {
   }
 
   private initTraffic() {
+    // Seeded around Gandhipuram Coimbatore (-14400, -9900); dynamically recycles around bus in update()
     this.traffic = [
-      { x: -234.8, z: -220, type: 'auto', speed: 10, dir: 1, lane: 'vertical', color: '#facc15' },
-      { x: -245.2, z: 120, type: 'auto', speed: 12, dir: -1, lane: 'vertical', color: '#facc15' },
-      { x: 5.2, z: -40, type: 'car', speed: 14, dir: 1, lane: 'vertical', color: '#ffffff' },
-      { x: 245.2, z: -120, type: 'bus', speed: 13, dir: -1, lane: 'vertical', color: '#0284c7' },
-      { x: 474.8, z: -260, type: 'bus', speed: 14, dir: 1, lane: 'vertical', color: '#dc2626' },
-      { x: -474.8, z: 90, type: 'car', speed: 12, dir: -1, lane: 'vertical', color: '#e2e8f0' },
-      { x: -140, z: -254.8, type: 'auto', speed: 11, dir: 1, lane: 'horizontal', color: '#facc15' },
-      { x: 100, z: -5.2, type: 'car', speed: 15, dir: -1, lane: 'horizontal', color: '#3b82f6' },
-      { x: -60, z: 254.8, type: 'bike', speed: 14, dir: 1, lane: 'horizontal', color: '#10b981' },
-      { x: 80, z: 514.8, type: 'auto', speed: 10, dir: -1, lane: 'horizontal', color: '#facc15' },
-      { x: 220, z: -514.8, type: 'car', speed: 16, dir: 1, lane: 'horizontal', color: '#f97316' },
-      { x: -234.8, z: 320, type: 'bus', speed: 13, dir: 1, lane: 'vertical', color: '#0284c7' },
-      { x: -5.2, z: 240, type: 'auto', speed: 11, dir: -1, lane: 'vertical', color: '#facc15' },
-      { x: 234.8, z: 180, type: 'car', speed: 14, dir: 1, lane: 'vertical', color: '#f8fafc' },
-      { x: 485.2, z: 140, type: 'bike', speed: 15, dir: -1, lane: 'vertical', color: '#1d4ed8' },
-      { x: -485.2, z: -310, type: 'auto', speed: 10, dir: 1, lane: 'vertical', color: '#facc15' },
-      { x: -310, z: 5.2, type: 'car', speed: 14, dir: 1, lane: 'horizontal', color: '#dc2626' },
-      { x: 310, z: 265.2, type: 'bus', speed: 12, dir: -1, lane: 'horizontal', color: '#1e3a8a' },
-      // Heavy & Peak Rush pool (18..36)
-      { x: -245.2, z: -360, type: 'car', speed: 14, dir: -1, lane: 'vertical', color: '#475569' },
-      { x: -234.8, z: 40, type: 'bike', speed: 15, dir: 1, lane: 'vertical', color: '#0f766e' },
-      { x: 5.2, z: -340, type: 'bus', speed: 13, dir: 1, lane: 'vertical', color: '#0284c7' },
-      { x: -5.2, z: 430, type: 'car', speed: 14, dir: -1, lane: 'vertical', color: '#d97706' },
-      { x: 234.8, z: -390, type: 'car', speed: 15, dir: 1, lane: 'vertical', color: '#2563eb' },
-      { x: 245.2, z: 355, type: 'bike', speed: 14, dir: -1, lane: 'vertical', color: '#dc2626' },
-      { x: 474.8, z: 45, type: 'car', speed: 14, dir: 1, lane: 'vertical', color: '#0f766e' },
-      { x: 485.2, z: -215, type: 'auto', speed: 11, dir: -1, lane: 'vertical', color: '#facc15' },
-      { x: -474.8, z: -420, type: 'car', speed: 13, dir: 1, lane: 'vertical', color: '#ffffff' },
-      { x: -185, z: -524.8, type: 'car', speed: 15, dir: 1, lane: 'horizontal', color: '#3b82f6' },
-      { x: 215, z: -514.8, type: 'bus', speed: 12, dir: -1, lane: 'horizontal', color: '#0284c7' },
-      { x: -340, z: -265.2, type: 'car', speed: 14, dir: -1, lane: 'horizontal', color: '#e2e8f0' },
-      { x: 335, z: -254.8, type: 'bike', speed: 15, dir: 1, lane: 'horizontal', color: '#f59e0b' },
-      { x: -180, z: 5.2, type: 'auto', speed: 11, dir: 1, lane: 'horizontal', color: '#facc15' },
-      { x: 260, z: -5.2, type: 'bus', speed: 13, dir: -1, lane: 'horizontal', color: '#1e3a8a' },
-      { x: -110, z: 254.8, type: 'car', speed: 14, dir: 1, lane: 'horizontal', color: '#dc2626' },
-      { x: 190, z: 525.2, type: 'bike', speed: 15, dir: -1, lane: 'horizontal', color: '#10b981' },
-      { x: -335, z: 514.8, type: 'car', speed: 13, dir: 1, lane: 'horizontal', color: '#f8fafc' },
+      { x: -14394.8, z: -9980, type: 'auto', speed: 10, dir: 1, lane: 'vertical', color: '#facc15' },
+      { x: -14405.2, z: -9780, type: 'auto', speed: 12, dir: -1, lane: 'vertical', color: '#facc15' },
+      { x: -14394.8, z: -9640, type: 'car', speed: 14, dir: 1, lane: 'vertical', color: '#ffffff' },
+      { x: -14405.2, z: -10120, type: 'bus', speed: 13, dir: -1, lane: 'vertical', color: '#0284c7' },
+      { x: -14394.8, z: -10260, type: 'bus', speed: 14, dir: 1, lane: 'vertical', color: '#dc2626' },
+      { x: -14405.2, z: -9850, type: 'car', speed: 12, dir: -1, lane: 'vertical', color: '#e2e8f0' },
+      { x: -14540, z: -15594.8, type: 'auto', speed: 11, dir: 1, lane: 'horizontal', color: '#facc15' },
+      { x: -14250, z: -15605.2, type: 'car', speed: 15, dir: -1, lane: 'horizontal', color: '#3b82f6' },
+      { x: -14460, z: -9900, type: 'bike', speed: 14, dir: 1, lane: 'vertical', color: '#10b981' },
+      { x: -14320, z: 5.2, type: 'auto', speed: 10, dir: -1, lane: 'horizontal', color: '#facc15' },
+      { x: -14180, z: -5.2, type: 'car', speed: 16, dir: 1, lane: 'horizontal', color: '#f97316' },
+      { x: -14394.8, z: -9520, type: 'bus', speed: 13, dir: 1, lane: 'vertical', color: '#0284c7' },
+      { x: -14405.2, z: -9600, type: 'auto', speed: 11, dir: -1, lane: 'vertical', color: '#facc15' },
+      { x: -14394.8, z: -9720, type: 'car', speed: 14, dir: 1, lane: 'vertical', color: '#f8fafc' },
+      { x: -14405.2, z: -9940, type: 'bike', speed: 15, dir: -1, lane: 'vertical', color: '#1d4ed8' },
+      { x: -14394.8, z: -10060, type: 'auto', speed: 10, dir: 1, lane: 'vertical', color: '#facc15' },
+      { x: -14510, z: 5.2, type: 'car', speed: 14, dir: 1, lane: 'horizontal', color: '#dc2626' },
+      { x: -14110, z: -5.2, type: 'bus', speed: 12, dir: -1, lane: 'horizontal', color: '#1e3a8a' },
+      { x: -14405.2, z: -10200, type: 'car', speed: 14, dir: -1, lane: 'vertical', color: '#475569' },
+      { x: -14394.8, z: -9840, type: 'bike', speed: 15, dir: 1, lane: 'vertical', color: '#0f766e' },
+      { x: -14394.8, z: -10180, type: 'bus', speed: 13, dir: 1, lane: 'vertical', color: '#0284c7' },
+      { x: -14405.2, z: -9470, type: 'car', speed: 14, dir: -1, lane: 'vertical', color: '#d97706' },
+      { x: -14394.8, z: -10310, type: 'car', speed: 15, dir: 1, lane: 'vertical', color: '#2563eb' },
+      { x: -14405.2, z: -9540, type: 'bike', speed: 14, dir: -1, lane: 'vertical', color: '#dc2626' },
+      { x: -14394.8, z: -9895, type: 'car', speed: 14, dir: 1, lane: 'vertical', color: '#0f766e' },
+      { x: -14405.2, z: -10090, type: 'auto', speed: 11, dir: -1, lane: 'vertical', color: '#facc15' },
+      { x: -14394.8, z: -10340, type: 'car', speed: 13, dir: 1, lane: 'vertical', color: '#ffffff' },
+      { x: -14585, z: 5.2, type: 'car', speed: 15, dir: 1, lane: 'horizontal', color: '#3b82f6' },
+      { x: -14185, z: -5.2, type: 'bus', speed: 12, dir: -1, lane: 'horizontal', color: '#0284c7' },
+      { x: -14740, z: 5.2, type: 'car', speed: 14, dir: -1, lane: 'horizontal', color: '#e2e8f0' },
+      { x: -14065, z: -5.2, type: 'bike', speed: 15, dir: 1, lane: 'horizontal', color: '#f59e0b' },
+      { x: -14580, z: 5.2, type: 'auto', speed: 11, dir: 1, lane: 'horizontal', color: '#facc15' },
+      { x: -14140, z: -5.2, type: 'bus', speed: 13, dir: -1, lane: 'horizontal', color: '#1e3a8a' },
+      { x: -14510, z: 5.2, type: 'car', speed: 14, dir: 1, lane: 'horizontal', color: '#dc2626' },
+      { x: -14210, z: -5.2, type: 'bike', speed: 15, dir: -1, lane: 'horizontal', color: '#10b981' },
+      { x: -14735, z: 5.2, type: 'car', speed: 13, dir: 1, lane: 'horizontal', color: '#f8fafc' },
     ];
   }
 
@@ -297,6 +355,16 @@ export class CanvasEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationResize);
+    document.addEventListener('fullscreenchange', this.handleOrientationResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.handleResize();
+      });
+      this.resizeObserver.observe(this.mount);
+    }
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
@@ -374,14 +442,29 @@ export class CanvasEngine {
     this.keysHeld = {};
   };
 
+  private handleOrientationResize = () => {
+    this.handleResize();
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+    }
+    this.orientationResizeTimer = window.setTimeout(() => {
+      this.handleResize();
+    }, 150);
+  };
+
   private handleResize = () => {
     if (!this.mount || !this.canvas) return;
-    const w = this.mount.clientWidth;
-    const h = this.mount.clientHeight;
+    const rect = this.mount.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width || this.mount.clientWidth || window.innerWidth));
+    const h = Math.max(1, Math.round(rect.height || this.mount.clientHeight || window.innerHeight));
     if (w <= 0 || h <= 0) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = w * dpr;
-    this.canvas.height = h * dpr;
+    const qualityCap = this.currentQuality === 'low' ? 1 : this.currentQuality === 'medium' ? 1.35 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, qualityCap);
+    this.viewW = w;
+    this.viewH = h;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
   };
 
   private triggerRuleAlert(text: string, amount: number, isFine: boolean) {
@@ -436,6 +519,8 @@ export class CanvasEngine {
       } else {
         this.startBoardingSequence();
       }
+    } else if (success && !this.physics.state.doorOpen && this.isBoardingActive) {
+      this.handlePrematureDoorClose();
     }
   }
 
@@ -483,6 +568,15 @@ export class CanvasEngine {
     this.physics.setCondition(healthPct, dirtinessPct);
   }
 
+  public setVehicleCondition(condition: VehicleConditionState) {
+    this.physics.setVehicleCondition(condition);
+  }
+
+  public clearLatestCrashReport() {
+    this.latestCrashReport = null;
+    this.physics.latestCollisionReport = null;
+  }
+
   public restAtStop() {
     const nearRest = this.nearFacilityPrompt?.type === 'rest_stop';
     if (!nearRest && this.physics.state.fatiguePct < 45) {
@@ -496,22 +590,34 @@ export class CanvasEngine {
   }
 
   public repairBusRoadside() {
-    if (this.physics.state.healthPct >= 95) {
+    if (this.physics.state.healthPct >= 98) {
       this.triggerRuleAlert('COACH CONDITION ALREADY OPTIMAL', 0, false);
       return;
     }
-    const cost = TRAFFIC_RULES.repairCost;
+    const cost = calculateRepairCost(this.physics.state.healthPct);
     this.fuelSpentTrip += cost;
     this.physics.repairBus();
     this.triggerRuleAlert(`MECHANIC REPAIR COMPLETE (-₹${cost})`, 0, false);
   }
 
+  public repairServiceRoadside(serviceId: RepairServiceId): number {
+    const cost = calculateSelectiveRepairCost(this.physics.condition, serviceId);
+    if (cost <= 0) {
+      this.triggerRuleAlert('SELECTED SYSTEM ALREADY HEALTHY', 0, false);
+      return 0;
+    }
+    this.fuelSpentTrip += cost;
+    this.physics.repairService(serviceId);
+    this.triggerRuleAlert(`ROADSIDE REPAIR COMPLETE (-₹${cost})`, 0, false);
+    return cost;
+  }
+
   public washBusRoadside() {
-    if (this.physics.state.dirtinessPct <= 5) {
+    if (this.physics.state.dirtinessPct <= 4) {
       this.triggerRuleAlert('COACH BODYWORK ALREADY CLEAN', 0, false);
       return;
     }
-    const cost = TRAFFIC_RULES.washCost;
+    const cost = calculateWashCost(this.physics.state.dirtinessPct);
     this.fuelSpentTrip += cost;
     this.physics.washBus();
     this.triggerRuleAlert(`HIGH-PRESSURE BUS WASH (-₹${cost})`, 0, false);
@@ -567,11 +673,14 @@ export class CanvasEngine {
       this.triggerRuleAlert('VISIT PETROL BUNK TO REFUEL ABOVE 25%', 0, false);
       return;
     }
-    const cost = isNearPetrol ? 120 : 180;
+    const est = calculateRefuelEstimate(this.physics.state.fuelPct, isNearPetrol);
+    const cost = est.cost || (isNearPetrol ? 65 : 140);
     this.physics.refuel(100);
     this.fuelSpentTrip += cost;
     this.triggerRuleAlert(
-      isNearPetrol ? `DIESEL TANK FULL (-₹${cost})` : `ROADSIDE EMERGENCY FUEL (-₹${cost})`,
+      isNearPetrol
+        ? `DIESEL +${est.liters}L FULL TANK (-₹${cost})`
+        : `ROADSIDE EMERGENCY +${est.liters}L (-₹${cost})`,
       0,
       false
     );
@@ -636,12 +745,26 @@ export class CanvasEngine {
   }
 
   public setCameraLookDelta(dxNorm: number, dyNorm: number) {
+    this.mirrorPeek = null;
     this.cameraYawOffset = Math.max(-1.6, Math.min(1.6, this.cameraYawOffset - dxNorm * 1.8));
     this.cameraPitchOffset = Math.max(-0.5, Math.min(0.5, this.cameraPitchOffset - dyNorm));
   }
 
   public resetCameraLook() {
+    this.mirrorPeek = null;
     this.cameraYawOffset = 0;
+    this.cameraPitchOffset = 0;
+  }
+
+  public peekMirrorCamera(side: 'left' | 'right' | null) {
+    this.mirrorPeek = side;
+    if (side === 'left') {
+      this.cameraYawOffset = 0.85;
+    } else if (side === 'right') {
+      this.cameraYawOffset = -0.85;
+    } else {
+      this.cameraYawOffset = 0;
+    }
     this.cameraPitchOffset = 0;
   }
 
@@ -661,19 +784,34 @@ export class CanvasEngine {
 
   public setTimeOfDay(id: TimeOfDayId) {
     this.timeOfDay = id;
-    if (id === 'night' || this.weather === 'rain' || this.weather === 'fog') this.headlightsOn = true;
+    this.dayNightProgressTimer = 0;
+    const preset = TIME_OF_DAY_PRESETS.find((p) => p.id === id);
+    if (preset?.isNight || this.weather === 'rain' || this.weather === 'fog') this.headlightsOn = true;
   }
 
-  public setWeather(weather: WeatherId) {
-    this.weather = weather;
-    this.physics.setWeather(weather);
-    if (weather === 'rain' || weather === 'fog') this.headlightsOn = true;
+  public setWeather(weather: WeatherId, instant: boolean = true) {
+    if (instant) {
+      this.weather = weather;
+      this.fromWeather = weather;
+      this.targetWeather = weather;
+      this.weatherBlend = 1.0;
+      this.weatherHoldTimer = (44 + Math.random() * 24) * this.weatherCycleMult;
+      this.rainIntensity = weather === 'rain' ? 1 : weather === 'cloudy' ? 0.08 : 0;
+      this.mistIntensity = weather === 'fog' ? 1 : weather === 'cloudy' ? 0.28 : weather === 'rain' ? 0.34 : 0;
+      this.roadWetness = weather === 'rain' ? 1 : weather === 'fog' ? 0.06 : weather === 'cloudy' ? 0.08 : 0;
+      this.physics.setWeather(weather);
+      if (weather === 'rain' || weather === 'fog') this.headlightsOn = true;
+    } else {
+      this.fromWeather = this.weather;
+      this.targetWeather = weather;
+      this.weatherBlend = 0;
+    }
   }
 
   public cycleWeather() {
     const list: WeatherId[] = ['sunny', 'cloudy', 'fog', 'rain'];
     const nextIdx = (list.indexOf(this.weather) + 1) % list.length;
-    this.setWeather(list[nextIdx]);
+    this.setWeather(list[nextIdx], true);
   }
 
   public setRoute(route: RouteDefinition) {
@@ -693,6 +831,8 @@ export class CanvasEngine {
     this.nearFacilityPrompt = null;
     this.wrongWayCooldown = 0;
     this.speedFineCooldown = 0;
+    this.redLightCooldown = 0;
+    this.lastRedLightJunction = '';
     this.ruleAlertTimer = 0;
     this.announcementTimer = 0;
     this.ignitionReminderCooldown = 0;
@@ -715,6 +855,10 @@ export class CanvasEngine {
     this.announcementText = null;
     this.isBoardingActive = false;
     this.boardingTimer = 0;
+    this.boardingTargetCount = 0;
+    this.boardingDoneCount = 0;
+    this.boardingFareAccum = 0;
+    this.boardingStopId = '';
 
     const firstStopId = route.stops[0];
     const firstStop = BUS_STOPS.find((s) => s.id === firstStopId) || BUS_STOPS[0];
@@ -732,10 +876,12 @@ export class CanvasEngine {
     const brakeActive = typeof brake === 'number' ? brake > 0.02 : brake;
     this.mobileInputsActive = throttle !== 0 || steer !== 0 || brakeActive || clutch || !!handbrake;
     this.physics.setInputs(throttle, steer, brake, undefined, clutch, handbrake);
-    if (this.physics.state.engineRunning) {
-      busAudio.startEngine();
+    if (!this.isPaused) {
+      if (this.physics.state.engineRunning) {
+        busAudio.startEngine();
+      }
+      busAudio.startAmbientMusic();
     }
-    busAudio.startAmbientMusic();
   }
 
   private isBusAtActiveStop(): boolean {
@@ -751,20 +897,73 @@ export class CanvasEngine {
   }
 
   private startBoardingSequence() {
+    const stop = this.getActiveStop();
+    const stopId = stop ? stop.id : 'stop';
+    if (this.boardingStopId !== stopId) {
+      const currentOnboard = this.physics.state.passengersOnboard;
+      if (currentOnboard > 2 && this.currentStopIndex > 0) {
+        const alighting = Math.max(1, Math.round(currentOnboard * 0.35));
+        this.physics.setPassengersCount(Math.max(0, currentOnboard - alighting));
+      }
+      this.boardingStopId = stopId;
+      this.boardingTargetCount = stop ? stop.passengersWaiting : 4;
+      this.boardingDoneCount = 0;
+      this.boardingFareAccum = 0;
+    }
     this.isBoardingActive = true;
-    this.boardingTimer = 2.0;
+    this.boardingTimer = 0.28;
+  }
+
+  private stepStopBoarding() {
+    const stop = this.getActiveStop();
+    const rate = stop ? stop.ticketRate : 25;
+    const stepPax = this.boardingTargetCount > 10 ? 2 : 1;
+    const actualAdd = Math.min(stepPax, Math.max(0, this.boardingTargetCount - this.boardingDoneCount));
+    if (actualAdd > 0) {
+      this.boardingDoneCount += actualAdd;
+      this.passengersBoardedTotal += actualAdd;
+      this.physics.setPassengersCount(Math.min(62, this.physics.state.passengersOnboard + actualAdd));
+      this.ticketsIssued += actualAdd;
+      const fare = Math.round(actualAdd * rate * this.fareBonusMult);
+      this.boardingFareAccum += fare;
+      this.totalEarnings += fare;
+      busAudio.playTicketPunch();
+    }
+    if (this.boardingDoneCount >= this.boardingTargetCount) {
+      this.completeStopBoarding();
+    } else {
+      this.boardingTimer = 0.3;
+    }
+  }
+
+  private handlePrematureDoorClose() {
+    if (!this.isBoardingActive) return;
+    if (this.boardingDoneCount === 0) {
+      this.isBoardingActive = false;
+      this.triggerRuleAlert('DOORS CLOSED BEFORE PASSENGERS BOARDED', 0, false);
+      return;
+    }
+    this.satisfaction = Math.max(0, this.satisfaction - 3);
+    this.triggerRuleAlert(
+      `DEPARTED EARLY (${this.boardingDoneCount}/${this.boardingTargetCount} BOARDED)`,
+      0,
+      false
+    );
+    this.completeStopBoarding();
   }
 
   private completeStopBoarding() {
     this.isBoardingActive = false;
     const stop = this.getActiveStop();
-    const count = stop ? stop.passengersWaiting : 4;
-    const rate = stop ? stop.ticketRate : 25;
-    this.passengersBoardedTotal += count;
-    this.physics.setPassengersCount(this.passengersBoardedTotal);
-    this.ticketsIssued += count;
-    this.totalEarnings += Math.round(count * rate * this.fareBonusMult);
-    busAudio.playTicketPunch();
+    const count = this.boardingDoneCount > 0 ? this.boardingDoneCount : (stop ? stop.passengersWaiting : 4);
+    if (this.boardingDoneCount === 0) {
+      const rate = stop ? stop.ticketRate : 25;
+      this.passengersBoardedTotal += count;
+      this.physics.setPassengersCount(Math.min(62, this.physics.state.passengersOnboard + count));
+      this.ticketsIssued += count;
+      this.totalEarnings += Math.round(count * rate * this.fareBonusMult);
+      busAudio.playTicketPunch();
+    }
     setTimeout(() => busAudio.playFareChime(), 160);
 
     if (this.currentStopIndex < this.activeRoute.stops.length - 1) {
@@ -799,6 +998,11 @@ export class CanvasEngine {
       this.lastTime = now;
       const dt = Math.min(rawDt, 0.05);
       this.elapsedSec += dt;
+
+      if (rawDt > 0.0005 && rawDt < 0.5) {
+        this.emaFps = this.emaFps * 0.9 + (1 / rawDt) * 0.1;
+        this.emaFrameMs = this.emaFrameMs * 0.9 + rawDt * 1000 * 0.1;
+      }
 
       this.update(dt);
       this.render();
@@ -865,13 +1069,23 @@ export class CanvasEngine {
       cameraMode: this.cameraMode,
       timeOfDay: this.timeOfDay,
       weather: this.weather,
+      targetWeather: this.targetWeather,
+      weatherBlend: Number(this.weatherBlend.toFixed(2)),
+      rainIntensity: Number(this.rainIntensity.toFixed(2)),
+      mistIntensity: Number(this.mistIntensity.toFixed(2)),
+      roadWetness: Number(this.roadWetness.toFixed(2)),
+      windshieldOcclusion: Number(s.windshieldOcclusion.toFixed(2)),
+      wiperSweepPhase: Number(s.wiperSweepPhase.toFixed(3)),
+      dynamicWeatherEnabled: this.dynamicWeatherEnabled,
+      engineOverheat: s.engineOverheat,
+      lowAirPressure: s.lowAirPressure,
       gripFactor: s.gripFactor,
       isDrifting: s.isDrifting,
       isBraking: s.isBraking,
       leftIndicator: s.leftIndicator,
       rightIndicator: s.rightIndicator,
       hazardLights: s.hazardLights,
-      wipersOn: this.weather === 'rain' || s.manualWipers,
+      wipersOn: s.manualWipers,
       cruiseSpeed: s.cruiseControlSpeed,
       headlightsOn: this.headlightsOn,
       highBeam: this.highBeam,
@@ -911,6 +1125,39 @@ export class CanvasEngine {
       replayFrameCount: this.replayFrames.length,
       replaySpeedMult: this.replaySpeedMult,
       collisionsCountTrip: this.collisionCountTrip,
+      brakeTempC: Math.round(s.brakeTempC),
+      brakeFadeFactor: Number(s.brakeFadeFactor.toFixed(2)),
+      isStalled: s.isStalled,
+      surfaceType: s.surfaceType,
+      surfaceLabel: s.surfaceLabel,
+      turboBoostBar: Number(s.turboBoostBar.toFixed(2)),
+      mirrorPeek: this.mirrorPeek,
+      dayNightCycleSpeed: this.dayNightCycleSpeed,
+      boardingProgress: this.isBoardingActive
+        ? {
+            current: this.boardingDoneCount,
+            target: this.boardingTargetCount,
+            boardedFare: this.boardingFareAccum,
+          }
+        : null,
+      refuelCostEstimate: calculateRefuelEstimate(
+        s.fuelPct,
+        this.nearFacilityPrompt?.type === 'petrol'
+      ).cost,
+      repairCostEstimate: calculateRepairCost(s.healthPct),
+      vehicleCondition: this.physics.condition,
+      latestCrashReport: this.latestCrashReport,
+      perfStats: {
+        fps: Math.round(this.emaFps),
+        frameTimeMs: Number(this.emaFrameMs.toFixed(1)),
+        drawCalls: 1,
+        triangles: 0,
+        activeChunks: 1,
+        activeTraffic: this.activeTrafficLimit,
+        memoryMb: 0,
+        pixelRatio: Number(Math.min(window.devicePixelRatio || 1, 2).toFixed(2)),
+        qualityLevel: this.currentQuality,
+      },
     });
   }
 
@@ -966,36 +1213,69 @@ export class CanvasEngine {
       this.physics.setInputs(throttle, steer, brake, this.physics.state.isReverse, clutch);
     }
 
-    const { hitObstacle } = this.physics.update(dt, []);
-    if (hitObstacle) {
+    const { hitObstacle, collisionApplied, obstacleOutcome } = this.physics.update(dt, []);
+    if (hitObstacle && collisionApplied) {
       this.collisionCountTrip += 1;
       this.satisfaction = Math.max(0, this.satisfaction - 5);
+      if (obstacleOutcome?.report) this.latestCrashReport = obstacleOutcome.report;
       this.triggerRuleAlert('COLLISION DAMAGE & PENALTY', TRAFFIC_RULES.collisionFine, true);
     }
 
     for (let i = 0; i < this.activeTrafficLimit; i++) {
       const veh = this.traffic[i];
-      const distToBus = Math.hypot(this.physics.state.x - veh.x, this.physics.state.z - veh.z);
-      if (distToBus < 3.2) {
-        this.collisionCountTrip += 1;
-        this.physics.handleCollisionImpact(1.0);
-        this.satisfaction = Math.max(0, this.satisfaction - 8);
+      const dx = this.physics.state.x - veh.x;
+      const dz = this.physics.state.z - veh.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 640 * 640) {
+        const useVert = veh.lane === 'vertical';
+        const candidates = useVert ? ROAD_NETWORK.verticalX : ROAD_NETWORK.horizontalZ;
+        let bestRoad = candidates[0];
+        let bestD = Math.abs((useVert ? this.physics.state.x : this.physics.state.z) - bestRoad);
+        for (let r = 1; r < candidates.length; r++) {
+          const d = Math.abs((useVert ? this.physics.state.x : this.physics.state.z) - candidates[r]);
+          if (d < bestD) {
+            bestD = d;
+            bestRoad = candidates[r];
+          }
+        }
+        const span = (Math.random() < 0.5 ? 1 : -1) * (150 + Math.random() * 280);
+        if (useVert) {
+          veh.x = veh.dir === 1 ? bestRoad + 5.2 : bestRoad - 5.2;
+          veh.z = Math.max(ROAD_NETWORK.minZ + 30, Math.min(ROAD_NETWORK.maxZ - 30, this.physics.state.z + span));
+        } else {
+          veh.z = veh.dir === 1 ? bestRoad - 5.2 : bestRoad + 5.2;
+          veh.x = Math.max(ROAD_NETWORK.minX + 30, Math.min(ROAD_NETWORK.maxX - 30, this.physics.state.x + span));
+        }
+        continue;
+      }
+      if (dSq < 3.2 * 3.2) {
+        const outcome = this.physics.handleLocalizedCollision({
+          targetType: veh.type,
+          targetLabel: veh.type.toUpperCase(),
+          targetMassKg: veh.type === 'bus' ? 11500 : veh.type === 'auto' ? 420 : veh.type === 'bike' ? 185 : 1450,
+          hitWorldX: veh.x,
+          hitWorldZ: veh.z,
+          impulseFactor: 1.1,
+        });
+        if (outcome.applied) {
+          this.collisionCountTrip += 1;
+          this.satisfaction = Math.max(0, this.satisfaction - 8);
+          if (outcome.report) this.latestCrashReport = outcome.report;
+          this.triggerRuleAlert('TRAFFIC COLLISION', outcome.report?.fineEstimate ?? TRAFFIC_RULES.collisionFine, true);
+        }
       }
 
       const effSpeed = veh.speed * this.trafficSpeedMult;
       if (veh.lane === 'vertical') {
         veh.z += veh.dir * effSpeed * dt;
-        if (veh.dir === 1 && veh.z > 620) veh.z = -620;
-        else if (veh.dir === -1 && veh.z < -620) veh.z = 620;
       } else {
         veh.x += veh.dir * effSpeed * dt;
-        if (veh.dir === 1 && veh.x > 580) veh.x = -580;
-        else if (veh.dir === -1 && veh.x < -580) veh.x = 580;
       }
     }
 
     if (this.wrongWayCooldown > 0) this.wrongWayCooldown -= dt;
     if (this.speedFineCooldown > 0) this.speedFineCooldown -= dt;
+    if (this.redLightCooldown > 0) this.redLightCooldown -= dt;
     if (this.ruleAlertTimer > 0) {
       this.ruleAlertTimer -= dt;
       if (this.ruleAlertTimer <= 0) this.ruleAlert = null;
@@ -1006,6 +1286,34 @@ export class CanvasEngine {
     }
 
     const s = this.physics.state;
+    if (s.isStalled && !this.wasStalled) {
+      busAudio.playEngineStall();
+      this.triggerRuleAlert('ENGINE STALLED! PRESS [I] OR CRANK TO RESTART', 0, false);
+    }
+    this.wasStalled = s.isStalled;
+    if (this.brakeOverheatAlertCooldown > 0) this.brakeOverheatAlertCooldown -= dt;
+    if (s.brakeTempC > 275 && this.brakeOverheatAlertCooldown <= 0) {
+      this.brakeOverheatAlertCooldown = 12;
+      this.triggerRuleAlert('BRAKES OVERHEATING! USE DOWNHILL ENGINE BRAKE', 0, false);
+    }
+
+    if (this.dayNightCycleSpeed !== 'static') {
+      const phaseDurationSec =
+        this.dayNightCycleSpeed === 'fast'
+          ? 32
+          : this.dayNightCycleSpeed === 'normal'
+            ? 68
+            : 120;
+      this.dayNightProgressTimer += dt;
+      if (this.dayNightProgressTimer >= phaseDurationSec) {
+        this.dayNightProgressTimer = 0;
+        const idx = TIME_OF_DAY_PRESETS.findIndex((p) => p.id === this.timeOfDay);
+        const next = TIME_OF_DAY_PRESETS[(idx + 1) % TIME_OF_DAY_PRESETS.length];
+        this.setTimeOfDay(next.id);
+      }
+    }
+    const isNightNow = Boolean(TIME_OF_DAY_PRESETS.find((p) => p.id === this.timeOfDay)?.isNight);
+
     const isWrongWay = checkWrongWay(s.x, s.z, s.heading, s.speedKmh);
     if (isWrongWay && this.wrongWayCooldown <= 0) {
       this.wrongWayCooldown = 4.5;
@@ -1024,7 +1332,7 @@ export class CanvasEngine {
           this.triggerRuleAlert(`FASTag TOLL PAID: ₹${fee}`, 0, false);
         } else if (fac.type === 'police_check' && this.lastPoliceCheckId !== fac.id) {
           this.lastPoliceCheckId = fac.id;
-          const nightLightsMissing = this.timeOfDay === 'night' && !this.headlightsOn;
+          const nightLightsMissing = isNightNow && !this.headlightsOn;
           if (s.speedKmh > 65 || nightLightsMissing || s.healthPct < 35) {
             this.triggerRuleAlert(
               nightLightsMissing ? 'POLICE CHALLAN: NO HEADLIGHTS AT NIGHT!' : 'POLICE CHECK: SPEED/SAFETY FINE!',
@@ -1049,6 +1357,28 @@ export class CanvasEngine {
       this.triggerRuleAlert(`OVERSPEEDING (>${activeZoneLimit} KM/H)`, 25, true);
     }
 
+    if (s.speedKmh > 12 && this.redLightCooldown <= 0) {
+      const fx = Math.sin(s.heading);
+      const fz = Math.cos(s.heading);
+      for (const ix of ROAD_NETWORK.verticalX) {
+        if (Math.abs(s.x - ix) >= 9.5) continue;
+        for (const iz of ROAD_NETWORK.horizontalZ) {
+          if (Math.abs(s.z - iz) < 9.5) {
+            const jKey = `${ix}_${iz}`;
+            if (this.lastRedLightJunction !== jKey) {
+              const sig = getSignalState(ix, iz, this.elapsedSec);
+              const myLight = Math.abs(fz) > Math.abs(fx) ? sig.ns : sig.ew;
+              if (myLight === 'red') {
+                this.lastRedLightJunction = jKey;
+                this.redLightCooldown = 5.0;
+                this.triggerRuleAlert('RED LIGHT VIOLATION!', TRAFFIC_RULES.redLightFine, true);
+              }
+            }
+          }
+        }
+      }
+    }
+
     this.replayRecordTimer += dt;
     if (this.replayRecordTimer >= 0.16 && this.replayFrames.length < 2400) {
       this.replayRecordTimer = 0;
@@ -1065,9 +1395,13 @@ export class CanvasEngine {
     }
 
     if (this.isBoardingActive) {
-      this.boardingTimer -= dt;
-      if (this.boardingTimer <= 0) {
-        this.completeStopBoarding();
+      if (!s.doorOpen || !this.isBusAtActiveStop()) {
+        this.handlePrematureDoorClose();
+      } else {
+        this.boardingTimer -= dt;
+        if (this.boardingTimer <= 0) {
+          this.stepStopBoarding();
+        }
       }
     }
 
@@ -1089,7 +1423,47 @@ export class CanvasEngine {
       }
     }
 
-    if (this.weather === 'rain') {
+    if (this.dynamicWeatherEnabled) {
+      if (this.weatherBlend < 1) {
+        this.weatherBlend = Math.min(1, this.weatherBlend + dt / 16.0);
+        if (this.weatherBlend >= 0.55) this.weather = this.targetWeather;
+      } else {
+        this.weatherHoldTimer -= dt;
+        if (this.weatherHoldTimer <= 0) {
+          this.weatherHoldTimer = (44 + Math.random() * 24) * this.weatherCycleMult;
+          const nextW: WeatherId =
+            this.targetWeather === 'sunny'
+              ? 'cloudy'
+              : this.targetWeather === 'cloudy'
+              ? Math.random() < 0.6 ? 'rain' : 'fog'
+              : this.targetWeather === 'rain'
+              ? 'cloudy'
+              : 'sunny';
+          this.setWeather(nextW, false);
+        }
+      }
+    }
+
+    const wVals = (w: WeatherId) => ({
+      rain: w === 'rain' ? 1 : w === 'cloudy' ? 0.08 : 0,
+      mist: w === 'fog' ? 1 : w === 'cloudy' ? 0.28 : w === 'rain' ? 0.34 : 0,
+      wet: w === 'rain' ? 1 : w === 'fog' ? 0.06 : w === 'cloudy' ? 0.08 : 0,
+    });
+    const fm = wVals(this.fromWeather);
+    const tm = wVals(this.targetWeather);
+    this.rainIntensity = fm.rain + (tm.rain - fm.rain) * this.weatherBlend;
+    this.mistIntensity = fm.mist + (tm.mist - fm.mist) * this.weatherBlend;
+    const tWet = fm.wet + (tm.wet - fm.wet) * this.weatherBlend;
+    this.roadWetness =
+      tWet > this.roadWetness
+        ? Math.min(tWet, this.roadWetness + dt * 0.08)
+        : Math.max(tWet, this.roadWetness - dt * 0.025);
+    this.physics.setWeatherBlend(this.weather, this.rainIntensity, this.mistIntensity, this.roadWetness);
+    this.physics.updateWipersAndVisibility(dt, s.manualWipers);
+    busAudio.updateWeatherAcoustics(this.rainIntensity, this.roadWetness, s.speedKmh);
+    busAudio.updateSurfaceAcoustics(s.surfaceType, s.speedKmh);
+
+    if (this.rainIntensity > 0.55) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
         this.lightningTimer = 9 + Math.random() * 8;
@@ -1101,21 +1475,32 @@ export class CanvasEngine {
       }
     }
 
-    this.emitTelemetry(s.gear, isWrongWay, isSpeeding, activeZoneLimit);
+    this.telemetryEmitAccum += dt;
+    if (this.telemetryEmitAccum >= 0.055) {
+      this.telemetryEmitAccum = 0;
+      this.emitTelemetry(s.gear, isWrongWay, isSpeeding, activeZoneLimit);
+    }
   }
 
   private render() {
     const ctx = this.ctx;
-    const width = this.canvas.width;
-    const height = this.canvas.height;
+    const width = this.viewW;
+    const height = this.viewH;
     if (width === 0 || height === 0) return;
 
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    if (this.timeOfDay === 'night') {
+    if (this.timeOfDay === 'midnight') {
+      ctx.fillStyle = '#030712';
+    } else if (this.timeOfDay === 'night') {
       ctx.fillStyle = '#090d16';
     } else if (this.timeOfDay === 'sunset') {
       ctx.fillStyle = '#3f1d24';
+    } else if (this.timeOfDay === 'sunrise') {
+      ctx.fillStyle = '#3b2618';
+    } else if (this.timeOfDay === 'afternoon') {
+      ctx.fillStyle = '#1b512d';
     } else {
       ctx.fillStyle = '#14532d';
     }
@@ -1125,7 +1510,7 @@ export class CanvasEngine {
     ctx.save();
     ctx.translate(width / 2, height / 2);
 
-    const scale = 5.5;
+    const scale = 5.0 * Math.max(0.75, Math.min(1.4, Math.min(width, height) / 420));
     ctx.scale(scale, scale);
 
     if (this.cameraMode !== 6) {
@@ -1133,15 +1518,15 @@ export class CanvasEngine {
     }
     ctx.translate(-s.x, -s.z);
 
-    // Coastal Ocean
+    // Coastal Ocean (60x scale Bay of Bengal / Indian Ocean)
     ctx.fillStyle = '#0369a1';
-    ctx.fillRect(580, -760, 320, 1520);
-    ctx.fillRect(-760, 620, 1520, 320);
+    ctx.fillRect(29400, -45600, 19200, 91200);
+    ctx.fillRect(-45600, 31600, 91200, 19200);
 
     // Divided 20m Road Network (5x5 Tamil Nadu Trunk Highways)
     ctx.fillStyle = '#27272a';
-    ROAD_NETWORK.verticalX.forEach((vx) => ctx.fillRect(vx - 10, -660, 20, 1320));
-    ROAD_NETWORK.horizontalZ.forEach((hz) => ctx.fillRect(-620, hz - 10, 1240, 20));
+    ROAD_NETWORK.verticalX.forEach((vx) => ctx.fillRect(vx - 10, ROAD_NETWORK.minZ, 20, ROAD_NETWORK.maxZ - ROAD_NETWORK.minZ));
+    ROAD_NETWORK.horizontalZ.forEach((hz) => ctx.fillRect(ROAD_NETWORK.minX, hz - 10, ROAD_NETWORK.maxX - ROAD_NETWORK.minX, 20));
 
     // Curved Mountain Hairpins
     CURVED_ROADS.forEach((seg) => {
@@ -1160,8 +1545,9 @@ export class CanvasEngine {
       ctx.restore();
     });
 
-    // Highway Facilities (Police Checkpost, Construction Zones, Tolls, Bunks, Rest Stops)
+    // Highway Facilities (nearby only)
     HIGHWAY_FACILITIES.forEach((fac) => {
+      if (Math.abs(fac.x - s.x) > 450 || Math.abs(fac.z - s.z) > 450) return;
       ctx.save();
       ctx.translate(fac.x, fac.z);
       ctx.fillStyle =
@@ -1182,9 +1568,11 @@ export class CanvasEngine {
       ctx.restore();
     });
 
-    // Bus Stops
+    // Bus Stops (nearby only)
+    const activeStopId = this.getActiveStop().id;
     BUS_STOPS.forEach((stop) => {
-      const isActive = this.getActiveStop().id === stop.id;
+      if (Math.abs(stop.x - s.x) > 450 || Math.abs(stop.z - s.z) > 450) return;
+      const isActive = activeStopId === stop.id;
       ctx.beginPath();
       ctx.arc(stop.x, stop.z, stop.radius, 0, Math.PI * 2);
       ctx.lineWidth = 0.8;
@@ -1263,13 +1651,14 @@ export class CanvasEngine {
     ctx.restore();
     ctx.restore();
 
-    if (this.weather === 'rain') {
+    if (this.rainIntensity > 0.12) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+      ctx.strokeStyle = `rgba(186, 230, 253, ${(0.65 * this.rainIntensity).toFixed(2)})`;
       ctx.lineWidth = 1.6;
       const now = performance.now() * 0.001;
+      const dropCount = Math.max(20, Math.round(160 * this.rainIntensity));
       ctx.beginPath();
-      for (let i = 0; i < 160; i++) {
+      for (let i = 0; i < dropCount; i++) {
         const rx = ((i * 47 + now * 120) % (width + 60)) - 30;
         const ry = (i * 31 + now * 980) % height;
         ctx.moveTo(rx, ry);
@@ -1277,9 +1666,10 @@ export class CanvasEngine {
       }
       ctx.stroke();
       ctx.restore();
-    } else if (this.weather === 'fog') {
+    }
+    if (this.mistIntensity > 0.15) {
       ctx.save();
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.28)';
+      ctx.fillStyle = `rgba(203, 213, 225, ${(0.28 * this.mistIntensity).toFixed(2)})`;
       ctx.fillRect(0, 0, width, height);
       ctx.restore();
     }
@@ -1296,10 +1686,17 @@ export class CanvasEngine {
     if (this.frameId) {
       cancelAnimationFrame(this.frameId);
     }
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+    }
+    this.resizeObserver?.disconnect();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationResize);
+    document.removeEventListener('fullscreenchange', this.handleOrientationResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     if (this.canvas && this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);
     }

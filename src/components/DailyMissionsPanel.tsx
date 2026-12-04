@@ -45,7 +45,9 @@ export function DailyMissionsPanel({
   return (
     <section
       className={`rounded-2xl bg-neutral-900/94 border border-white/10 shadow-xl ${
-        variant === 'compact' ? 'p-2.5 sm:p-3 space-y-1.5 sm:space-y-2' : 'p-3.5 sm:p-4 space-y-3'
+        variant === 'compact'
+          ? 'p-2 short:p-1.5 lg:p-3 space-y-1 lg:space-y-2'
+          : 'p-3 short:p-2 lg:p-4 space-y-2 lg:space-y-3'
       }`}
     >
       {/* Header */}
@@ -55,12 +57,12 @@ export function DailyMissionsPanel({
           <div className="min-w-0">
             <h2
               className={`font-black text-white tracking-tight truncate leading-tight ${
-                variant === 'compact' ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+                variant === 'compact' ? 'text-xs lg:text-sm' : 'text-xs sm:text-sm lg:text-base'
               }`}
             >
               Daily Driver Missions
             </h2>
-            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-neutral-400 font-mono tabular-nums leading-tight">
+            <div className="flex items-center gap-1.5 text-[10px] lg:text-[11px] text-neutral-400 font-mono tabular-nums leading-tight">
               <span>
                 {completedCount}/{synced.missions.length} Completed
               </span>
@@ -74,14 +76,14 @@ export function DailyMissionsPanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-neutral-400 font-mono tabular-nums shrink-0">
+        <div className="flex items-center gap-1 text-[10px] lg:text-[11px] text-neutral-400 font-mono tabular-nums shrink-0">
           <Clock className="w-3 h-3 text-amber-400" />
           <span>{resetLabel}</span>
         </div>
       </div>
 
       {/* Mission Rows */}
-      <div className={variant === 'compact' ? 'space-y-1.5' : 'grid grid-cols-3 gap-2.5'}>
+      <div className={variant === 'compact' ? 'space-y-1 lg:space-y-1.5' : 'grid grid-cols-3 gap-2 lg:gap-2.5'}>
         {synced.missions.map((entry) => {
           const def = getMissionDef(entry.id);
           const pct = Math.min(100, Math.round((entry.progress / def.target) * 100));
@@ -93,7 +95,9 @@ export function DailyMissionsPanel({
             <div
               key={entry.id}
               className={`rounded-xl border transition-colors ${
-                variant === 'compact' ? 'px-2.5 py-1.5' : 'p-3 flex flex-col justify-between gap-2'
+                variant === 'compact'
+                  ? 'px-2 py-1 lg:px-2.5 lg:py-1.5'
+                  : 'p-2.5 short:p-2 lg:p-3 flex flex-col justify-between gap-1.5 lg:gap-2'
               } ${
                 entry.claimed
                   ? 'bg-neutral-950/60 border-white/5 opacity-75'
@@ -107,15 +111,15 @@ export function DailyMissionsPanel({
                   <div className="min-w-0">
                     <div
                       className={`font-bold text-white leading-tight truncate ${
-                        variant === 'compact' ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'
+                        variant === 'compact' ? 'text-[11px] lg:text-xs' : 'text-xs lg:text-sm'
                       }`}
                     >
                       {def.title}
                     </div>
                     {variant === 'full' && (
                       <>
-                        <div className="text-[11px] text-emerald-400 mt-0.5 truncate">{def.titleTa}</div>
-                        <p className="hidden sm:block text-[11px] text-neutral-400 mt-1 leading-snug line-clamp-2">
+                        <div className="text-[10px] lg:text-[11px] text-emerald-400 mt-0.5 truncate">{def.titleTa}</div>
+                        <p className="hidden lg:block text-[11px] text-neutral-400 mt-1 leading-snug line-clamp-2">
                           {def.description}
                         </p>
                       </>

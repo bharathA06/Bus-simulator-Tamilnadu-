@@ -6,6 +6,7 @@ import { CanvasEngine } from './game/canvasEngine';
 import {
   BUS_LIVERIES,
   BUS_STOPS,
+  ROAD_NETWORK,
   ROUTES,
   BusLivery,
   RouteDefinition,
@@ -14,13 +15,22 @@ import {
 } from './game/constants';
 import {
   ACHIEVEMENTS,
+  BUS_SHOP_SPECS,
   BusCustomization,
+  CrashReport,
   GameMode,
   GameSettings,
   PlayerProgress,
+  RepairServiceId,
   TrafficDensity,
   TrafficSpeedMode,
   TripLogEntry,
+  VehicleConditionState,
+  applySelectiveRepair,
+  calculateRepairCost,
+  calculateSelectiveRepairCost,
+  calculateWashCost,
+  createDefaultVehicleCondition,
   getCareerLevel,
   getEffectiveBusCustomization,
   loadPlayerProgress,
@@ -42,13 +52,13 @@ import {
 import { IntroSequence, LoadingScreen } from './components/IntroLoadingScreens';
 import { MainMenu } from './components/MainMenu';
 import { InteractiveMapScreen } from './components/InteractiveMapScreen';
-import { GarageScreen } from './components/GarageScreen';
+import { GarageScreen, GarageTabId } from './components/GarageScreen';
 import { ShopScreen } from './components/ShopScreen';
 import { BusDepotScreen } from './components/BusDepotScreen';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { GameHUD } from './components/GameHUD';
-import { PauseModal, GameOverModal } from './components/GameModals';
+import { AccidentReportModal, PauseModal, GameOverModal } from './components/GameModals';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { busAudio } from './audio/busAudio';
 
@@ -73,6 +83,9 @@ interface SimulatorEngine {
   setCustomization: (c: BusCustomization) => void;
   setGameMode: (mode: GameMode) => void;
   setShowcaseOrbit: (active: boolean) => void;
+  setShowcaseViewMode?: (mode: 'exterior' | 'interior') => void;
+  setShowcasePreset?: (preset: 'front' | 'rear' | 'left' | 'right' | 'interior') => void;
+  adjustShowcaseOrbit?: (dxNorm: number, dyNorm: number, zoomDelta?: number) => void;
   applySettings: (settings: GameSettings, applyDefaultCamera?: boolean) => void;
   applyUpgrades: (equippedIds: string[]) => void;
   playAirHorn: () => void;
@@ -87,14 +100,18 @@ interface SimulatorEngine {
   shiftGearDown: () => void;
   refuelBus: () => void;
   setCondition: (healthPct: number, dirtinessPct: number) => void;
+  setVehicleCondition?: (condition: VehicleConditionState) => void;
+  clearLatestCrashReport?: () => void;
   toggleIgnition: () => void;
   cycleRadioStation: () => void;
   setRadioStation: (id: number) => void;
   restAtStop: () => void;
   repairBusRoadside: () => void;
+  repairServiceRoadside?: (serviceId: RepairServiceId) => number;
   washBusRoadside: () => void;
   adjustSeat: (deltaY: number) => void;
   toggleMirrorView: () => void;
+  peekMirrorCamera?: (side: 'left' | 'right' | null) => void;
   announceNextStop: () => void;
   startReplay: () => void;
   stopReplay: () => void;
@@ -125,6 +142,7 @@ interface SimulatorEngine {
     handbrake?: boolean
   ) => void;
   setPaused: (paused: boolean) => void;
+  preloadWorldAsync?: (onProgress?: (pct: number) => void) => Promise<void>;
   dispose: () => void;
 }
 
@@ -134,11 +152,15 @@ export default function App() {
 
   const [progress, setProgress] = useState<PlayerProgress>(() => loadPlayerProgress());
   const [screen, setScreen] = useState<ScreenState>('INTRO');
+  const [preloadProgress, setPreloadProgress] = useState<number>(0);
+  const [isStreamingRoute, setIsStreamingRoute] = useState<boolean>(false);
   const [activeMode, setActiveMode] = useState<GameMode>('career');
   const [mapInitialFocus, setMapInitialFocus] = useState<'map' | 'route'>('route');
   const [selectedRoute, setSelectedRoute] = useState<RouteDefinition>(ROUTES[0]);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [is2DMode, setIs2DMode] = useState<boolean>(false);
+  const [garageInitialTab, setGarageInitialTab] = useState<GarageTabId>('paint');
+  const [activeAccidentReport, setActiveAccidentReport] = useState<CrashReport | null>(null);
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
@@ -182,6 +204,10 @@ export default function App() {
   const lastLiveMissionFlushRef = useRef<number>(0);
   const lastWeatherRef = useRef<WeatherId>(progress.settings.preferredWeather);
   const lastTimeOfDayRef = useRef<TimeOfDayId>(progress.settings.preferredTimeOfDay);
+  const lastProcessedCrashIdRef = useRef<string | null>(null);
+  const latestVehicleConditionRef = useRef<VehicleConditionState>(
+    progress.vehicleCondition || createDefaultVehicleCondition(progress.vehicleHealthPct)
+  );
   const [dailyMissionBanner, setDailyMissionBanner] = useState<string | null>(null);
   const bannerTimeoutRef = useRef<number | null>(null);
   const prevDefaultCameraRef = useRef<number>(progress.settings.defaultCamera);
@@ -271,6 +297,28 @@ export default function App() {
     cameraMode: progress.settings.defaultCamera,
     timeOfDay: progress.settings.preferredTimeOfDay,
     weather: progress.settings.preferredWeather,
+    targetWeather: progress.settings.preferredWeather,
+    weatherBlend: 1,
+    rainIntensity:
+      progress.settings.preferredWeather === 'rain'
+        ? 1
+        : progress.settings.preferredWeather === 'cloudy'
+          ? 0.08
+          : 0,
+    mistIntensity:
+      progress.settings.preferredWeather === 'fog'
+        ? 1
+        : progress.settings.preferredWeather === 'rain'
+          ? 0.34
+          : progress.settings.preferredWeather === 'cloudy'
+            ? 0.28
+            : 0,
+    roadWetness: progress.settings.preferredWeather === 'rain' ? 1 : 0,
+    windshieldOcclusion: 0,
+    wiperSweepPhase: 0,
+    dynamicWeatherEnabled: progress.settings.dynamicWeatherEnabled ?? true,
+    engineOverheat: false,
+    lowAirPressure: false,
     gripFactor: 1.0,
     isDrifting: false,
     isBraking: false,
@@ -290,7 +338,7 @@ export default function App() {
     nextStopZ: initialStop.z,
     nextManeuver: 'arrive',
     maneuverDistance: 0,
-    nextRoadName: ROAD_NAMES_VERTICAL[-240],
+    nextRoadName: ROAD_NAMES_VERTICAL[ROAD_NETWORK.verticalX[1]] || 'Avinashi Road (NH-544)',
     routePolyline: [],
     trafficDots: [],
     convoyPeers: [],
@@ -311,6 +359,18 @@ export default function App() {
     replayFrameCount: 0,
     replaySpeedMult: 1,
     collisionsCountTrip: 0,
+    brakeTempC: 45,
+    brakeFadeFactor: 1,
+    isStalled: false,
+    surfaceType: 'smooth_asphalt',
+    surfaceLabel: 'NH Asphalt',
+    turboBoostBar: 0,
+    mirrorPeek: null,
+    dayNightCycleSpeed: progress.settings.realism?.dayNightCycleSpeed ?? 'slow',
+    repairCostEstimate: 0,
+    vehicleCondition:
+      progress.vehicleCondition || createDefaultVehicleCondition(progress.vehicleHealthPct),
+    latestCrashReport: null,
   });
 
   const updateProgress = useCallback((updater: (prev: PlayerProgress) => PlayerProgress) => {
@@ -327,7 +387,43 @@ export default function App() {
       passengersBoardedRef.current = t.passengersBoarded;
       lastWeatherRef.current = t.weather;
       lastTimeOfDayRef.current = t.timeOfDay;
+      if (t.vehicleCondition) {
+        latestVehicleConditionRef.current = t.vehicleCondition;
+      }
       setTelemetry(t);
+
+      // Process localized crash report once per unique collision ID
+      const crash = t.latestCrashReport;
+      if (!t.isReplaying && crash && crash.id !== lastProcessedCrashIdRef.current) {
+        lastProcessedCrashIdRef.current = crash.id;
+        const nextCond =
+          t.vehicleCondition || createDefaultVehicleCondition(t.healthPct);
+        updateProgress((prev) => {
+          const prevStats = prev.driverStats || {
+            totalCrashes: 0,
+            cleanTrips: 0,
+            safetyScore: 100,
+          };
+          return {
+            ...prev,
+            vehicleHealthPct: nextCond.overall,
+            vehicleCondition: nextCond,
+            crashHistory: [crash, ...(prev.crashHistory || [])].slice(0, 25),
+            driverStats: {
+              ...prevStats,
+              totalCrashes: prevStats.totalCrashes + 1,
+              safetyScore: Math.max(
+                0,
+                Math.min(100, prevStats.safetyScore + crash.safetyScoreDelta)
+              ),
+            },
+          };
+        });
+        if (crash.severity === 'severe' || crash.severity === 'critical') {
+          setActiveAccidentReport(crash);
+          engineRef.current?.setPaused(true);
+        }
+      }
 
       // Accumulate live Coimbatore corridor km & passenger boarding deltas for Daily Missions
       if (!t.isReplaying) {
@@ -461,6 +557,18 @@ export default function App() {
           timeOfDay: lastTimeOfDayRef.current,
         });
 
+        const prevStats = prev.driverStats || {
+          totalCrashes: 0,
+          cleanTrips: 0,
+          safetyScore: 100,
+        };
+        const cleanTrip = success && (expenses?.collisionsCount ?? 0) === 0;
+        const latestCond = latestVehicleConditionRef.current;
+        const persistedCond =
+          expenses?.healthPct !== undefined && Math.abs(latestCond.overall - expenses.healthPct) <= 2
+            ? latestCond
+            : createDefaultVehicleCondition(expenses?.healthPct ?? prev.vehicleHealthPct);
+
         return {
           ...prev,
           money: Math.max(0, prev.money + netCash + achievementBonus),
@@ -470,7 +578,15 @@ export default function App() {
           totalKmDriven: nextKm,
           totalFuelSpent: prev.totalFuelSpent + fuelSpent,
           totalTollsPaid: prev.totalTollsPaid + tollsPaid,
-          vehicleHealthPct: expenses?.healthPct ?? prev.vehicleHealthPct,
+          vehicleHealthPct: expenses?.healthPct ?? persistedCond.overall,
+          vehicleCondition: persistedCond,
+          driverStats: {
+            ...prevStats,
+            cleanTrips: cleanTrip ? prevStats.cleanTrips + 1 : prevStats.cleanTrips,
+            safetyScore: cleanTrip
+              ? Math.min(100, prevStats.safetyScore + 2)
+              : prevStats.safetyScore,
+          },
           dirtinessPct: expenses?.dirtinessPct ?? prev.dirtinessPct,
           unlockedAchievements: Array.from(unlocked),
           tripLogs: [tripEntry, ...prev.tripLogs].slice(0, 30),
@@ -540,17 +656,26 @@ export default function App() {
   // Track device portrait vs landscape orientation and attempt automatic landscape lock
   useEffect(() => {
     const checkOrientation = () => {
-      setIsPortrait(window.innerHeight > window.innerWidth);
+      const vw = window.visualViewport?.width ?? window.innerWidth;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      setIsPortrait(vh > vw);
     };
     const orientationApi = window.screen?.orientation as unknown as {
       lock?: (orientation: string) => Promise<void>;
+      addEventListener?: (type: string, cb: () => void) => void;
+      removeEventListener?: (type: string, cb: () => void) => void;
     } | undefined;
     orientationApi?.lock?.('landscape').catch(() => {});
+    checkOrientation();
     window.addEventListener('resize', checkOrientation);
     window.addEventListener('orientationchange', checkOrientation);
+    window.visualViewport?.addEventListener('resize', checkOrientation);
+    orientationApi?.addEventListener?.('change', checkOrientation);
     return () => {
       window.removeEventListener('resize', checkOrientation);
       window.removeEventListener('orientationchange', checkOrientation);
+      window.visualViewport?.removeEventListener('resize', checkOrientation);
+      orientationApi?.removeEventListener?.('change', checkOrientation);
     };
   }, []);
 
@@ -609,12 +734,32 @@ export default function App() {
     engine.applyUpgrades(progress.equippedUpgrades);
     engine.setCustomization(activeCustom);
     engine.setCondition(progress.vehicleHealthPct, progress.dirtinessPct);
+    if (progress.vehicleCondition) {
+      engine.setVehicleCondition?.(progress.vehicleCondition);
+    }
     engine.setTimeOfDay(progress.settings.preferredTimeOfDay);
     engine.setWeather(progress.settings.preferredWeather);
     engine.setPaused(true);
     engine.setShowcaseOrbit(false);
 
+    let cancelled = false;
+    if (engine.preloadWorldAsync) {
+      engine
+        .preloadWorldAsync((pct) => {
+          if (!cancelled) setPreloadProgress(Math.min(100, Math.round(pct * 100)));
+        })
+        .then(() => {
+          if (!cancelled) setPreloadProgress(100);
+        })
+        .catch(() => {
+          if (!cancelled) setPreloadProgress(100);
+        });
+    } else {
+      setPreloadProgress(100);
+    }
+
     return () => {
+      cancelled = true;
       engine.dispose();
       engineRef.current = null;
     };
@@ -647,13 +792,16 @@ export default function App() {
   useEffect(() => {
     if (!engineRef.current || screen === 'PLAYING') return;
     engineRef.current.setCondition(progress.vehicleHealthPct, progress.dirtinessPct);
-  }, [progress.vehicleHealthPct, progress.dirtinessPct, screen]);
+    if (progress.vehicleCondition) {
+      engineRef.current.setVehicleCondition?.(progress.vehicleCondition);
+    }
+  }, [progress.vehicleHealthPct, progress.vehicleCondition, progress.dirtinessPct, screen]);
 
   // Sync Engine Pause, Showcase Orbit, Replay/Audio Standby, Daily Mission Rollover & Buffered Live Deltas with ScreenState
   useEffect(() => {
-    busAudio.setStandbyPaused(screen === 'EXITED');
+    busAudio.setStandbyPaused(screen !== 'PLAYING');
     if (!engineRef.current) return;
-    engineRef.current.setPaused(screen !== 'PLAYING');
+    engineRef.current.setPaused(screen !== 'PLAYING' || activeAccidentReport !== null);
     engineRef.current.setShowcaseOrbit(screen === 'MAIN_MENU' || screen === 'GARAGE');
     if (screen !== 'PLAYING' && screen !== 'PAUSED') {
       engineRef.current.stopReplay();
@@ -680,7 +828,7 @@ export default function App() {
         return synced;
       });
     }
-  }, [screen, updateProgress]);
+  }, [screen, activeAccidentReport, updateProgress]);
 
   // Global Keyboard Navigation (Esc toggles Pause during gameplay or returns from sub-screens)
   useEffect(() => {
@@ -728,7 +876,7 @@ export default function App() {
     setScreen('MAP_PLANNER');
   };
 
-  const handleLaunchDrive = (
+  const handleLaunchDrive = async (
     route: RouteDefinition,
     timeOfDay: TimeOfDayId,
     weather: WeatherId,
@@ -771,9 +919,23 @@ export default function App() {
       engineRef.current.applyUpgrades(progress.equippedUpgrades);
       engineRef.current.setRoute(route);
       engineRef.current.setCondition(progress.vehicleHealthPct, progress.dirtinessPct);
+      if (progress.vehicleCondition) {
+        engineRef.current.setVehicleCondition?.(progress.vehicleCondition);
+      }
+      engineRef.current.clearLatestCrashReport?.();
+      setActiveAccidentReport(null);
+      lastProcessedCrashIdRef.current = null;
       engineRef.current.setTimeOfDay(timeOfDay);
       engineRef.current.setWeather(weather);
       engineRef.current.setShowcaseOrbit(false);
+      if (engineRef.current.preloadWorldAsync) {
+        setIsStreamingRoute(true);
+        try {
+          await engineRef.current.preloadWorldAsync();
+        } finally {
+          setIsStreamingRoute(false);
+        }
+      }
       engineRef.current.setPaused(false);
     }
 
@@ -797,7 +959,10 @@ export default function App() {
 
   const handleBuyBus = (busId: string, price: number) => {
     updateProgress((prev) => {
-      if (prev.ownedBusIds.includes(busId) || prev.money < price) return prev;
+      const spec = BUS_SHOP_SPECS.find((s) => s.liveryId === busId);
+      if (!spec || getCareerLevel(prev.xp).level < spec.unlockLevel) return prev;
+      const effectivePrice = Number.isFinite(price) && price >= 0 ? price : spec.price;
+      if (prev.ownedBusIds.includes(busId) || prev.money < effectivePrice) return prev;
       const nextOwned = [...prev.ownedBusIds, busId];
       const unlocked = new Set(prev.unlockedAchievements);
       let bonus = 0;
@@ -807,7 +972,7 @@ export default function App() {
       }
       return {
         ...prev,
-        money: prev.money - price + bonus,
+        money: prev.money - effectivePrice + bonus,
         ownedBusIds: nextOwned,
         selectedBusId: busId,
         unlockedAchievements: Array.from(unlocked),
@@ -849,34 +1014,78 @@ export default function App() {
 
   const handleGarageRepair = () => {
     updateProgress((prev) => {
-      if (prev.money < 150 || prev.vehicleHealthPct >= 99) return prev;
-      return { ...prev, money: prev.money - 150, vehicleHealthPct: 100 };
+      const currentCond =
+        prev.vehicleCondition || createDefaultVehicleCondition(prev.vehicleHealthPct);
+      if (currentCond.overall >= 99) return prev;
+      const cost = calculateRepairCost(currentCond.overall);
+      if (cost <= 0 || prev.money < cost) return prev;
+      const restored = createDefaultVehicleCondition(100);
+      engineRef.current?.setVehicleCondition?.(restored);
+      return {
+        ...prev,
+        money: prev.money - cost,
+        vehicleHealthPct: 100,
+        vehicleCondition: restored,
+      };
+    });
+  };
+
+  const handleRepairService = (serviceId: RepairServiceId) => {
+    updateProgress((prev) => {
+      const currentCond =
+        prev.vehicleCondition || createDefaultVehicleCondition(prev.vehicleHealthPct);
+      const cost = calculateSelectiveRepairCost(currentCond, serviceId);
+      if (cost <= 0 || prev.money < cost) return prev;
+      const nextCond = applySelectiveRepair(currentCond, serviceId);
+      engineRef.current?.setVehicleCondition?.(nextCond);
+      return {
+        ...prev,
+        money: prev.money - cost,
+        vehicleHealthPct: nextCond.overall,
+        vehicleCondition: nextCond,
+      };
     });
   };
 
   const handleGarageWash = () => {
     updateProgress((prev) => {
-      if (prev.money < 80 || prev.dirtinessPct <= 2) return prev;
-      return { ...prev, money: prev.money - 80, dirtinessPct: 0 };
+      if (prev.dirtinessPct <= 2) return prev;
+      const cost = calculateWashCost(prev.dirtinessPct);
+      if (cost <= 0 || prev.money < cost) return prev;
+      return { ...prev, money: prev.money - cost, dirtinessPct: 0 };
     });
   };
 
-  const handleRestart = () => {
+  const handleRestart = async () => {
     lastLiveMissionDistRef.current = 0;
     lastLiveMissionPaxRef.current = 0;
     liveCbtKmAccumRef.current = 0;
     livePaxAccumRef.current = 0;
+    setActiveAccidentReport(null);
+    lastProcessedCrashIdRef.current = null;
     if (engineRef.current) {
       engineRef.current.stopReplay();
+      engineRef.current.clearLatestCrashReport?.();
       engineRef.current.setGameMode(activeMode);
       engineRef.current.setRoute(selectedRoute);
       engineRef.current.setCondition(progress.vehicleHealthPct, progress.dirtinessPct);
+      if (progress.vehicleCondition) {
+        engineRef.current.setVehicleCondition?.(progress.vehicleCondition);
+      }
+      if (engineRef.current.preloadWorldAsync) {
+        setIsStreamingRoute(true);
+        try {
+          await engineRef.current.preloadWorldAsync();
+        } finally {
+          setIsStreamingRoute(false);
+        }
+      }
       engineRef.current.setPaused(false);
     }
     setScreen('PLAYING');
   };
 
-  const handleNextRoute = () => {
+  const handleNextRoute = async () => {
     const currIdx = ROUTES.findIndex((r) => r.id === selectedRoute.id);
     const nextRoute = currIdx >= 0 ? ROUTES[(currIdx + 1) % ROUTES.length] : ROUTES[0];
     setSelectedRoute(nextRoute);
@@ -884,11 +1093,25 @@ export default function App() {
     lastLiveMissionPaxRef.current = 0;
     liveCbtKmAccumRef.current = 0;
     livePaxAccumRef.current = 0;
+    setActiveAccidentReport(null);
+    lastProcessedCrashIdRef.current = null;
     if (engineRef.current) {
       engineRef.current.stopReplay();
+      engineRef.current.clearLatestCrashReport?.();
       engineRef.current.setGameMode(activeMode);
       engineRef.current.setRoute(nextRoute);
       engineRef.current.setCondition(progress.vehicleHealthPct, progress.dirtinessPct);
+      if (progress.vehicleCondition) {
+        engineRef.current.setVehicleCondition?.(progress.vehicleCondition);
+      }
+      if (engineRef.current.preloadWorldAsync) {
+        setIsStreamingRoute(true);
+        try {
+          await engineRef.current.preloadWorldAsync();
+        } finally {
+          setIsStreamingRoute(false);
+        }
+      }
       engineRef.current.setPaused(false);
     }
     setScreen('PLAYING');
@@ -922,22 +1145,25 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="relative w-screen h-[100dvh] max-h-[100dvh] overflow-hidden bg-neutral-950 font-sans">
+      <main className="fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-neutral-950 font-sans">
         {/* Persistent Live 3D / 2D Simulation Viewport */}
-        <div ref={canvasMountRef} className="absolute inset-0 w-full h-full z-0 pointer-events-auto" />
+        <div
+          ref={canvasMountRef}
+          className="absolute inset-0 w-full h-full overflow-hidden z-0 pointer-events-auto"
+        />
 
         {/* PWA Offline Notice */}
         <OfflineIndicator />
 
         {/* Fixed Landscape Orientation Guard when device is held vertically */}
         {isPortrait && (
-          <div className="fixed inset-0 z-[100] bg-neutral-950/98 backdrop-blur-xl flex items-center justify-center p-6 text-white select-none overflow-hidden">
-            <div className="max-w-sm w-full rounded-2xl bg-neutral-900 border border-amber-400/40 p-6 text-center space-y-4 shadow-2xl">
-              <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center mx-auto">
-                <RotateCw className="w-7 h-7 text-amber-400" />
+          <div className="fixed inset-0 z-[100] bg-neutral-950/96 flex items-center justify-center safe-area-screen p-4 text-white select-none overflow-hidden">
+            <div className="max-w-sm w-full rounded-2xl bg-neutral-900 border border-amber-400/40 p-5 text-center space-y-3.5 shadow-2xl">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center mx-auto">
+                <RotateCw className="w-6 h-6 text-amber-400" />
               </div>
               <div>
-                <h2 className="text-lg font-black tracking-tight">Rotate Device to Landscape</h2>
+                <h2 className="text-base sm:text-lg font-black tracking-tight">Rotate Device to Landscape</h2>
                 <p className="text-xs text-neutral-300 mt-1.5 leading-relaxed">
                   Tamil Nadu Bus Simulator runs on a fixed landscape screen with zero scrolling for full cockpit visibility and touch controls.
                 </p>
@@ -953,6 +1179,18 @@ export default function App() {
           </div>
         )}
 
+        {/* Async Chunk Streaming Overlay on Distant Route Launch */}
+        {isStreamingRoute && (
+          <div className="fixed inset-0 z-50 bg-neutral-950/94 flex items-center justify-center safe-area-screen p-4 text-white select-none">
+            <div className="px-6 py-4 rounded-2xl bg-neutral-900 border border-emerald-400/40 text-center space-y-1.5 shadow-2xl">
+              <div className="text-xs font-mono uppercase tracking-widest text-emerald-400">
+                Streaming Tamil Nadu Corridor Chunks
+              </div>
+              <div className="text-sm font-black">Preparing Highway Sector &amp; Traffic...</div>
+            </div>
+          </div>
+        )}
+
         {/* 2D Fallback Notice */}
         {is2DMode && screen === 'PLAYING' && (
           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-mono pointer-events-none">
@@ -964,7 +1202,12 @@ export default function App() {
         {screen === 'INTRO' && <IntroSequence onComplete={() => setScreen('LOADING')} />}
 
         {/* 2. Loading Screen with Staged Progress Bar */}
-        {screen === 'LOADING' && <LoadingScreen onLoaded={() => setScreen('MAIN_MENU')} />}
+        {screen === 'LOADING' && (
+          <LoadingScreen
+            externalProgress={preloadProgress}
+            onLoaded={() => setScreen('MAIN_MENU')}
+          />
+        )}
 
         {/* 3. Main Menu */}
         {screen === 'MAIN_MENU' && (
@@ -974,7 +1217,10 @@ export default function App() {
             onToggleMute={handleToggleMute}
             onSelectMode={handleSelectMode}
             onOpenMapPlanner={handleOpenMapPlanner}
-            onOpenGarage={() => setScreen('GARAGE')}
+            onOpenGarage={() => {
+              setGarageInitialTab('paint');
+              setScreen('GARAGE');
+            }}
             onOpenShop={() => setScreen('SHOP')}
             onOpenDepot={() => setScreen('BUS_DEPOT')}
             onOpenMultiplayer={() => setScreen('MULTIPLAYER')}
@@ -1004,13 +1250,24 @@ export default function App() {
         {screen === 'GARAGE' && (
           <GarageScreen
             progress={progress}
+            initialTab={garageInitialTab}
             onBack={() => setScreen('MAIN_MENU')}
             onSelectBus={handleSelectBus}
             onToggleUpgrade={handleToggleUpgrade}
             onUpdateCustomization={handleUpdateCustomization}
             onRepairBus={handleGarageRepair}
+            onRepairService={handleRepairService}
             onWashBus={handleGarageWash}
             onOpenShop={() => setScreen('SHOP')}
+            onShowcaseOrbitDrag={(dxNorm, dyNorm, zoomDelta) =>
+              engineRef.current?.adjustShowcaseOrbit?.(dxNorm, dyNorm, zoomDelta)
+            }
+            onShowcaseViewModeChange={(mode) =>
+              engineRef.current?.setShowcaseViewMode?.(mode)
+            }
+            onShowcasePreset={(preset) =>
+              engineRef.current?.setShowcasePreset?.(preset)
+            }
           />
         )}
 
@@ -1019,7 +1276,10 @@ export default function App() {
           <ShopScreen
             progress={progress}
             onBack={() => setScreen('MAIN_MENU')}
-            onOpenGarage={() => setScreen('GARAGE')}
+            onOpenGarage={() => {
+              setGarageInitialTab('paint');
+              setScreen('GARAGE');
+            }}
             onBuyBus={handleBuyBus}
             onBuyUpgrade={handleBuyUpgrade}
           />
@@ -1035,7 +1295,10 @@ export default function App() {
             onLaunchScheduledRoute={(route, tod, w) => {
               handleLaunchDrive(route, tod, w, undefined, 'career');
             }}
-            onOpenGarage={() => setScreen('GARAGE')}
+            onOpenGarage={() => {
+              setGarageInitialTab('workshop');
+              setScreen('GARAGE');
+            }}
             onClaimDailyMission={handleClaimDailyMission}
             onClaimDailySweep={handleClaimDailySweep}
           />
@@ -1069,6 +1332,7 @@ export default function App() {
             steeringMode={progress.settings.steeringMode}
             hudOpacity={progress.settings.hudOpacity}
             vibrationEnabled={progress.settings.vibrationEnabled}
+            showPerformanceHud={progress.settings.showPerformanceHud ?? false}
             onAirHorn={() => engineRef.current?.playAirHorn()}
             onStartAirHorn={() => engineRef.current?.startAirHorn()}
             onStopAirHorn={() => engineRef.current?.stopAirHorn()}
@@ -1085,8 +1349,10 @@ export default function App() {
             onRestBreak={() => engineRef.current?.restAtStop()}
             onRepairRoadside={() => engineRef.current?.repairBusRoadside()}
             onWashRoadside={() => engineRef.current?.washBusRoadside()}
+            onInspectBus={() => engineRef.current?.setCameraMode(4)}
             onAdjustSeat={(deltaY) => engineRef.current?.adjustSeat(deltaY)}
             onToggleMirror={() => engineRef.current?.toggleMirrorView()}
+            onPeekMirror={(side) => engineRef.current?.peekMirrorCamera?.(side)}
             onAnnounceStop={() => engineRef.current?.announceNextStop()}
             onToggleReplayPause={() => engineRef.current?.toggleReplayPause()}
             onScrubReplay={(pct) => engineRef.current?.scrubReplay(pct)}
@@ -1115,6 +1381,54 @@ export default function App() {
             }
           />
         )}
+
+        {/* 10b. Severe / Critical Accident Report Modal */}
+        <AccidentReportModal
+          isOpen={screen === 'PLAYING' && activeAccidentReport !== null}
+          report={activeAccidentReport}
+          condition={
+            telemetry.vehicleCondition ||
+            progress.vehicleCondition ||
+            createDefaultVehicleCondition(telemetry.healthPct)
+          }
+          money={progress.money}
+          onContinue={() => {
+            setActiveAccidentReport(null);
+            engineRef.current?.clearLatestCrashReport?.();
+          }}
+          onInspectDamage={() => {
+            setActiveAccidentReport(null);
+            engineRef.current?.clearLatestCrashReport?.();
+            engineRef.current?.setCameraMode(4);
+          }}
+          onRoadsideQuickFix={() => {
+            const cost = engineRef.current?.repairServiceRoadside?.('quick_repair') ?? 0;
+            if (cost > 0) {
+              updateProgress((prev) => {
+                const curr =
+                  telemetry.vehicleCondition ||
+                  prev.vehicleCondition ||
+                  createDefaultVehicleCondition(prev.vehicleHealthPct);
+                const nextCond = applySelectiveRepair(curr, 'quick_repair');
+                return {
+                  ...prev,
+                  money: Math.max(0, prev.money - cost),
+                  vehicleHealthPct: nextCond.overall,
+                  vehicleCondition: nextCond,
+                };
+              });
+            }
+            setActiveAccidentReport(null);
+            engineRef.current?.clearLatestCrashReport?.();
+          }}
+          onOpenWorkshop={() => {
+            setActiveAccidentReport(null);
+            engineRef.current?.clearLatestCrashReport?.();
+            engineRef.current?.stopReplay();
+            setGarageInitialTab('workshop');
+            setScreen('GARAGE');
+          }}
+        />
 
         {/* 11. Pause Modal */}
         <PauseModal
@@ -1168,13 +1482,13 @@ export default function App() {
 
         {/* 13. Exit Standby Confirmation Screen */}
         {screen === 'EXITED' && (
-          <div className="fixed inset-0 z-50 bg-neutral-950/95 backdrop-blur-xl flex items-center justify-center p-6 text-white select-none">
-            <div className="max-w-md w-full rounded-2xl bg-neutral-900 border border-white/15 p-7 text-center space-y-5 shadow-2xl">
-              <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center mx-auto">
-                <Power className="w-7 h-7 text-amber-400" />
+          <div className="fixed inset-0 z-50 bg-neutral-950/96 flex items-center justify-center safe-area-screen p-4 text-white select-none overflow-hidden">
+            <div className="max-w-md w-full max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl bg-neutral-900 border border-white/15 p-5 lg:p-7 text-center space-y-4 lg:space-y-5 shadow-2xl">
+              <div className="w-12 h-12 lg:w-14 lg:h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center mx-auto">
+                <Power className="w-6 h-6 lg:w-7 lg:h-7 text-amber-400" />
               </div>
               <div>
-                <h2 className="text-xl font-black">Depot Shift Ended</h2>
+                <h2 className="text-lg lg:text-xl font-black">Depot Shift Ended</h2>
                 <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
                   All progress, fleet vehicles, customizations, and earnings for{' '}
                   <strong className="text-white">{progress.driverName}</strong> have been safely

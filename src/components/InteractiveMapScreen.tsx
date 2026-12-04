@@ -20,6 +20,7 @@ import {
   Play,
   RotateCcw,
   Sun,
+  Sunrise,
   Sunset,
   ZoomIn,
   ZoomOut,
@@ -126,8 +127,8 @@ export function InteractiveMapScreen({
       titleTa: `${orig.nameTa} ➔ ${dest.nameTa}`,
       description: `Custom Tamil Nadu corridor from ${orig.nameEn} to ${dest.nameEn}.`,
       stops: activeStopIds,
-      targetSeconds: Math.max(110, Math.round(routePlan.estimatedSeconds * 1.45)),
-      baseReward: Math.max(280, Math.round(routePlan.totalDistanceMeters * 0.72)),
+      targetSeconds: Math.max(180, Math.round(routePlan.estimatedSeconds * 1.35)),
+      baseReward: Math.max(300, Math.round(routePlan.totalDistanceMeters * 0.015)),
       color: '#10b981',
       unlockLevel: 1,
     };
@@ -154,8 +155,8 @@ export function InteractiveMapScreen({
     setDestId(stopId);
   };
 
-  const baseW = 1360 / mapZoom;
-  const baseH = 1440 / mapZoom;
+  const baseW = 82000 / mapZoom;
+  const baseH = 86000 / mapZoom;
   const viewBoxStr = `${pan.x - baseW / 2} ${pan.z - baseH / 2} ${baseW} ${baseH}`;
   const polylinePoints = routePlan.waypoints.map((p) => `${p.x},${p.z}`).join(' ');
 
@@ -175,23 +176,25 @@ export function InteractiveMapScreen({
   };
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-30 bg-neutral-950/96 text-white flex flex-col overflow-hidden select-none">
+    <div className="fixed inset-0 h-[100dvh] z-30 bg-neutral-950/96 text-white flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Compact Non-Scrolling Header */}
-      <header className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-white/10 bg-neutral-900 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="flex items-center justify-between gap-1.5 lg:gap-2 px-2.5 lg:px-4 py-1.5 lg:py-2 border-b border-white/10 bg-neutral-900 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[38px] sm:min-h-[42px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] lg:min-h-[42px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             Menu
           </button>
           <div className="min-w-0">
-            <h1 className="text-xs sm:text-base font-black tracking-tight flex items-center gap-1.5 truncate">
+            <h1 className="font-heading text-base lg:text-xl tracking-wide leading-none flex items-center gap-1.5 truncate">
               <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
-              Tamil Nadu Map &amp; Route Planner
+              <span className="truncate">
+                <span className="hidden md:inline">Tamil Nadu </span>Map &amp; Route<span className="hidden lg:inline"> Planner</span>
+              </span>
             </h1>
-            <p className="hidden sm:block text-[11px] text-neutral-400 truncate">
+            <p className="hidden lg:block text-[11px] text-neutral-400 truncate">
               {mode === 'career'
                 ? `Career Mode (Lvl ${careerLevel}) · Drag map to pan, tap terminals to chart`
                 : 'Free Mode · All 23 Tamil Nadu hubs & 3 mountain ghats unlocked'}
@@ -199,13 +202,13 @@ export function InteractiveMapScreen({
           </div>
         </div>
 
-        {/* Mode Switcher + Preset vs Custom Selector (Zero Horizontal Scroll) */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Mode Switcher + Preset vs Custom Selector */}
+        <div className="flex items-center gap-1 lg:gap-1.5 shrink-0 min-w-0">
           {onChangeMode && (
-            <div className="flex items-center p-1 rounded-xl bg-neutral-950 border border-white/10">
+            <div className="flex items-center p-0.5 lg:p-1 rounded-xl bg-neutral-950 border border-white/10">
               <button
                 onClick={() => onChangeMode('career')}
-                className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                className={`min-h-[30px] lg:min-h-[32px] px-2 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                   mode === 'career' ? 'bg-amber-500 text-neutral-950' : 'text-neutral-300 hover:bg-white/5'
                 }`}
               >
@@ -213,7 +216,7 @@ export function InteractiveMapScreen({
               </button>
               <button
                 onClick={() => onChangeMode('free')}
-                className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                className={`min-h-[30px] lg:min-h-[32px] px-2 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                   mode === 'free' ? 'bg-sky-500 text-neutral-950' : 'text-neutral-300 hover:bg-white/5'
                 }`}
               >
@@ -222,28 +225,28 @@ export function InteractiveMapScreen({
             </div>
           )}
 
-          <div className="flex items-center p-1 rounded-xl bg-neutral-950 border border-white/10">
+          <div className="flex items-center p-0.5 lg:p-1 rounded-xl bg-neutral-950 border border-white/10">
             <button
               onClick={() => {
                 setUseCustomTrip(false);
                 setGpsPage(0);
               }}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+              className={`min-h-[30px] lg:min-h-[32px] px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                 !useCustomTrip ? 'bg-emerald-600 text-white' : 'text-neutral-300 hover:bg-white/5'
               }`}
             >
-              Scheduled Line
+              Scheduled<span className="hidden lg:inline"> Line</span>
             </button>
             <button
               onClick={() => {
                 setUseCustomTrip(true);
                 setGpsPage(0);
               }}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+              className={`min-h-[30px] lg:min-h-[32px] px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                 useCustomTrip ? 'bg-amber-500 text-neutral-950' : 'text-neutral-300 hover:bg-white/5'
               }`}
             >
-              Custom Map
+              Custom<span className="hidden lg:inline"> Map</span>
             </button>
           </div>
 
@@ -254,7 +257,7 @@ export function InteractiveMapScreen({
                 setSelectedPresetId(e.target.value);
                 setGpsPage(0);
               }}
-              className="min-h-[38px] max-w-[180px] sm:max-w-[260px] px-2.5 py-1 rounded-xl bg-neutral-950 border border-white/15 text-xs font-bold text-white"
+              className="min-h-[34px] lg:min-h-[38px] max-w-[125px] sm:max-w-[170px] lg:max-w-[260px] px-2 lg:px-2.5 py-1 rounded-xl bg-neutral-950 border border-white/15 text-[11px] lg:text-xs font-bold text-white"
             >
               {ROUTES.map((r) => {
                 const locked = mode === 'career' && r.unlockLevel > careerLevel;
@@ -284,10 +287,10 @@ export function InteractiveMapScreen({
             const dy = e.clientY - dragRef.current.lastY;
             dragRef.current.lastX = e.clientX;
             dragRef.current.lastY = e.clientY;
-            const scale = 1.8 / mapZoom;
+            const scale = 110 / mapZoom;
             setPan((prev) => ({
-              x: Math.max(-500, Math.min(500, prev.x - dx * scale)),
-              z: Math.max(-520, Math.min(520, prev.z - dy * scale)),
+              x: Math.max(-36000, Math.min(36000, prev.x - dx * scale)),
+              z: Math.max(-38000, Math.min(38000, prev.z - dy * scale)),
             }));
           }}
           onPointerUp={() => {
@@ -313,14 +316,14 @@ export function InteractiveMapScreen({
 
             <div className="flex items-center gap-1 pointer-events-auto ml-auto">
               <button
-                onClick={() => setMapZoom((z) => Math.min(2.6, Number((z + 0.3).toFixed(2))))}
+                onClick={() => setMapZoom((z) => Math.min(45, Number((z * 1.35).toFixed(2))))}
                 className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg bg-neutral-900/92 hover:bg-neutral-800 border border-white/10 text-white flex items-center justify-center cursor-pointer"
                 title="Zoom In"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
               <button
-                onClick={() => setMapZoom((z) => Math.max(0.85, Number((z - 0.3).toFixed(2))))}
+                onClick={() => setMapZoom((z) => Math.max(0.85, Number((z / 1.35).toFixed(2))))}
                 className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg bg-neutral-900/92 hover:bg-neutral-800 border border-white/10 text-white flex items-center justify-center cursor-pointer"
                 title="Zoom Out"
               >
@@ -353,37 +356,37 @@ export function InteractiveMapScreen({
 
           <svg viewBox={viewBoxStr} className="w-full h-full flex-1">
             <g transform={rotated ? 'rotate(-14 0 0)' : undefined}>
-              <rect x={-900} y={-900} width={1800} height={1800} fill="#0c1218" />
+              <rect x={-54000} y={-54000} width={108000} height={108000} fill="#0c1218" />
 
               {/* Hill Plateaus */}
-              <ellipse cx={-420} cy={-420} rx={195} ry={165} fill="#143025" opacity={0.8} />
-              <text x={-495} y={-555} fill="#34d399" fontSize="14" fontWeight="700" opacity={0.85}>
+              <ellipse cx={-25200} cy={-25200} rx={11700} ry={9900} fill="#143025" opacity={0.8} />
+              <text x={-29700} y={-33300} fill="#34d399" fontSize="840" fontWeight="700" opacity={0.85}>
                 NILGIRI GHATS (OOTY)
               </text>
 
-              <ellipse cx={-520} cy={410} rx={120} ry={130} fill="#143025" opacity={0.75} />
-              <text x={-575} y={565} fill="#34d399" fontSize="13" fontWeight="700" opacity={0.85}>
+              <ellipse cx={-31200} cy={24600} rx={7200} ry={7800} fill="#143025" opacity={0.75} />
+              <text x={-34500} y={33900} fill="#34d399" fontSize="780" fontWeight="700" opacity={0.85}>
                 VALPARAI 40-HAIRPIN
               </text>
 
-              <ellipse cx={-115} cy={305} rx={85} ry={65} fill="#143025" opacity={0.7} />
+              <ellipse cx={-6900} cy={18300} rx={5100} ry={3900} fill="#143025" opacity={0.7} />
 
               {/* Bay of Bengal & Indian Ocean Coastline */}
-              <rect x={575} y={-800} width={350} height={1600} fill="#0c2d48" opacity={0.9} />
-              <rect x={-800} y={605} width={1700} height={350} fill="#0c2d48" opacity={0.9} />
-              <text x={595} y={-140} fill="#38bdf8" fontSize="15" fontWeight="700" opacity={0.85}>
+              <rect x={34500} y={-48000} width={21000} height={96000} fill="#0c2d48" opacity={0.9} />
+              <rect x={-48000} y={36300} width={102000} height={21000} fill="#0c2d48" opacity={0.9} />
+              <text x={35700} y={-8400} fill="#38bdf8" fontSize="900" fontWeight="700" opacity={0.85}>
                 BAY OF BENGAL
               </text>
-              <text x={55} y={645} fill="#38bdf8" fontSize="15" fontWeight="700" opacity={0.85}>
+              <text x={3300} y={38700} fill="#38bdf8" fontSize="900" fontWeight="700" opacity={0.85}>
                 INDIAN OCEAN · TRIVENI SANGAM
               </text>
 
               {/* Cauvery River */}
               <path
-                d="M -640 -40 Q -210 -5, 40 20 T 580 -15"
+                d="M -38400 -2400 Q -12600 -300, 2400 1200 T 34800 -900"
                 fill="none"
                 stroke="#0284c7"
-                strokeWidth="16"
+                strokeWidth="900"
                 opacity={0.45}
               />
 
@@ -396,7 +399,7 @@ export function InteractiveMapScreen({
                     x2={vx}
                     y2={ROAD_NETWORK.maxZ}
                     stroke="#334155"
-                    strokeWidth="16"
+                    strokeWidth="960"
                     strokeLinecap="round"
                   />
                   <line
@@ -405,8 +408,8 @@ export function InteractiveMapScreen({
                     x2={vx}
                     y2={ROAD_NETWORK.maxZ}
                     stroke="#64748b"
-                    strokeWidth="1.5"
-                    strokeDasharray="8 8"
+                    strokeWidth="90"
+                    strokeDasharray="480 480"
                   />
                 </g>
               ))}
@@ -418,7 +421,7 @@ export function InteractiveMapScreen({
                     x2={ROAD_NETWORK.maxX}
                     y2={hz}
                     stroke="#334155"
-                    strokeWidth="16"
+                    strokeWidth="960"
                     strokeLinecap="round"
                   />
                   <line
@@ -427,8 +430,8 @@ export function InteractiveMapScreen({
                     x2={ROAD_NETWORK.maxX}
                     y2={hz}
                     stroke="#64748b"
-                    strokeWidth="1.5"
-                    strokeDasharray="8 8"
+                    strokeWidth="90"
+                    strokeDasharray="480 480"
                   />
                 </g>
               ))}
@@ -441,7 +444,7 @@ export function InteractiveMapScreen({
                   fill="none"
                   stroke="#f59e0b"
                   strokeOpacity={0.55}
-                  strokeWidth={seg.width}
+                  strokeWidth={Math.max(480, seg.width * 35)}
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
@@ -453,7 +456,7 @@ export function InteractiveMapScreen({
                   points={polylinePoints}
                   fill="none"
                   stroke="#10b981"
-                  strokeWidth="8"
+                  strokeWidth="480"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
@@ -479,8 +482,8 @@ export function InteractiveMapScreen({
                         : 'B';
                 return (
                   <g key={fac.id} transform={`translate(${fac.x}, ${fac.z})`}>
-                    <rect x={-9} y={-9} width={18} height={18} rx={4} fill={col} stroke="#0f172a" strokeWidth={2} />
-                    <text x={0} y={4.5} textAnchor="middle" fill="#09090b" fontSize="11" fontWeight="900">
+                    <rect x={-540} y={-540} width={1080} height={1080} rx={240} fill={col} stroke="#0f172a" strokeWidth={120} />
+                    <text x={0} y={240} textAnchor="middle" fill="#09090b" fontSize="660" fontWeight="900">
                       {tag}
                     </text>
                   </g>
@@ -516,18 +519,18 @@ export function InteractiveMapScreen({
                     className={locked ? 'cursor-not-allowed' : 'cursor-pointer'}
                   >
                     <circle
-                      r={isOnRoute ? 15 : 11}
+                      r={isOnRoute ? 900 : 660}
                       fill={fill}
                       stroke={isOnRoute ? '#ffffff' : '#94a3b8'}
-                      strokeWidth={isOnRoute ? 3.5 : 2}
+                      strokeWidth={isOnRoute ? 210 : 120}
                     />
                     {isOnRoute && (
                       <text
                         x={0}
-                        y={4.5}
+                        y={260}
                         textAnchor="middle"
                         fill="#09090b"
-                        fontSize="12"
+                        fontSize="720"
                         fontWeight="900"
                       >
                         {idxInRoute + 1}
@@ -535,10 +538,10 @@ export function InteractiveMapScreen({
                     )}
                     <text
                       x={0}
-                      y={-18}
+                      y={-1080}
                       textAnchor="middle"
                       fill={locked ? '#64748b' : isOnRoute ? '#ffffff' : '#cbd5e1'}
-                      fontSize="14"
+                      fontSize="840"
                       fontWeight={isOnRoute ? '800' : '600'}
                     >
                       {stop.city}
@@ -550,8 +553,8 @@ export function InteractiveMapScreen({
           </svg>
         </div>
 
-        {/* Right: Tabbed Route Configuration + Pinned Launch Button (ZERO Scrolling) */}
-        <div className="col-span-5 bg-neutral-900 flex flex-col justify-between min-h-0 overflow-hidden p-2.5 sm:p-3.5 gap-2">
+        {/* Right: Tabbed Route Configuration + Pinned Launch Button */}
+        <div className="col-span-5 bg-neutral-900 flex flex-col justify-between min-h-0 overflow-hidden p-2 lg:p-3.5 gap-1.5 lg:gap-2">
           {/* Sub-Tab Selector */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-950 border border-white/10 shrink-0">
             {(
@@ -564,7 +567,7 @@ export function InteractiveMapScreen({
               <button
                 key={t.id}
                 onClick={() => setRightTab(t.id)}
-                className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                className={`min-h-[30px] lg:min-h-[32px] px-1.5 lg:px-2 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-xs font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
                   rightTab === t.id
                     ? 'bg-emerald-600 text-white'
                     : 'text-neutral-300 hover:bg-white/5'
@@ -576,11 +579,11 @@ export function InteractiveMapScreen({
           </div>
 
           {/* Active Tab Content */}
-          <div className="flex-1 min-h-0 overflow-hidden flex flex-col justify-center">
+          <div className="flex-1 min-h-0 overflow-y-auto flex flex-col justify-center">
             {rightTab === 'route' && (
-              <div className="p-2.5 sm:p-3.5 rounded-2xl bg-neutral-950/75 border border-white/10 space-y-2 sm:space-y-3">
+              <div className="p-2 lg:p-3.5 rounded-2xl bg-neutral-950/75 border border-white/10 space-y-1.5 lg:space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-amber-400">
+                  <span className="text-[10px] lg:text-xs font-bold uppercase tracking-wider text-amber-400">
                     {useCustomTrip ? 'Custom Corridor' : `Schedule ${effectiveRoute.code}`}
                   </span>
                   {(isRouteLocked || isCustomLocked) && (
@@ -595,11 +598,11 @@ export function InteractiveMapScreen({
 
                 {!useCustomTrip ? (
                   <div>
-                    <h2 className="text-xs sm:text-sm font-black text-white leading-tight truncate">
+                    <h2 className="text-xs lg:text-sm font-black text-white leading-tight truncate">
                       {effectiveRoute.titleEn}
                     </h2>
                     <p className="text-[11px] text-emerald-300 mt-0.5 truncate">{effectiveRoute.titleTa}</p>
-                    <p className="hidden sm:block text-xs text-neutral-400 mt-1 line-clamp-2">
+                    <p className="hidden lg:block text-xs text-neutral-400 mt-1 line-clamp-2">
                       {effectiveRoute.description}
                     </p>
                   </div>
@@ -613,7 +616,14 @@ export function InteractiveMapScreen({
                         <select
                           value={originId}
                           onChange={(e) => {
-                            setOriginId(e.target.value);
+                            const nextOrigin = e.target.value;
+                            if (nextOrigin === destId) {
+                              setDestId(originId);
+                            }
+                            if (viaId === nextOrigin) {
+                              setViaId('');
+                            }
+                            setOriginId(nextOrigin);
                             setGpsPage(0);
                           }}
                           className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-neutral-900 border border-white/15 text-[11px] text-white"
@@ -622,7 +632,7 @@ export function InteractiveMapScreen({
                             <option
                               key={s.id}
                               value={s.id}
-                              disabled={mode === 'career' && s.unlockLevel > careerLevel}
+                              disabled={s.id === destId || (mode === 'career' && s.unlockLevel > careerLevel)}
                             >
                               {s.nameEn}
                             </option>
@@ -636,7 +646,14 @@ export function InteractiveMapScreen({
                         <select
                           value={destId}
                           onChange={(e) => {
-                            setDestId(e.target.value);
+                            const nextDest = e.target.value;
+                            if (nextDest === originId) {
+                              setOriginId(destId);
+                            }
+                            if (viaId === nextDest) {
+                              setViaId('');
+                            }
+                            setDestId(nextDest);
                             setGpsPage(0);
                           }}
                           className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-neutral-900 border border-white/15 text-[11px] text-white"
@@ -645,7 +662,7 @@ export function InteractiveMapScreen({
                             <option
                               key={s.id}
                               value={s.id}
-                              disabled={mode === 'career' && s.unlockLevel > careerLevel}
+                              disabled={s.id === originId || (mode === 'career' && s.unlockLevel > careerLevel)}
                             >
                               {s.nameEn}
                             </option>
@@ -695,7 +712,9 @@ export function InteractiveMapScreen({
                       <Clock className="w-3 h-3 text-amber-400" /> ETA
                     </div>
                     <div className="text-xs font-black font-mono tabular-nums mt-0.5">
-                      {Math.floor(routePlan.estimatedSeconds / 60)}m {routePlan.estimatedSeconds % 60}s
+                      {routePlan.estimatedSeconds >= 3600
+                        ? `${Math.floor(routePlan.estimatedSeconds / 3600)}h ${Math.floor((routePlan.estimatedSeconds % 3600) / 60)}m`
+                        : `${Math.floor(routePlan.estimatedSeconds / 60)}m ${routePlan.estimatedSeconds % 60}s`}
                     </div>
                   </div>
                   <div className="p-1.5 rounded-xl bg-white/5">
@@ -711,7 +730,7 @@ export function InteractiveMapScreen({
             )}
 
             {rightTab === 'env' && (
-              <div className="p-2.5 sm:p-3.5 rounded-2xl bg-neutral-950/75 border border-white/10 space-y-2 sm:space-y-2.5">
+              <div className="p-2 lg:p-3.5 rounded-2xl bg-neutral-950/75 border border-white/10 space-y-1.5 lg:space-y-2.5">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">
                     Departure Time
@@ -727,12 +746,18 @@ export function InteractiveMapScreen({
                             : 'bg-white/5 border-white/10 text-neutral-300 hover:bg-white/10'
                         }`}
                       >
-                        {t.id === 'day' ? (
-                          <Sun className="w-3.5 h-3.5" />
+                        {t.id === 'sunrise' ? (
+                          <Sunrise className="w-3.5 h-3.5 text-orange-300" />
+                        ) : t.id === 'day' ? (
+                          <Sun className="w-3.5 h-3.5 text-amber-300" />
+                        ) : t.id === 'afternoon' ? (
+                          <Sun className="w-3.5 h-3.5 text-yellow-200" />
                         ) : t.id === 'sunset' ? (
-                          <Sunset className="w-3.5 h-3.5" />
+                          <Sunset className="w-3.5 h-3.5 text-orange-400" />
+                        ) : t.id === 'night' ? (
+                          <Moon className="w-3.5 h-3.5 text-sky-300" />
                         ) : (
-                          <Moon className="w-3.5 h-3.5" />
+                          <Moon className="w-3.5 h-3.5 text-indigo-300" />
                         )}
                         <span className="capitalize">{t.id}</span>
                       </button>
@@ -792,7 +817,7 @@ export function InteractiveMapScreen({
             )}
 
             {rightTab === 'gps' && (
-              <div className="p-2.5 sm:p-3.5 rounded-2xl bg-neutral-950/75 border border-white/10 flex flex-col justify-between gap-2">
+              <div className="p-2 lg:p-3.5 rounded-2xl bg-neutral-950/75 border border-white/10 flex flex-col justify-between gap-1.5 lg:gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
                     Turn-by-Turn Guidance
@@ -801,7 +826,7 @@ export function InteractiveMapScreen({
                     <button
                       disabled={safeGpsPage === 0}
                       onClick={() => setGpsPage((p) => Math.max(0, p - 1))}
-                      className="min-h-[28px] min-w-[28px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                      className="min-h-[26px] min-w-[26px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -811,18 +836,18 @@ export function InteractiveMapScreen({
                     <button
                       disabled={safeGpsPage >= totalGpsPages - 1}
                       onClick={() => setGpsPage((p) => Math.min(totalGpsPages - 1, p + 1))}
-                      className="min-h-[28px] min-w-[28px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                      className="min-h-[26px] min-w-[26px] rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1 lg:space-y-1.5">
                   {visibleSteps.map((step, i) => (
                     <div
                       key={`${step.roadName}_${safeGpsPage}_${i}`}
-                      className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg bg-white/5"
+                      className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 lg:px-2.5 lg:py-1.5 rounded-lg bg-white/5"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {step.maneuver === 'left' ? (
@@ -839,7 +864,9 @@ export function InteractiveMapScreen({
                         <span className="text-neutral-200 truncate">{step.instruction}</span>
                       </div>
                       <span className="text-[10px] font-mono text-neutral-400 shrink-0 tabular-nums">
-                        {step.distanceMeters}m
+                        {step.distanceMeters >= 1000
+                          ? `${(step.distanceMeters / 1000).toFixed(1)}km`
+                          : `${step.distanceMeters}m`}
                       </span>
                     </div>
                   ))}
@@ -852,7 +879,7 @@ export function InteractiveMapScreen({
           <button
             disabled={isRouteLocked || isCustomLocked}
             onClick={() => onLaunchDrive(effectiveRoute, timeOfDay, weather, trafficDensity)}
-            className={`w-full min-h-[42px] sm:min-h-[48px] py-2.5 px-4 rounded-xl sm:rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl transition-all shrink-0 ${
+            className={`w-full min-h-[38px] lg:min-h-[48px] py-2 lg:py-2.5 px-3 lg:px-4 rounded-xl lg:rounded-2xl font-black text-xs lg:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl transition-all shrink-0 ${
               isRouteLocked || isCustomLocked
                 ? 'bg-neutral-800 text-neutral-500 border border-white/10 cursor-not-allowed'
                 : 'bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white border border-emerald-300/40 cursor-pointer'

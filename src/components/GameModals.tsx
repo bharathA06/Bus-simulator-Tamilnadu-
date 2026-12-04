@@ -1,19 +1,30 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   Check,
   Compass,
+  Eye,
   Film,
   Home,
   Map,
   Play,
   RefreshCw,
+  ShieldAlert,
   Trophy,
+  Wrench,
   X,
 } from 'lucide-react';
 import { BusLivery, RouteDefinition } from '../game/constants';
 import { DailyMissionMetric, DailyMissionsState } from '../game/dailyMissions';
-import { GameMode, TrafficDensity, TrafficSpeedMode } from '../game/gameStore';
+import {
+  CrashReport,
+  GameMode,
+  TrafficDensity,
+  TrafficSpeedMode,
+  VehicleConditionState,
+  calculateSelectiveRepairCost,
+} from '../game/gameStore';
 import { DailyMissionsPanel } from './DailyMissionsPanel';
 
 interface PauseModalProps {
@@ -64,14 +75,14 @@ export function PauseModal({
   ];
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-40 bg-neutral-950/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 overflow-hidden select-none">
-      <div className="w-full max-w-2xl rounded-2xl bg-neutral-900 border border-white/15 shadow-2xl overflow-hidden text-white">
-        <div className="px-4 py-2.5 bg-neutral-950 border-b border-white/10 flex items-center justify-between gap-2">
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-neutral-950/92 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
+      <div className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl bg-neutral-900 border border-white/15 shadow-2xl text-white">
+        <div className="px-3 lg:px-4 py-2 lg:py-2.5 bg-neutral-950 border-b border-white/10 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="text-[10px] font-mono uppercase tracking-widest text-amber-400 block truncate">
               Tamil Nadu Bus Simulator · {gameMode === 'career' ? 'Career Trip' : 'Free Roam'}
             </span>
-            <h2 className="text-sm sm:text-lg font-black leading-tight">Simulation Paused</h2>
+            <h2 className="font-heading text-base lg:text-xl tracking-wide leading-tight">Simulation Paused</h2>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -98,14 +109,14 @@ export function PauseModal({
                 setConfirmExit(false);
                 onResume();
               }}
-              className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-neutral-300 flex items-center justify-center cursor-pointer"
+              className="min-h-[34px] min-w-[34px] lg:min-h-[36px] lg:min-w-[36px] p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-neutral-300 flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <div className="p-3 sm:p-4 space-y-2.5 sm:space-y-3">
+        <div className="p-2.5 lg:p-4 space-y-2 lg:space-y-3">
           {tab === 'session' ? (
             <>
               <div className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
@@ -287,27 +298,27 @@ export function GameOverModal({
   const netProfit = earnings - fuelSpent - tollsPaid;
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-40 bg-neutral-950/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 overflow-hidden select-none">
-      <div className="w-full max-w-4xl rounded-2xl bg-neutral-900 border border-white/15 shadow-2xl overflow-hidden text-white">
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-neutral-950/92 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
+      <div className="w-full max-w-4xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl bg-neutral-900 border border-white/15 shadow-2xl text-white">
         {/* Compact Header */}
         <div
-          className={`px-4 py-2.5 border-b border-white/10 flex items-center justify-between gap-3 ${
+          className={`px-3 lg:px-4 py-2 lg:py-2.5 border-b border-white/10 flex items-center justify-between gap-3 ${
             isVictory ? 'bg-emerald-950/60' : 'bg-red-950/50'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-8 h-8 lg:w-9 lg:h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 isVictory ? 'bg-emerald-500 text-neutral-950' : 'bg-red-500/20 text-red-400'
               }`}
             >
-              {isVictory ? <Trophy className="w-5 h-5" /> : <Compass className="w-5 h-5" />}
+              {isVictory ? <Trophy className="w-4 h-4 lg:w-5 lg:h-5" /> : <Compass className="w-4 h-4 lg:w-5 lg:h-5" />}
             </div>
             <div className="min-w-0">
               <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 truncate">
                 {route.code} · {route.titleEn}
               </div>
-              <h2 className="text-sm sm:text-lg font-black leading-tight truncate">
+              <h2 className="text-xs sm:text-sm lg:text-lg font-black leading-tight truncate">
                 {isVictory ? 'Terminal Reached — Trip Settled!' : 'Schedule Time Expired'}
               </h2>
             </div>
@@ -322,10 +333,10 @@ export function GameOverModal({
         </div>
 
         {/* Horizontal 2-Column Settlement Body */}
-        <div className="p-3 sm:p-4 grid grid-cols-12 gap-3 sm:gap-4 items-center">
+        <div className="p-2.5 lg:p-4 grid grid-cols-12 gap-2.5 lg:gap-4 items-center">
           {/* Left: Ledger & Metrics */}
-          <div className="col-span-6 space-y-2">
-            <div className="rounded-xl bg-neutral-950 border border-white/10 p-3 space-y-1.5 text-xs">
+          <div className="col-span-6 space-y-1.5 lg:space-y-2">
+            <div className="rounded-xl bg-neutral-950 border border-white/10 p-2.5 lg:p-3 space-y-1 lg:space-y-1.5 text-[11px] lg:text-xs">
               <div className="flex justify-between">
                 <span className="text-neutral-400">Gross Fares &amp; Bonus</span>
                 <span className="font-mono font-bold text-emerald-400 tabular-nums">
@@ -429,6 +440,150 @@ export function GameOverModal({
                 Menu
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AccidentReportModalProps {
+  isOpen: boolean;
+  report: CrashReport | null;
+  condition: VehicleConditionState;
+  money: number;
+  onContinue: () => void;
+  onInspectDamage: () => void;
+  onRoadsideQuickFix: () => void;
+  onOpenWorkshop: () => void;
+}
+
+export function AccidentReportModal({
+  isOpen,
+  report,
+  condition,
+  money,
+  onContinue,
+  onInspectDamage,
+  onRoadsideQuickFix,
+  onOpenWorkshop,
+}: AccidentReportModalProps) {
+  if (!isOpen || !report) return null;
+
+  const quickFixCost = calculateSelectiveRepairCost(condition, 'quick_repair');
+  const canAffordQuickFix = quickFixCost > 0 && money >= quickFixCost;
+  const severityTone =
+    report.severity === 'critical'
+      ? 'bg-red-950/75 border-red-500/60 text-red-200'
+      : report.severity === 'severe'
+        ? 'bg-orange-950/75 border-orange-500/60 text-orange-200'
+        : 'bg-amber-950/75 border-amber-500/50 text-amber-200';
+
+  return (
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-neutral-950/92 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
+      <div className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl bg-neutral-900 border border-red-500/40 shadow-2xl text-white">
+        <div className="px-3 lg:px-4 py-2.5 bg-red-950/55 border-b border-red-500/25 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 lg:w-9 lg:h-9 rounded-xl bg-red-500/20 border border-red-400/40 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-4 h-4 lg:w-5 lg:h-5 text-red-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono uppercase tracking-widest text-red-300 truncate">
+                Collision Incident Report · {report.direction} ({report.zone.replace('_', ' ')})
+              </div>
+              <h2 className="font-heading text-base lg:text-xl tracking-wide leading-tight truncate">
+                {report.collisionType}
+              </h2>
+            </div>
+          </div>
+
+          <span className={`px-2.5 py-1 rounded-lg border text-[10px] font-mono font-black uppercase shrink-0 ${severityTone}`}>
+            {report.severity}
+          </span>
+        </div>
+
+        <div className="p-3 lg:p-4 space-y-2.5">
+          <div className="grid grid-cols-4 gap-2 text-center font-mono tabular-nums">
+            <div className="p-2 rounded-xl bg-neutral-950 border border-white/10">
+              <div className="text-[9px] text-neutral-400 font-sans">Impact Speed</div>
+              <div className="text-xs lg:text-sm font-black text-amber-300 mt-0.5">
+                {report.impactSpeedKmh} km/h
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-neutral-950 border border-white/10">
+              <div className="text-[9px] text-neutral-400 font-sans">Bus Condition</div>
+              <div
+                className={`text-xs lg:text-sm font-black mt-0.5 ${
+                  condition.overall < 45 ? 'text-red-400' : 'text-amber-300'
+                }`}
+              >
+                {condition.overall}%
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-neutral-950 border border-white/10">
+              <div className="text-[9px] text-neutral-400 font-sans">Fine / Repair Est</div>
+              <div className="text-xs lg:text-sm font-black text-red-400 mt-0.5">
+                ₹{report.penaltyFine} / ₹{report.repairEstimate}
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-neutral-950 border border-white/10">
+              <div className="text-[9px] text-neutral-400 font-sans">Safety Score</div>
+              <div className="text-xs lg:text-sm font-black text-red-300 mt-0.5">
+                {report.safetyScoreDelta} pts
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-neutral-950 border border-white/10 p-2.5 space-y-1.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+              Affected Vehicle Components
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {report.damagedComponents.map((comp) => (
+                <span
+                  key={comp}
+                  className="px-2 py-0.5 rounded-md bg-red-500/15 border border-red-400/30 text-[10px] font-mono text-red-200"
+                >
+                  {comp}
+                </span>
+              ))}
+            </div>
+            <p className="text-xs text-neutral-300 pt-1 border-t border-white/10 flex items-center gap-1.5">
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>&ldquo;{report.driverReaction}&rdquo;</span>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-0.5">
+            <button
+              onClick={onContinue}
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              Continue
+            </button>
+            <button
+              onClick={onInspectDamage}
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-sky-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Eye className="w-4 h-4" />
+              Inspect Bus
+            </button>
+            <button
+              disabled={!canAffordQuickFix}
+              onClick={onRoadsideQuickFix}
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-white/10 disabled:text-neutral-500 text-neutral-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed font-mono tabular-nums"
+            >
+              <Wrench className="w-4 h-4" />
+              {quickFixCost > 0 ? `Quick Fix ₹${quickFixCost}` : 'Drivable'}
+            </button>
+            <button
+              onClick={onOpenWorkshop}
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Wrench className="w-4 h-4 text-red-400" />
+              Workshop
+            </button>
           </div>
         </div>
       </div>
