@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Bus, Compass, MapPin, Shield, ChevronRight } from 'lucide-react';
+import { Bus, ChevronRight, Compass, MapPin, Shield } from 'lucide-react';
+import { BusCoachArtwork } from './BusCoachArtwork';
+import { BUS_LIVERIES } from '../game/constants';
 
 const LOADING_STAGES = [
   'Initializing Tamil Nadu 5×5 State Highway & Mountain Grid...',
   'Sculpting Nilgiri, Valparai & Kodaikanal Ghat Hairpins...',
   'Spawning 23 Bus Terminals (Chennai CMBT to Kanyakumari)...',
-  'Calibrating 6-Speed Gearbox, Clutch, Passenger Load & Air Brakes...',
+  'Calibrating Ashok Leyland 6-Speed Gearbox, Air Brakes & Cockpit...',
   'Deploying TNSTC / SETC Fleet, FASTag Tolls & AI Traffic...',
   'Ready for Departure — Have a Safe Journey!',
 ];
@@ -16,7 +18,7 @@ const DRIVER_TIPS = [
   'Use [G] and [F] (or on-screen Gear +/-) with Clutch to climb steep Ooty, Valparai, and Kodaikanal ghats.',
   'Engage Parking Brake before opening doors at passenger stops to board riders and issue tickets.',
   'Refuel Diesel at Bharat Petroleum or IndianOil highway bunks before crossing to Kanyakumari.',
-  'Drag anywhere on the driving viewport to look around, and pick from 7 cameras including Cockpit & Dashboard View.',
+  'Drag anywhere on the driving viewport to look around, and pick from 8 cameras including Cockpit & Dashboard View.',
   'Test Sunny, Cloudy, Hill Fog, and Monsoon Rain anytime to experience real wet-grip physics.',
 ];
 
@@ -38,55 +40,56 @@ export function IntroSequence({ onComplete }: { onComplete: () => void }) {
   }, [onComplete]);
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-50 bg-neutral-950 text-white flex flex-col items-center justify-between overflow-hidden safe-area-screen lg:py-6 lg:px-8 select-none">
+    <div className="fixed inset-0 h-[100dvh] z-50 bg-[#101114] text-[#F5F3ED] flex flex-col items-center justify-between overflow-hidden safe-area-screen lg:py-6 lg:px-8 select-none">
+      {/* Subtle Luxury Black & Champagne Gold Spotlight */}
       <div
-        className="fixed inset-0 opacity-45 pointer-events-none"
+        className="fixed inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 50% 38%, rgba(217, 119, 6, 0.28), rgba(16, 185, 129, 0.14) 42%, rgba(9, 9, 11, 0.98) 76%)',
+            'radial-gradient(circle at 50% 34%, rgba(200, 164, 91, 0.18), rgba(25, 26, 31, 0.78) 48%, rgba(16, 17, 20, 0.99) 82%)',
         }}
       />
 
       <div className="flex-1 flex items-center justify-center w-full min-h-0 relative z-10">
         <motion.div
-          initial={{ opacity: 0, scale: 0.94, y: 12 }}
+          initial={{ opacity: 0, scale: 0.96, y: 8 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: 'easeOut' }}
+          transition={{ duration: 0.65, ease: 'easeOut' }}
           className="flex flex-col items-center text-center max-w-3xl"
         >
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
+            initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.15, duration: 0.5 }}
-            className="flex items-center gap-3 mb-1.5 lg:mb-5"
+            transition={{ delay: 0.12, duration: 0.45 }}
+            className="flex items-center gap-3 mb-2 lg:mb-5"
           >
-            <div className="px-2.5 py-0.5 lg:px-3 lg:py-1 rounded-lg bg-amber-400 text-neutral-950 font-mono font-black text-xs lg:text-sm tracking-widest border-2 border-neutral-900">
+            <div className="px-2.5 py-0.5 lg:px-3 lg:py-1 rounded-lg bg-gradient-to-r from-[#C8A45B] to-[#A98A4E] text-[#101114] font-mono font-black text-xs lg:text-sm tracking-widest shadow-md">
               TN
             </div>
-            <div className="h-4 w-px bg-white/20" />
-            <div className="flex items-center gap-2 text-[11px] lg:text-xs uppercase tracking-[0.2em] text-amber-300 font-semibold">
-              <Compass className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-emerald-400" />
-              <span>Kovai Mass City Drive</span>
+            <div className="h-4 w-px bg-[#C8A45B]/25" />
+            <div className="flex items-center gap-2 text-[11px] lg:text-xs uppercase tracking-[0.22em] text-[#C8A45B] font-semibold">
+              <Compass className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-[#C8A45B]" />
+              <span>TNSTC · SETC · Regional Fleet</span>
             </div>
           </motion.div>
 
           <motion.div
-            initial={{ scale: 0.84, opacity: 0 }}
+            initial={{ scale: 0.88, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            transition={{ delay: 0.3, duration: 0.6 }}
-            className="w-11 h-11 short:w-10 short:h-10 lg:w-20 lg:h-20 rounded-2xl bg-gradient-to-br from-emerald-500/20 via-amber-500/15 to-neutral-900 border border-amber-400/40 flex items-center justify-center mb-1.5 lg:mb-5 shadow-2xl"
+            transition={{ delay: 0.2, duration: 0.5 }}
+            className="w-12 h-12 short:w-10 short:h-10 lg:w-20 lg:h-20 rounded-2xl sim-card border-[#C8A45B]/45 flex items-center justify-center mb-2 lg:mb-5 shadow-2xl"
           >
-            <Bus className="w-6 h-6 short:w-5 short:h-5 lg:w-10 lg:h-10 text-amber-400" />
+            <Bus className="w-6 h-6 short:w-5 short:h-5 lg:w-10 lg:h-10 text-[#C8A45B]" />
           </motion.div>
 
           <motion.h1
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.45, duration: 0.65 }}
-            className="text-2xl short:text-2xl sm:text-4xl lg:text-6xl font-black tracking-tight text-white uppercase leading-none"
+            transition={{ delay: 0.35, duration: 0.55 }}
+            className="font-heading text-3xl short:text-3xl sm:text-5xl lg:text-7xl font-bold tracking-wider text-[#F5F3ED] uppercase leading-none"
           >
             Tamil Nadu
-            <span className="block mt-1 text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-emerald-400">
+            <span className="block mt-0.5 text-transparent bg-clip-text bg-gradient-to-r from-[#E2C27D] via-[#C8A45B] to-[#A98A4E]">
               Bus Simulator
             </span>
           </motion.h1>
@@ -94,24 +97,24 @@ export function IntroSequence({ onComplete }: { onComplete: () => void }) {
           <motion.p
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ delay: 0.8, duration: 0.6 }}
-            className="mt-1.5 lg:mt-3 text-xs lg:text-base text-neutral-300 font-medium tracking-wide"
+            transition={{ delay: 0.65, duration: 0.5 }}
+            className="mt-1.5 lg:mt-3 text-xs lg:text-base text-slate-300 font-medium tracking-wide"
           >
             தமிழ்நாடு பேருந்து சிமுலேட்டர் · Highways, Ghats &amp; Coast
           </motion.p>
 
           <motion.div
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 1.1, duration: 0.5 }}
-            className="mt-2 lg:mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] lg:text-xs text-neutral-300"
+            transition={{ delay: 0.9, duration: 0.45 }}
+            className="mt-2.5 lg:mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] lg:text-xs text-slate-300"
           >
             {['Coimbatore', 'Chennai CMBT', 'Ooty Ghats', 'Valparai', 'Kodaikanal', 'Madurai', 'Kanyakumari'].map(
               (hub, idx) => (
                 <span key={hub} className="inline-flex items-center gap-1">
-                  <MapPin className="w-3 h-3 text-emerald-400" />
+                  <MapPin className="w-3 h-3 text-amber-400" />
                   <span>{hub}</span>
-                  {idx < 6 && <span className="text-neutral-600 ml-1 hidden lg:inline">·</span>}
+                  {idx < 6 && <span className="text-slate-600 ml-1 hidden lg:inline">·</span>}
                 </span>
               )
             )}
@@ -122,25 +125,26 @@ export function IntroSequence({ onComplete }: { onComplete: () => void }) {
       {/* Bottom 5s Progress Sweep & Skip */}
       <div className="w-full max-w-xl mx-auto flex items-center justify-between gap-4 z-10 pt-2 shrink-0">
         <div className="flex-1">
-          <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400 mb-1">
+          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
             <span>STARTING SIMULATION ENGINE</span>
             <span className="tabular-nums text-amber-400">{countdown}s</span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
             <motion.div
-              initial={{ width: '0%' }}
-              animate={{ width: '100%' }}
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
               transition={{ duration: 5, ease: 'linear' }}
-              className="h-full bg-gradient-to-r from-emerald-500 via-amber-400 to-amber-300"
+              style={{ transformOrigin: 'left' }}
+              className="h-full w-full bg-gradient-to-r from-[#A98A4E] via-[#C8A45B] to-[#E2C27D]"
             />
           </div>
         </div>
         <button
           onClick={onComplete}
-          className="min-h-[44px] inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer shrink-0"
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl sim-card hover:border-amber-400/40 text-xs font-bold text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
         >
           Skip
-          <ChevronRight className="w-3.5 h-3.5" />
+          <ChevronRight className="w-3.5 h-3.5 text-amber-400" />
         </button>
       </div>
     </div>
@@ -151,15 +155,22 @@ export function LoadingScreen({
   onLoaded,
   externalProgress,
   statusLabel,
+  routeSummary,
 }: {
   onLoaded: () => void;
   externalProgress?: number;
   statusLabel?: string;
+  routeSummary?: {
+    code: string;
+    title: string;
+    subtitle?: string;
+  };
 }) {
   const [percent, setPercent] = useState(0);
   const [tipIndex] = useState(() => Math.floor(Math.random() * DRIVER_TIPS.length));
   const externalRef = useRef<number | undefined>(externalProgress);
   externalRef.current = externalProgress;
+  const showcaseCoach = BUS_LIVERIES[2] || BUS_LIVERIES[0];
 
   useEffect(() => {
     const start = performance.now();
@@ -203,69 +214,85 @@ export function LoadingScreen({
   );
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-50 bg-neutral-950 text-white flex flex-col justify-between safe-area-screen lg:p-8 overflow-hidden select-none">
-      {/* Subtle Scenic Ghat Horizon Graphic */}
+    <div className="fixed inset-0 h-[100dvh] z-50 bg-[#101114] text-[#F5F3ED] flex flex-col justify-between safe-area-screen lg:p-8 overflow-hidden select-none">
+      {/* Luxury Black & Champagne Gold Horizon Ambient */}
       <div
-        className="fixed inset-0 pointer-events-none opacity-30"
+        className="fixed inset-0 pointer-events-none"
         style={{
           background:
-            'linear-gradient(180deg, rgba(2,132,199,0.22) 0%, rgba(16,185,129,0.14) 55%, rgba(9,9,11,0.95) 100%)',
+            'radial-gradient(ellipse at 50% 18%, rgba(200, 164, 91, 0.16), rgba(25, 26, 31, 0.72) 55%, rgba(16, 17, 20, 0.99) 92%)',
         }}
       />
 
-      <div className="relative z-10 flex items-center justify-between border-b border-white/10 pb-2 lg:pb-3 shrink-0">
+      <header className="relative z-10 flex items-center justify-between border-b border-[#C8A45B]/20 pb-2 lg:pb-3 shrink-0">
         <div className="flex items-center gap-3">
-          <div className="px-2.5 py-1 rounded bg-amber-400 text-neutral-950 font-mono font-black text-xs tracking-wider">
+          <div className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#C8A45B] to-[#A98A4E] text-[#101114] font-mono font-black text-xs tracking-wider shadow">
             TN
           </div>
           <div>
-            <h2 className="text-sm lg:text-lg font-bold tracking-tight text-white">
+            <h2 className="font-heading text-lg lg:text-2xl tracking-wide text-[#F5F3ED] leading-none">
               Tamil Nadu Bus Simulator
             </h2>
-            <p className="text-[11px] lg:text-xs text-neutral-400">Open-World Highway &amp; Western Ghats Sim</p>
+            <p className="text-[11px] lg:text-xs text-[#A6A6A6]">Open-World Highway &amp; Western Ghats Sim</p>
           </div>
         </div>
-        <div className="hidden lg:flex items-center gap-2 text-xs font-mono text-emerald-400">
+        <div className="hidden lg:flex items-center gap-2 text-xs font-mono text-[#C8A45B]">
           <Shield className="w-3.5 h-3.5" />
           <span>REAL-TIME 3D PHYSICS &amp; GPS</span>
         </div>
-      </div>
+      </header>
 
-      <div className="relative z-10 my-auto max-w-2xl mx-auto w-full space-y-2.5 lg:space-y-5 py-1 lg:py-2">
-        <div className="p-3 lg:p-6 rounded-2xl bg-neutral-900/90 border border-white/10 shadow-xl">
-          <div className="flex items-center justify-between mb-1 lg:mb-2.5">
-            <span className="text-xs font-mono uppercase tracking-wider text-amber-400">
-              Driver Briefing
-            </span>
-            <span className="text-xs font-mono text-neutral-400">TIP #{tipIndex + 1}</span>
+      <div className="relative z-10 my-auto max-w-3xl mx-auto w-full space-y-2.5 lg:space-y-4 py-1 lg:py-2">
+        <div className="aaa-panel p-3.5 lg:p-5 rounded-2xl grid grid-cols-12 gap-3 lg:gap-5 items-center">
+          <div className="col-span-12 sm:col-span-7 space-y-1.5 lg:space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-amber-400 font-bold">
+                {routeSummary ? `Dispatch ${routeSummary.code} · Driver Briefing` : 'Driver Briefing'}
+              </span>
+              <span className="text-[11px] font-mono text-slate-400">TIP #{tipIndex + 1}</span>
+            </div>
+            {routeSummary && (
+              <div className="text-sm lg:text-base font-black text-white leading-tight truncate">
+                {routeSummary.title}
+                {routeSummary.subtitle && (
+                  <span className="block text-[11px] font-medium text-amber-300/90 truncate">
+                    {routeSummary.subtitle}
+                  </span>
+                )}
+              </div>
+            )}
+            <p className="text-xs sm:text-sm lg:text-base text-slate-200 font-medium leading-relaxed">
+              {DRIVER_TIPS[tipIndex]}
+            </p>
           </div>
-          <p className="text-xs sm:text-sm lg:text-lg text-neutral-100 font-medium leading-relaxed">
-            {DRIVER_TIPS[tipIndex]}
-          </p>
+
+          <div className="hidden sm:flex sm:col-span-5 rounded-xl sim-card p-2.5 items-center justify-center">
+            <BusCoachArtwork livery={showcaseCoach} compact className="max-w-[210px]" />
+          </div>
         </div>
 
-        <div>
+        <div className="aaa-panel rounded-2xl p-3 lg:p-4">
           <div className="flex items-center justify-between text-xs mb-1.5 gap-3">
-            <span className="text-neutral-300 font-medium truncate">
+            <span className="text-slate-200 font-semibold truncate">
               {statusLabel || LOADING_STAGES[stageIdx]}
             </span>
-            <span className="font-mono font-bold text-amber-400 tabular-nums text-sm shrink-0">
+            <span className="font-mono font-black text-amber-400 tabular-nums text-sm shrink-0">
               {percent}%
             </span>
           </div>
-          <div className="h-2.5 sm:h-3 w-full rounded-full bg-neutral-900 border border-white/10 overflow-hidden p-0.5">
+          <div className="h-2.5 sm:h-3 w-full rounded-full bg-[#0b0e14] border border-white/10 overflow-hidden p-0.5">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-amber-300 transition-all duration-75"
+              className="h-full rounded-full bg-gradient-to-r from-[#A98A4E] via-[#C8A45B] to-[#E2C27D] transition-all duration-100"
               style={{ width: `${percent}%` }}
             />
           </div>
         </div>
       </div>
 
-      <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-neutral-500 border-t border-white/10 pt-2.5 shrink-0">
+      <footer className="relative z-10 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-400 border-t border-white/10 pt-2.5 shrink-0">
         <span>Left-Hand Traffic (India) · 23 Regional Terminals</span>
-        <span className="font-mono">TNSTC · SETC · PRIVATE COACHES</span>
-      </div>
+        <span className="font-mono text-slate-400">TNSTC · SETC · PRIVATE COACHES</span>
+      </footer>
     </div>
   );
 }

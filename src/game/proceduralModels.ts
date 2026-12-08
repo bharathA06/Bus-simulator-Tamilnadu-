@@ -1,18 +1,42 @@
 import * as THREE from 'three';
 import {
+  BusCategory,
   BusLivery,
+  MIRROR_STYLES,
+  TYRE_STYLES,
   UPHOLSTERY_STYLES,
   WHEEL_STYLES,
 } from './constants';
 import { VehicleConditionState } from './gameStore';
 import {
+  CockpitVariantId,
   createBusSideLiveryTexture,
   createDamageTextures,
+  createDashPlasticTexture,
   createLiveDashboardController,
   createShopSignTexture,
+  createSteeringGripTexture,
   createTerminalBoardTexture,
+  DASH_DIAL_LAYOUT,
+  getCockpitVariantProfile,
   LiveCockpitMetrics,
 } from './textures';
+
+export type CockpitActionId =
+  | 'ignition'
+  | 'headlights'
+  | 'highBeam'
+  | 'leftInd'
+  | 'rightInd'
+  | 'hazard'
+  | 'wiperSpeed'
+  | 'horn'
+  | 'door'
+  | 'parkingBrake'
+  | 'cabinLight'
+  | 'dashDimmer'
+  | 'seatbelt'
+  | 'mirrorAdjust';
 
 /**
  * Creates high-res procedural LED destination board texture
@@ -103,20 +127,67 @@ export function createCoimbatoreBus(
       registrationNumber?: string;
       upholsteryId?: string;
       wheelStyleId?: string;
+      headlightStyleId?: string;
+      mirrorStyleId?: string;
+      tyreStyleId?: string;
+      dashAccessoryId?: string;
     }
   ) => void;
-  updateWheelTurn: (turnAngle: number, rollAngle: number) => void;
+  updateWheelTurn: (turnAngle: number, rollAngle: number, roughnessVib?: number, time?: number) => void;
   setDoorOpen: (isOpen: boolean) => void;
+  updateLedDestination?: (tamilText: string, englishText: string) => void;
   updateWipers: (isRaining: boolean, timeOrPhase: number, intensityOrUseDirect?: number | boolean) => void;
   updateWetLook: (wetness: number | boolean) => void;
   setDirtLevel?: (dirtPct: number) => void;
   setReflectionIntensity?: (mult: number) => void;
   applyDamageVisuals?: (condition: VehicleConditionState) => void;
   updateDashboard?: (metrics: LiveCockpitMetrics) => void;
+  updateDashNeedles?: (
+    dt: number,
+    metrics: {
+      speedKmh: number;
+      rpm: number;
+      engineRunning?: boolean;
+      airPressurePrimaryPsi?: number;
+      airPressureSecondaryPsi?: number;
+      airPressurePsi?: number;
+      fuelPct: number;
+      engineTempC: number;
+      batteryVolts?: number;
+      dashBrightness?: number;
+    }
+  ) => void;
+  cockpitClickables: THREE.Object3D[];
+  mirrors: {
+    busLeftGlass: THREE.Mesh;
+    busRightGlass: THREE.Mesh;
+    interiorGlass: THREE.Mesh;
+    busLeftHead: THREE.Object3D;
+    busRightHead: THREE.Object3D;
+    interiorHead: THREE.Object3D;
+    setMirrorAngle: (wide: boolean, yawOffset?: number, pitchOffset?: number) => void;
+    setLiveMirrorTextures: (
+      enabled: boolean,
+      busLeftTex?: THREE.Texture | null,
+      busRightTex?: THREE.Texture | null,
+      interiorTex?: THREE.Texture | null
+    ) => void;
+  };
+  getCockpitVariantId: () => CockpitVariantId;
   setSignalStates?: (opts: {
     headlights: boolean;
+    parkingLights?: boolean;
     highBeam?: boolean;
     braking: boolean;
+    serviceBrakePedal?: number;
+    parkingBrake?: boolean;
+    engineRunning?: boolean;
+    hazardLights?: boolean;
+    wiperSpeed?: 0 | 1 | 2 | 3;
+    doorOpen?: boolean;
+    cabinLightOn?: boolean;
+    seatbeltOn?: boolean;
+    dashBrightness?: number;
     reverse: boolean;
     leftSignal: boolean;
     rightSignal: boolean;
@@ -374,6 +445,28 @@ export function createCoimbatoreBus(
   rightSideWin.renderOrder = 2;
   busGroup.add(leftSideWin, rightSideWin);
 
+  const sideWinCrackMatLeft = new THREE.MeshBasicMaterial({
+    map: damageTexSet.sideWindowCrackTex,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const sideWinCrackMatRight = sideWinCrackMatLeft.clone();
+  const physLeftWindowCrackOverlay = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 0.92), sideWinCrackMatLeft);
+  physLeftWindowCrackOverlay.position.set(1.236, 2.34, 0.05);
+  physLeftWindowCrackOverlay.rotation.y = Math.PI / 2;
+  physLeftWindowCrackOverlay.renderOrder = 4;
+  physLeftWindowCrackOverlay.visible = false;
+
+  const physRightWindowCrackOverlay = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 0.92), sideWinCrackMatRight);
+  physRightWindowCrackOverlay.position.set(-1.236, 2.34, 0.05);
+  physRightWindowCrackOverlay.rotation.y = -Math.PI / 2;
+  physRightWindowCrackOverlay.renderOrder = 4;
+  physRightWindowCrackOverlay.visible = false;
+  busGroup.add(physLeftWindowCrackOverlay, physRightWindowCrackOverlay);
+
   // Horizontal aluminum sliding window sashes
   const sashGeom = new THREE.BoxGeometry(0.06, 0.04, 8.9);
   const leftSash = new THREE.Mesh(sashGeom, chromeMaterial);
@@ -488,6 +581,109 @@ export function createCoimbatoreBus(
   sleeperFramingGroup.add(leftBerthRail, rightBerthRail);
   busGroup.add(sleeperFramingGroup);
 
+  // Category-specific Exterior Hardware Groups (Town / Ordinary / Express / SETC / Private / Hill)
+  // (a) Hill Bus Steel Rock-Guard Bullbar + Yellow Ghat Fog Lamps + Rear Climbing Ladder
+  const hillBullbarGroup = new THREE.Group();
+  const bullBarBeam = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.08, 0.14), chromeMaterial);
+  bullBarBeam.position.set(0, 0.86, 5.14);
+  const bullBarLower = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.07, 0.12), chromeMaterial);
+  bullBarLower.position.set(0, 0.56, 5.14);
+  [-0.96, -0.42, 0.42, 0.96].forEach((bx) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.52, 8), chromeMaterial);
+    post.position.set(bx, 0.72, 5.14);
+    hillBullbarGroup.add(post);
+  });
+  const fogLampMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.4,
+    roughness: 0.18,
+  });
+  [-0.68, 0.68].forEach((fx) => {
+    const fogHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.09, 12), blackTrimMaterial);
+    fogHousing.rotation.x = Math.PI / 2;
+    fogHousing.position.set(fx, 0.88, 5.06);
+    const fogLens = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.02, 12), fogLampMat);
+    fogLens.rotation.x = Math.PI / 2;
+    fogLens.position.set(fx, 0.88, 5.11);
+    hillBullbarGroup.add(fogHousing, fogLens);
+  });
+  busGroup.add(hillBullbarGroup);
+
+  // Rear Climbing Ladder (Gov Ordinary + Hill Bus)
+  const rearLadderGroup = new THREE.Group();
+  [-0.98, -0.68].forEach((lx) => {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.22, 8), chromeMaterial);
+    rail.position.set(lx, 2.02, -4.82);
+    rearLadderGroup.add(rail);
+  });
+  for (let ry = 1.1; ry <= 2.95; ry += 0.34) {
+    const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.32, 6), chromeMaterial);
+    rung.rotation.z = Math.PI / 2;
+    rung.position.set(-0.83, ry, -4.82);
+    rearLadderGroup.add(rung);
+  }
+  busGroup.add(rearLadderGroup);
+
+  // (b) Town Metro Illuminated Roof Route Box & Steel Rub Rails
+  const townCrownGroup = new THREE.Group();
+  const routeBox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 0.28), blackTrimMaterial);
+  routeBox.position.set(0, 3.22, 4.55);
+  const routePlateMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfacc15,
+    emissiveIntensity: 0.9,
+  });
+  const routePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.16), routePlateMat);
+  routePlate.position.set(0, 3.22, 4.7);
+  const rubRailL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 8.6), chromeMaterial);
+  rubRailL.position.set(-1.26, 0.95, 0);
+  const rubRailR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 8.6), chromeMaterial);
+  rubRailR.position.set(1.26, 0.95, 0);
+  townCrownGroup.add(routeBox, routePlate, rubRailL, rubRailR);
+  busGroup.add(townCrownGroup);
+
+  // (c) Gov Express Aerodynamic Front Roof Fairing Dome
+  const expressFairingGroup = new THREE.Group();
+  const aeroCrown = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.22, 1.3), bodyMaterial);
+  aeroCrown.position.set(0, 3.22, 3.85);
+  aeroCrown.rotation.x = 0.16;
+  expressFairingGroup.add(aeroCrown);
+  busGroup.add(expressFairingGroup);
+
+  // (d) Underfloor Luggage Bay Locker Hatches (SETC Long-Distance & Private Operators)
+  const underfloorBaysGroup = new THREE.Group();
+  const bayFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.65 });
+  [-1.265, 1.265].forEach((bx) => {
+    [-1.2, 0.0, 1.2].forEach((bz) => {
+      const bayDoor = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.46, 1.06), bayFrameMat);
+      bayDoor.position.set(bx, 0.88, bz);
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.16), chromeMaterial);
+      latch.position.set(bx, 0.72, bz);
+      underfloorBaysGroup.add(bayDoor, latch);
+    });
+  });
+  busGroup.add(underfloorBaysGroup);
+
+  // (e) Private Operator LED DRL Front Lightbar & Chrome Side Skirts
+  const privateDrlGroup = new THREE.Group();
+  const drlMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 1.8,
+  });
+  [-0.95, 0.95].forEach((dx) => {
+    const drlStrip = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 0.04), drlMat);
+    drlStrip.position.set(dx, 0.92, 4.92);
+    privateDrlGroup.add(drlStrip);
+  });
+  const skirtL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 8.7), chromeMaterial);
+  skirtL.position.set(-1.26, 0.62, 0);
+  const skirtR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 8.7), chromeMaterial);
+  skirtR.position.set(1.26, 0.62, 0);
+  privateDrlGroup.add(skirtL, skirtR);
+  busGroup.add(privateDrlGroup);
+
   // 7. Chrome Roof Air Horn Trumpets (4-Barrel Kovai Fanfare)
   const hornGroup = new THREE.Group();
   const trumpetTubeGeom = new THREE.CylinderGeometry(0.045, 0.13, 0.72, 12);
@@ -517,7 +713,7 @@ export function createCoimbatoreBus(
   }
   busGroup.add(frontGrilleGroup);
 
-  // Headlight housings + dual glowing lenses (individual materials so broken side turns dark)
+  // Headlight housings + dual glowing lenses (individual materials + cracked glass bezel when broken)
   const leftHeadlampMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xfffbeb,
@@ -528,11 +724,26 @@ export function createCoimbatoreBus(
   const lampGeom = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 16);
   lampGeom.rotateX(Math.PI / 2);
 
+  // +X is physical left (kerbside), -X is physical right (driver side)
   const leftLamp = new THREE.Mesh(lampGeom, leftHeadlampMat);
-  leftLamp.position.set(-0.96, 1.14, 4.9);
+  leftLamp.position.set(0.96, 1.14, 4.9);
   const rightLamp = new THREE.Mesh(lampGeom, rightHeadlampMat);
-  rightLamp.position.set(0.96, 1.14, 4.9);
-  busGroup.add(leftLamp, rightLamp);
+  rightLamp.position.set(-0.96, 1.14, 4.9);
+
+  const brokenLampCapMat = new THREE.MeshStandardMaterial({
+    map: damageTexSet.windshieldCrackTex,
+    color: 0x334155,
+    transparent: true,
+    opacity: 0.9,
+    roughness: 0.85,
+  });
+  const brokenLeftLampCap = new THREE.Mesh(new THREE.CircleGeometry(0.135, 14), brokenLampCapMat);
+  brokenLeftLampCap.position.set(0.96, 1.14, 4.946);
+  brokenLeftLampCap.visible = false;
+  const brokenRightLampCap = new THREE.Mesh(new THREE.CircleGeometry(0.135, 14), brokenLampCapMat);
+  brokenRightLampCap.position.set(-0.96, 1.14, 4.946);
+  brokenRightLampCap.visible = false;
+  busGroup.add(leftLamp, rightLamp, brokenLeftLampCap, brokenRightLampCap);
 
   // Volumetric headlight cone meshes (visible at night & monsoon)
   const beamGeom = new THREE.ConeGeometry(3.4, 22, 16, 1, true);
@@ -548,22 +759,22 @@ export function createCoimbatoreBus(
   });
   const rightBeamMat = leftBeamMat.clone();
   const leftBeamMesh = new THREE.Mesh(beamGeom, leftBeamMat);
-  leftBeamMesh.position.set(-0.96, 1.14, 4.95);
+  leftBeamMesh.position.set(0.96, 1.14, 4.95);
   leftBeamMesh.rotation.x = 0.08;
   const rightBeamMesh = new THREE.Mesh(beamGeom, rightBeamMat);
-  rightBeamMesh.position.set(0.96, 1.14, 4.95);
+  rightBeamMesh.position.set(-0.96, 1.14, 4.95);
   rightBeamMesh.rotation.x = 0.08;
   busGroup.add(leftBeamMesh, rightBeamMesh);
 
   // Real Three.js SpotLights for road illumination
   const leftHeadlight = new THREE.SpotLight(0xfff5db, 0, 55, Math.PI / 5.5, 0.45, 1.1);
-  leftHeadlight.position.set(-0.96, 1.14, 4.92);
-  leftHeadlight.target.position.set(-0.96, 0.0, 28);
+  leftHeadlight.position.set(0.96, 1.14, 4.92);
+  leftHeadlight.target.position.set(0.96, 0.0, 28);
   busGroup.add(leftHeadlight, leftHeadlight.target);
 
   const rightHeadlight = new THREE.SpotLight(0xfff5db, 0, 55, Math.PI / 5.5, 0.45, 1.1);
-  rightHeadlight.position.set(0.96, 1.14, 4.92);
-  rightHeadlight.target.position.set(0.96, 0.0, 28);
+  rightHeadlight.position.set(-0.96, 1.14, 4.92);
+  rightHeadlight.target.position.set(-0.96, 0.0, 28);
   busGroup.add(rightHeadlight, rightHeadlight.target);
 
   // Working Brake Lamps, Reverse Lamps & Amber Corner Turn Indicators
@@ -591,16 +802,16 @@ export function createCoimbatoreBus(
 
   const tailGeom = new THREE.BoxGeometry(0.32, 0.16, 0.06);
   const leftTail = new THREE.Mesh(tailGeom, leftTailLightMat);
-  leftTail.position.set(-0.98, 1.05, -4.76);
+  leftTail.position.set(0.98, 1.05, -4.76);
   const rightTail = new THREE.Mesh(tailGeom, rightTailLightMat);
-  rightTail.position.set(0.98, 1.05, -4.76);
+  rightTail.position.set(-0.98, 1.05, -4.76);
   busGroup.add(leftTail, rightTail);
 
   const revGeom = new THREE.BoxGeometry(0.18, 0.14, 0.06);
   const leftRev = new THREE.Mesh(revGeom, reverseLightMat);
-  leftRev.position.set(-0.68, 1.05, -4.76);
+  leftRev.position.set(0.68, 1.05, -4.76);
   const rightRev = new THREE.Mesh(revGeom, reverseLightMat);
-  rightRev.position.set(0.68, 1.05, -4.76);
+  rightRev.position.set(-0.68, 1.05, -4.76);
   busGroup.add(leftRev, rightRev);
 
   const indGeom = new THREE.BoxGeometry(0.16, 0.14, 0.08);
@@ -644,52 +855,417 @@ export function createCoimbatoreBus(
   rearPlate.rotation.y = Math.PI;
   busGroup.add(frontPlate, rearPlate);
 
-  // 9. Curved Side Rearview Mirrors (Tamil Nadu Coach Style)
-  const mirrorStalkGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.5);
-  const leftStalk = new THREE.Mesh(mirrorStalkGeom, chromeMaterial);
-  leftStalk.rotation.z = Math.PI / 3;
-  leftStalk.position.set(-1.38, 2.38, 4.45);
-  const leftMirrorHead = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.18), blackTrimMaterial);
-  leftMirrorHead.position.set(-1.58, 2.46, 4.48);
+  // 9. Curved Side Rearview Mirrors (Tamil Nadu Coach Style with Real Mirror Surfaces)
+  const flipPlaneUvHorizontal = (geom: THREE.PlaneGeometry) => {
+    const uv = geom.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setX(i, 1 - uv.getX(i));
+    }
+    uv.needsUpdate = true;
+    return geom;
+  };
 
-  const rightStalk = new THREE.Mesh(mirrorStalkGeom, chromeMaterial);
-  rightStalk.rotation.z = -Math.PI / 3;
-  rightStalk.position.set(1.38, 2.38, 4.45);
-  const rightMirrorHead = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.18), blackTrimMaterial);
-  rightMirrorHead.position.set(1.58, 2.46, 4.48);
+  const fallbackMirrorMatBase = new THREE.MeshPhysicalMaterial({
+    color: 0x334155,
+    metalness: 0.92,
+    roughness: 0.06,
+    clearcoat: 1.0,
+  });
+  const busRightMirrorGlassMat = new THREE.MeshBasicMaterial({ color: 0x64748b });
+  const busLeftMirrorGlassMat = new THREE.MeshBasicMaterial({ color: 0x64748b });
+  const interiorMirrorGlassMat = new THREE.MeshBasicMaterial({ color: 0x64748b });
+
+  const mirrorStalkMat = new THREE.MeshStandardMaterial({
+    color: MIRROR_STYLES[0].stalkHex,
+    roughness: 0.25,
+    metalness: 0.78,
+  });
+  const mirrorShellMat = new THREE.MeshStandardMaterial({
+    color: MIRROR_STYLES[0].shellHex,
+    roughness: 0.42,
+    metalness: 0.28,
+  });
+
+  const mirrorStalkGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.5);
+  // -X side: Physical Driver/Right Wing Mirror
+  const rightStalk = new THREE.Mesh(mirrorStalkGeom, mirrorStalkMat);
+  rightStalk.rotation.z = Math.PI / 3;
+  rightStalk.position.set(-1.38, 2.38, 4.45);
+  const rightMirrorHead = new THREE.Group();
+  rightMirrorHead.position.set(-1.58, 2.46, 4.48);
+  rightMirrorHead.rotation.set(0, -0.34, 0);
+  const rightWingShell = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.44, 0.14), mirrorShellMat);
+  const busRightGlass = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(
+    flipPlaneUvHorizontal(new THREE.PlaneGeometry(0.14, 0.4)),
+    fallbackMirrorMatBase
+  );
+  busRightGlass.position.set(0, 0, -0.074);
+  busRightGlass.rotation.y = Math.PI;
+  rightMirrorHead.add(rightWingShell, busRightGlass);
+
+  // +X side: Physical Kerbside/Left Wing Mirror
+  const leftStalk = new THREE.Mesh(mirrorStalkGeom, mirrorStalkMat);
+  leftStalk.rotation.z = -Math.PI / 3;
+  leftStalk.position.set(1.38, 2.38, 4.45);
+  const leftMirrorHead = new THREE.Group();
+  leftMirrorHead.position.set(1.58, 2.46, 4.48);
+  leftMirrorHead.rotation.set(0, 0.52, 0);
+  const leftWingShell = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.44, 0.14), mirrorShellMat);
+  const busLeftGlass = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(
+    flipPlaneUvHorizontal(new THREE.PlaneGeometry(0.14, 0.4)),
+    fallbackMirrorMatBase
+  );
+  busLeftGlass.position.set(0, 0, -0.074);
+  busLeftGlass.rotation.y = Math.PI;
+  leftMirrorHead.add(leftWingShell, busLeftGlass);
+
   busGroup.add(leftStalk, leftMirrorHead, rightStalk, rightMirrorHead);
 
-  // 10. Detailed RHD Driver Cockpit with Live Canvas Gauges & Animated Driver Hands
-  const liveDash = createLiveDashboardController();
-  const dashMesh = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.44, 0.72), blackTrimMaterial);
-  dashMesh.position.set(0, 1.44, 4.18);
-  busGroup.add(dashMesh);
+  // 10. Detailed Multi-Variant RHD Driver Cockpit, Live 3D Dials, Switches, Stalks, H-Gate Shifter & Pedals
+  let currentCockpitProfile = getCockpitVariantProfile(livery);
+  const dashPlasticTexSet = createDashPlasticTexture(anisotropy);
+  const dashCowlMat = new THREE.MeshStandardMaterial({
+    color: currentCockpitProfile.cowlColorHex,
+    map: dashPlasticTexSet.map,
+    bumpMap: dashPlasticTexSet.bumpMap,
+    bumpScale: 0.012,
+    roughness: 0.78,
+    metalness: 0.12,
+  });
+  const dashAccentMat = new THREE.MeshStandardMaterial({
+    color: currentCockpitProfile.trimAccentHex,
+    roughness: 0.42,
+    metalness: 0.48,
+  });
+  const dashBezelMat = new THREE.MeshStandardMaterial({
+    color: currentCockpitProfile.bezelColorHex,
+    roughness: 0.28,
+    metalness: 0.78,
+  });
+  const shifterKnobMat = new THREE.MeshStandardMaterial({
+    color: currentCockpitProfile.shifterKnobColorHex,
+    roughness: 0.38,
+    metalness: 0.25,
+  });
 
-  // Illuminated Driver Instrument Cowl Face (facing driver in RHD cabin)
+  const liveDash = createLiveDashboardController();
+  const cockpitClickables: THREE.Object3D[] = [];
+  const registerClickable = (obj: THREE.Object3D, action: CockpitActionId) => {
+    obj.userData.cockpitAction = action;
+    cockpitClickables.push(obj);
+  };
+
+  // Main sculptured full-width cockpit dashboard cowl + recessed binnacle hood + defroster vents
+  const dashMesh = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.42, 0.72), dashCowlMat);
+  dashMesh.position.set(0, 1.36, 4.30);
+  const dashBinnacleBacking = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.43, 0.14), dashCowlMat);
+  dashBinnacleBacking.position.set(-0.66, 1.67, 4.21);
+  dashBinnacleBacking.rotation.x = -0.24;
+  const dashUpperHood = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.36), dashCowlMat);
+  dashUpperHood.position.set(-0.66, 1.90, 4.20);
+  dashUpperHood.rotation.x = 0.14;
+  const dashHoodLeftCheek = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.36, 0.34), dashCowlMat);
+  dashHoodLeftCheek.position.set(-0.09, 1.71, 4.18);
+  const dashHoodRightCheek = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.36, 0.34), dashCowlMat);
+  dashHoodRightCheek.position.set(-1.23, 1.71, 4.18);
+  const dashTrimStrip = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.045, 0.06), dashAccentMat);
+  dashTrimStrip.position.set(0, 1.40, 3.93);
+  busGroup.add(dashMesh, dashBinnacleBacking, dashUpperHood, dashHoodLeftCheek, dashHoodRightCheek, dashTrimStrip);
+
+  // AC / Defroster louver vents & inner windshield A-pillar trim
+  [-0.96, -0.28, 0.56].forEach((vx) => {
+    const ventFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.025, 0.11), blackTrimMaterial);
+    ventFrame.position.set(vx, 1.59, 4.46);
+    busGroup.add(ventFrame);
+    for (let sx = -0.08; sx <= 0.08; sx += 0.04) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.032, 0.095), dashAccentMat);
+      slat.position.set(vx + sx, 1.592, 4.46);
+      busGroup.add(slat);
+    }
+  });
+  [-1.18, 1.18].forEach((px) => {
+    const aPillarTrim = new THREE.Mesh(new THREE.BoxGeometry(0.085, 1.12, 0.1), dashCowlMat);
+    aPillarTrim.position.set(px, 2.18, 4.46);
+    aPillarTrim.rotation.x = -0.06;
+    busGroup.add(aPillarTrim);
+  });
+
+  // Molded rubber driver floor mat + RHD contoured driver seat (cushion, backrest, headrest, armrests)
+  const floorMat = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.022, 0.85), blackTrimMaterial);
+  floorMat.position.set(-0.66, 0.965, 3.65);
+  const driverSeatGroup = new THREE.Group();
+  driverSeatGroup.position.set(-0.66, 1.0, 3.22);
+  const seatPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.24, 12), blackTrimMaterial);
+  seatPedestal.position.y = 0.08;
+  const driverSeatMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.08 });
+  const driverCushion = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.13, 0.52), driverSeatMat);
+  driverCushion.position.set(0, 0.24, 0.05);
+  const driverBackrest = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.14), driverSeatMat);
+  driverBackrest.position.set(0, 0.62, -0.18);
+  driverBackrest.rotation.x = -0.12;
+  const driverHeadrest = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.11), driverSeatMat);
+  driverHeadrest.position.set(0, 1.04, -0.22);
+  const armRestL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.34), blackTrimMaterial);
+  armRestL.position.set(0.29, 0.44, -0.01);
+  const armRestR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.34), blackTrimMaterial);
+  armRestR.position.set(-0.29, 0.44, -0.01);
+  driverSeatGroup.add(seatPedestal, driverCushion, driverBackrest, driverHeadrest, armRestL, armRestR);
+  busGroup.add(floorMat, driverSeatGroup);
+
+  // Illuminated Driver Instrument Cluster Group (aligned 1:1 with DASH_DIAL_LAYOUT)
+  const dashClusterGroup = new THREE.Group();
+  dashClusterGroup.position.set(-0.66, 1.67, 4.13);
+  dashClusterGroup.rotation.y = Math.PI;
+  dashClusterGroup.rotation.x = 0.24;
+  busGroup.add(dashClusterGroup);
+
+  const dashDisplayMat = new THREE.MeshStandardMaterial({
+    map: liveDash.texture,
+    emissive: 0xffffff,
+    emissiveMap: liveDash.texture,
+    emissiveIntensity: 0.9,
+    roughness: 0.4,
+  });
   const dashDisplay = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.06, 0.36),
-    new THREE.MeshStandardMaterial({
-      map: liveDash.texture,
-      emissive: 0xffffff,
-      emissiveMap: liveDash.texture,
-      emissiveIntensity: 0.9,
+    new THREE.PlaneGeometry(DASH_DIAL_LAYOUT.planeW, DASH_DIAL_LAYOUT.planeH),
+    dashDisplayMat
+  );
+  dashClusterGroup.add(dashDisplay);
+
+  const canvasToClusterXY = (cx: number, cy: number) => ({
+    x: (cx / DASH_DIAL_LAYOUT.canvasW - 0.5) * DASH_DIAL_LAYOUT.planeW,
+    y: (0.5 - cy / DASH_DIAL_LAYOUT.canvasH) * DASH_DIAL_LAYOUT.planeH,
+  });
+
+  const buildPhysicalGaugeNeedle = (
+    cx: number,
+    cy: number,
+    rPx: number,
+    lengthScale: number,
+    needleColor: number
+  ) => {
+    const pos = canvasToClusterXY(cx, cy);
+    const radiusWorld = (rPx / DASH_DIAL_LAYOUT.canvasW) * DASH_DIAL_LAYOUT.planeW;
+    const bezel = new THREE.Mesh(
+      new THREE.TorusGeometry(radiusWorld, 0.0052, 8, 28),
+      dashBezelMat
+    );
+    bezel.position.set(pos.x, pos.y, 0.003);
+    dashClusterGroup.add(bezel);
+
+    const pivot = new THREE.Group();
+    pivot.position.set(pos.x, pos.y, 0.006);
+    const len = radiusWorld * lengthScale;
+    const bladeGeom = new THREE.BoxGeometry(0.0042, len, 0.002);
+    bladeGeom.translate(0, len * 0.42, 0);
+    const blade = new THREE.Mesh(
+      bladeGeom,
+      new THREE.MeshBasicMaterial({ color: needleColor })
+    );
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0085, 0.0085, 0.005, 12),
+      dashBezelMat
+    );
+    cap.rotation.x = Math.PI / 2;
+    pivot.add(blade, cap);
+    dashClusterGroup.add(pivot);
+    return pivot;
+  };
+
+  const rpmNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.rpm.cx,
+    DASH_DIAL_LAYOUT.rpm.cy,
+    DASH_DIAL_LAYOUT.rpm.r,
+    0.78,
+    0xf97316
+  );
+  const speedoNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.speedo.cx,
+    DASH_DIAL_LAYOUT.speedo.cy,
+    DASH_DIAL_LAYOUT.speedo.r,
+    0.78,
+    0xf97316
+  );
+  const tempNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.temp.cx,
+    DASH_DIAL_LAYOUT.temp.cy,
+    DASH_DIAL_LAYOUT.temp.r,
+    0.7,
+    0xf87171
+  );
+  const fuelNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.fuel.cx,
+    DASH_DIAL_LAYOUT.fuel.cy,
+    DASH_DIAL_LAYOUT.fuel.r,
+    0.7,
+    0xfacc15
+  );
+  const battNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.batt.cx,
+    DASH_DIAL_LAYOUT.batt.cy,
+    DASH_DIAL_LAYOUT.batt.r,
+    0.7,
+    0x34d399
+  );
+  const airPrimaryNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.airPrimary.cx,
+    DASH_DIAL_LAYOUT.airPrimary.cy,
+    DASH_DIAL_LAYOUT.airPrimary.r,
+    0.72,
+    0x38bdf8
+  );
+  const airSecondaryNeedlePivot = buildPhysicalGaugeNeedle(
+    DASH_DIAL_LAYOUT.airSecondary.cx,
+    DASH_DIAL_LAYOUT.airSecondary.cy,
+    DASH_DIAL_LAYOUT.airSecondary.r,
+    0.72,
+    0xa78bfa
+  );
+
+  // Anti-glare acrylic cluster cover lens
+  const clusterLens = new THREE.Mesh(
+    new THREE.PlaneGeometry(DASH_DIAL_LAYOUT.planeW - 0.02, DASH_DIAL_LAYOUT.planeH - 0.02),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.08,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      depthWrite: false,
     })
   );
-  dashDisplay.position.set(-0.56, 1.61, 3.81);
-  dashDisplay.rotation.y = Math.PI;
-  dashDisplay.rotation.x = 0.25;
-  busGroup.add(dashDisplay);
+  clusterLens.position.z = 0.011;
+  dashClusterGroup.add(clusterLens);
 
-  // RHD Steering Wheel & Column (Right Side: -X)
+  // RHD Steering Wheel & Column + Turn/Wiper Stalks + Ignition Key Cylinder
+  const steeringColGroup = new THREE.Group();
+  steeringColGroup.position.set(-0.66, 1.49, 3.94);
+  steeringColGroup.rotation.x = 0.86;
+  const colShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.38, 14), dashCowlMat);
+  colShroud.rotation.x = Math.PI / 2;
+  steeringColGroup.add(colShroud);
+
+  // Ignition Key Lock Cylinder (right side of steering column)
+  const ignBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 10), chromeMaterial);
+  ignBarrel.rotation.z = Math.PI / 2;
+  ignBarrel.position.set(-0.07, -0.02, 0.02);
+  const ignKeyPivot = new THREE.Group();
+  ignKeyPivot.position.set(-0.095, -0.02, 0.02);
+  const ignKeyGrip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.036, 0.024), blackTrimMaterial);
+  ignKeyPivot.add(ignKeyGrip);
+  registerClickable(ignBarrel, 'ignition');
+  registerClickable(ignKeyGrip, 'ignition');
+  steeringColGroup.add(ignBarrel, ignKeyPivot);
+
+  // Turn Signal Stalk (-X driver right hand) & Wiper Multi-Speed Stalk (+X driver left hand)
+  const indStalkPivot = new THREE.Group();
+  indStalkPivot.position.set(-0.058, 0.01, -0.04);
+  const indStalkMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.016, 0.018), blackTrimMaterial);
+  indStalkMesh.position.x = -0.1;
+  indStalkPivot.add(indStalkMesh);
+  registerClickable(indStalkMesh, 'leftInd');
+
+  const wiperStalkPivot = new THREE.Group();
+  wiperStalkPivot.position.set(0.058, 0.01, -0.04);
+  const wiperStalkMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.016, 0.018), blackTrimMaterial);
+  wiperStalkMesh.position.x = 0.1;
+  wiperStalkPivot.add(wiperStalkMesh);
+  registerClickable(wiperStalkMesh, 'wiperSpeed');
+  steeringColGroup.add(indStalkPivot, wiperStalkPivot);
+  busGroup.add(steeringColGroup);
+
+  // Realistic Heavy Ashok Leyland Bus Steering Wheel (~57cm diameter, textured vulcanized rubber rim, multi-spoke & horn pad)
+  const steeringGripTex = createSteeringGripTexture(anisotropy);
+  const steeringRubberMat = new THREE.MeshPhysicalMaterial({
+    color: 0x16191f,
+    map: steeringGripTex.map,
+    bumpMap: steeringGripTex.bumpMap,
+    bumpScale: 0.015,
+    roughness: 0.54,
+    metalness: 0.08,
+    clearcoat: 0.2,
+    clearcoatRoughness: 0.42,
+  });
+  const steeringTopStripeMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.42,
+    metalness: 0.15,
+  });
+
   const steeringGroup = new THREE.Group();
-  const wheelTorus = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.03, 10, 28), blackTrimMaterial);
-  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 16), chromeMaterial);
+  const wheelRadius = 0.285;
+  const wheelTorus = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.032, 14, 40), steeringRubberMat);
+  wheelTorus.name = 'steeringWheelRim';
+  const wheelTopMarker = new THREE.Mesh(
+    new THREE.TorusGeometry(wheelRadius, 0.034, 10, 8, 0.16),
+    steeringTopStripeMat
+  );
+  wheelTopMarker.rotation.z = Math.PI / 2 - 0.08;
+  const wheelAccentRing = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.008, 6, 36), dashAccentMat);
+  wheelAccentRing.position.z = 0.025;
+
+  const steeringHubBoss = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.072, 0.092, 0.082, 20),
+    blackTrimMaterial
+  );
+  steeringHubBoss.rotation.x = Math.PI / 2;
+  steeringHubBoss.position.z = -0.025;
+
+  const hornPadMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1a202c,
+    roughness: 0.48,
+    metalness: 0.22,
+    clearcoat: 0.15,
+  });
+  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.106, 0.048, 22), hornPadMat);
   hornPad.rotation.x = Math.PI / 2;
-  const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.44, 0.02), chromeMaterial);
-  const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.036, 0.02), chromeMaterial);
-  steeringGroup.add(wheelTorus, hornPad, spokeV, spokeH);
-  steeringGroup.position.set(-0.66, 1.66, 3.84);
-  steeringGroup.rotation.x = Math.PI / 3;
+  hornPad.position.z = 0.008;
+  registerClickable(hornPad, 'horn');
+  const hornRing = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.006, 8, 24), chromeMaterial);
+  hornRing.position.z = 0.033;
+  const hornEmblem = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.052, 16), chromeMaterial);
+  hornEmblem.rotation.x = Math.PI / 2;
+  hornEmblem.position.z = 0.01;
+  registerClickable(hornEmblem, 'horn');
+
+  const spokeTop = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.24, 0.022), dashBezelMat);
+  spokeTop.position.set(0, 0.135, -0.005);
+  const spokeBot = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.23, 0.024), dashBezelMat);
+  spokeBot.position.set(0, -0.145, -0.005);
+  const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.044, 0.024), dashBezelMat);
+  spokeH.position.set(0, -0.018, -0.005);
+  const spokeDiagL = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.036, 0.022), dashBezelMat);
+  spokeDiagL.position.set(0.135, -0.115, -0.005);
+  spokeDiagL.rotation.z = -0.68;
+  const spokeDiagR = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.036, 0.022), dashBezelMat);
+  spokeDiagR.position.set(-0.135, -0.115, -0.005);
+  spokeDiagR.rotation.z = 0.68;
+
+  steeringGroup.add(
+    wheelTorus,
+    wheelTopMarker,
+    wheelAccentRing,
+    steeringHubBoss,
+    hornPad,
+    hornRing,
+    hornEmblem,
+    spokeTop,
+    spokeBot,
+    spokeH,
+    spokeDiagL,
+    spokeDiagR
+  );
+  const applySteeringStyle = (style: typeof currentCockpitProfile.steeringStyle) => {
+    spokeTop.visible = false;
+    spokeBot.visible = style === 'sport_3spoke' || style === 'luxury_flat';
+    spokeH.visible = style !== 'luxury_flat';
+    spokeDiagL.visible = style === 'executive_4spoke' || style === 'luxury_flat';
+    spokeDiagR.visible = style === 'executive_4spoke' || style === 'luxury_flat';
+    wheelAccentRing.visible = style !== 'classic_2spoke';
+  };
+  applySteeringStyle(currentCockpitProfile.steeringStyle);
+  steeringGroup.position.set(-0.66, 1.61, 3.79);
+  steeringGroup.rotation.x = 0.86;
   busGroup.add(steeringGroup);
 
   // Driver Hand Grips attached onto the Steering Wheel Rim (animate smoothly as wheel turns!)
@@ -697,54 +1273,161 @@ export function createCoimbatoreBus(
   const uniformMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.75 }); // Khaki TNSTC sleeve
 
   const leftHandOnWheel = new THREE.Group();
-  const lhFist = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.07, 0.065), skinMat);
-  const lhForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, 0.36, 8), uniformMat);
+  const lhFist = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.072, 0.064), skinMat);
+  const lhForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), uniformMat);
   lhForearm.rotation.x = Math.PI / 2.2;
-  lhForearm.position.set(0.06, -0.02, -0.19);
+  lhForearm.position.set(0.06, -0.02, -0.18);
   leftHandOnWheel.add(lhFist, lhForearm);
-  leftHandOnWheel.position.set(0.23, 0.03, 0.02); // 9 o'clock in cockpit (+X inside bus is driver left)
+  leftHandOnWheel.position.set(0.275, 0.02, 0.02); // Driver's left side (+X)
 
   const rightHandOnWheel = new THREE.Group();
-  const rhFist = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.07, 0.065), skinMat);
-  const rhForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, 0.36, 8), uniformMat);
+  const rhFist = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.072, 0.064), skinMat);
+  const rhForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), uniformMat);
   rhForearm.rotation.x = Math.PI / 2.2;
-  rhForearm.position.set(-0.06, -0.02, -0.19);
+  rhForearm.position.set(-0.06, -0.02, -0.18);
   rightHandOnWheel.add(rhFist, rhForearm);
-  rightHandOnWheel.position.set(-0.23, 0.03, 0.02);
+  rightHandOnWheel.position.set(-0.275, 0.02, 0.02); // Driver's right side (-X)
 
   steeringGroup.add(leftHandOnWheel, rightHandOnWheel);
 
-  // Animated Gear-Shifting Hand anchored near driver seat shoulder (visible during shifts!)
+  // Interactive 3D Side Rocker Switch Bank Wing (facing RHD driver at x = +0.06, z = 3.92)
+  const switchConsoleGroup = new THREE.Group();
+  switchConsoleGroup.position.set(0.06, 1.54, 3.92);
+  switchConsoleGroup.rotation.y = Math.PI - 0.36;
+  switchConsoleGroup.rotation.x = 0.24;
+  busGroup.add(switchConsoleGroup);
+
+  const consoleBacking = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.04), dashCowlMat);
+  switchConsoleGroup.add(consoleBacking);
+
+  interface SwitchControlEntry {
+    action: CockpitActionId;
+    pivot: THREE.Group;
+    ledMat: THREE.MeshStandardMaterial;
+  }
+  const switchEntries: SwitchControlEntry[] = [];
+
+  const switchSpecs: Array<{
+    action: CockpitActionId;
+    label: string;
+    row: number;
+    col: number;
+    onHex: number;
+  }> = [
+    { action: 'ignition', label: 'IGN', row: 0, col: 0, onHex: 0x10b981 },
+    { action: 'headlights', label: 'LAMP', row: 0, col: 1, onHex: 0x34d399 },
+    { action: 'highBeam', label: 'HI BM', row: 0, col: 2, onHex: 0x38bdf8 },
+    { action: 'hazard', label: 'HAZ', row: 0, col: 3, onHex: 0xef4444 },
+    { action: 'door', label: 'DOOR', row: 1, col: 0, onHex: 0xf59e0b },
+    { action: 'wiperSpeed', label: 'WIPER', row: 1, col: 1, onHex: 0x38bdf8 },
+    { action: 'cabinLight', label: 'CABIN', row: 1, col: 2, onHex: 0xfde047 },
+    { action: 'dashDimmer', label: 'DIM', row: 1, col: 3, onHex: 0xa78bfa },
+  ];
+
+  // Painted switchbank label plate so players can read every physical 3D switch
+  const swLabelCanvas = document.createElement('canvas');
+  swLabelCanvas.width = 512;
+  swLabelCanvas.height = 256;
+  const swCtx = swLabelCanvas.getContext('2d')!;
+  swCtx.fillStyle = '#0f172a';
+  swCtx.fillRect(0, 0, 512, 256);
+  swCtx.strokeStyle = '#334155';
+  swCtx.lineWidth = 6;
+  swCtx.strokeRect(4, 4, 504, 248);
+  swCtx.font = 'bold 22px monospace';
+  swCtx.textAlign = 'center';
+  swCtx.fillStyle = '#cbd5e1';
+  switchSpecs.forEach((sp) => {
+    const px = 76 + sp.col * 120;
+    const py = sp.row === 0 ? 40 : 162;
+    swCtx.fillText(sp.label, px, py);
+  });
+  const swPlateTex = new THREE.CanvasTexture(swLabelCanvas);
+  swPlateTex.colorSpace = THREE.SRGBColorSpace;
+  const swPlate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.43, 0.23),
+    new THREE.MeshBasicMaterial({ map: swPlateTex })
+  );
+  swPlate.position.z = 0.022;
+  switchConsoleGroup.add(swPlate);
+
+  const paddleGeom = new THREE.BoxGeometry(0.052, 0.068, 0.024);
+  const ledGeom = new THREE.BoxGeometry(0.036, 0.011, 0.008);
+  switchSpecs.forEach((sp) => {
+    const sx = -0.155 + sp.col * 0.103;
+    const sy = sp.row === 0 ? 0.038 : -0.062;
+    const pivot = new THREE.Group();
+    pivot.position.set(sx, sy, 0.024);
+    const paddle = new THREE.Mesh(paddleGeom, blackTrimMaterial);
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: sp.onHex,
+      emissive: sp.onHex,
+      emissiveIntensity: 0.15,
+    });
+    const led = new THREE.Mesh(ledGeom, ledMat);
+    led.position.set(0, 0.02, 0.012);
+    pivot.add(paddle, led);
+    registerClickable(paddle, sp.action);
+    registerClickable(led, sp.action);
+    switchConsoleGroup.add(pivot);
+    switchEntries.push({ action: sp.action, pivot, ledMat });
+  });
+
+  // Animated Left Gear-Shifting Hand anchored near driver left shoulder
   const shiftArmGroup = new THREE.Group();
-  const shiftFist = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.065), skinMat);
-  const shiftSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, 0.34, 8), uniformMat);
+  const shiftFist = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.062, 0.062), skinMat);
+  const shiftSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), uniformMat);
   shiftSleeve.rotation.x = Math.PI / 3;
-  shiftSleeve.position.set(-0.04, 0.08, -0.16);
+  shiftSleeve.position.set(-0.08, 0.08, -0.16);
   shiftArmGroup.add(shiftFist, shiftSleeve);
-  shiftArmGroup.position.set(-0.24, 1.70, 3.72);
+  shiftArmGroup.position.set(-0.24, 1.7, 3.72);
   shiftArmGroup.visible = false;
   busGroup.add(shiftArmGroup);
 
-  // Gearstick lever next to driver (-X inward toward center aisle)
+  // 6-Speed + R + N H-Gate Shifter Assembly next to driver (-X inward toward center aisle)
   const gearStickGroup = new THREE.Group();
-  gearStickGroup.position.set(-0.24, 1.25, 3.72);
-  const stickShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.45), chromeMaterial);
+  gearStickGroup.position.set(-0.24, 1.24, 3.72);
+  const shifterBasePlate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.24), dashCowlMat);
+  shifterBasePlate.position.set(-0.24, 1.24, 3.72);
+  const shifterBoot = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.12, 10), blackTrimMaterial);
+  shifterBoot.position.y = 0.06;
+  const stickShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.44), chromeMaterial);
   stickShaft.position.y = 0.22;
-  const stickKnob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), blackTrimMaterial);
+  const stickKnob = new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 12), shifterKnobMat);
   stickKnob.position.y = 0.45;
-  gearStickGroup.add(stickShaft, stickKnob);
-  busGroup.add(gearStickGroup);
+  const knobCap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 12), dashBezelMat);
+  knobCap.position.y = 0.49;
+  gearStickGroup.add(shifterBoot, stickShaft, stickKnob, knobCap);
+  busGroup.add(shifterBasePlate, gearStickGroup);
 
-  // Driver Footwell Pedals (Clutch, Service Brake, Accelerator)
-  const pedalGeom = new THREE.BoxGeometry(0.08, 0.14, 0.03);
+  // Physical 3D Pneumatic Parking Brake Lever on driver's right bulkhead (-1.04)
+  const parkBrakeBase = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.22), dashCowlMat);
+  parkBrakeBase.position.set(-1.04, 1.32, 3.68);
+  const parkBrakePivot = new THREE.Group();
+  parkBrakePivot.position.set(-1.04, 1.36, 3.72);
+  const parkShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 8), chromeMaterial);
+  parkShaft.rotation.x = Math.PI / 2;
+  parkShaft.position.z = -0.12;
+  const parkGrip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.042, 0.045, 0.095),
+    new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 })
+  );
+  parkGrip.position.z = -0.25;
+  registerClickable(parkGrip, 'parkingBrake');
+  registerClickable(parkShaft, 'parkingBrake');
+  parkBrakePivot.add(parkShaft, parkGrip);
+  busGroup.add(parkBrakeBase, parkBrakePivot);
+
+  // Driver Footwell Pedals (Clutch, Service Brake, Accelerator) - pivoted cleanly
+  const pedalGeom = new THREE.BoxGeometry(0.085, 0.15, 0.028);
   const clutchPedal = new THREE.Mesh(pedalGeom, blackTrimMaterial);
-  clutchPedal.position.set(-0.80, 1.06, 4.02);
+  clutchPedal.position.set(-0.81, 1.06, 4.02);
   clutchPedal.rotation.x = -0.35;
   const brakePedal = new THREE.Mesh(pedalGeom, blackTrimMaterial);
   brakePedal.position.set(-0.66, 1.06, 4.02);
   brakePedal.rotation.x = -0.35;
-  const accelPedal = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.03), chromeMaterial);
-  accelPedal.position.set(-0.52, 1.05, 4.02);
+  const accelPedal = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.19, 0.028), chromeMaterial);
+  accelPedal.position.set(-0.51, 1.05, 4.02);
   accelPedal.rotation.x = -0.4;
   busGroup.add(clutchPedal, brakePedal, accelPedal);
 
@@ -755,32 +1438,123 @@ export function createCoimbatoreBus(
   for (let gx = -0.85; gx <= 0.85; gx += 0.14) {
     const sag = Math.cos((gx / 0.9) * (Math.PI / 2)) * 0.18;
     const flower = new THREE.Mesh(
-      new THREE.SphereGeometry(0.055, 8, 8),
+      new THREE.SphereGeometry(0.052, 8, 8),
       Math.abs(Math.round(gx * 10)) % 2 === 0 ? marigoldOrange : marigoldYellow
     );
-    flower.position.set(gx, 2.55 - sag, 4.46);
+    flower.position.set(gx, 2.57 - sag, 4.48);
     garlandGroup.add(flower);
   }
   busGroup.add(garlandGroup);
 
-  // Interior overhead convex rearview mirror
-  const intMirror = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.03), chromeMaterial);
-  intMirror.position.set(-0.25, 2.56, 4.35);
-  busGroup.add(intMirror);
+  // Customizable Dashboard Centerpiece Accessories (Brass Idol, Jasmine Swag, Digital Clock)
+  const dashAccessoryGroup = new THREE.Group();
+  const brassIdolGroup = new THREE.Group();
+  brassIdolGroup.position.set(-0.22, 1.56, 4.46);
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4af37,
+    metalness: 0.85,
+    roughness: 0.22,
+  });
+  const idolBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.025, 14), brassMat);
+  const idolBody = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 12), brassMat);
+  idolBody.position.y = 0.052;
+  const idolCrown = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.055, 10), brassMat);
+  idolCrown.position.y = 0.105;
+  brassIdolGroup.add(idolBase, idolBody, idolCrown);
+  brassIdolGroup.visible = false;
 
-  // Cushioned Passenger Seats + Overhead Stainless Steel Grab Rails
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.55 });
-  const backrestGeom = new THREE.BoxGeometry(0.75, 0.62, 0.14);
-  const cushionGeom = new THREE.BoxGeometry(0.75, 0.14, 0.44);
-  for (let z = 2.4; z >= -3.8; z -= 1.05) {
-    [-0.68, 0.68].forEach((sx) => {
-      const cushion = new THREE.Mesh(cushionGeom, seatMat);
-      cushion.position.set(sx, 1.15, z + 0.14);
-      const back = new THREE.Mesh(backrestGeom, seatMat);
-      back.position.set(sx, 1.45, z - 0.06);
-      busGroup.add(cushion, back);
-    });
+  const jasmineGarlandGroup = new THREE.Group();
+  const jasmineMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.55 });
+  for (let j = -0.35; j <= 0.35; j += 0.07) {
+    const bud = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), jasmineMat);
+    bud.position.set(j, 2.48 - Math.cos(j * 3.5) * 0.08, 4.42);
+    jasmineGarlandGroup.add(bud);
   }
+  jasmineGarlandGroup.visible = false;
+
+  const digitalClockGroup = new THREE.Group();
+  digitalClockGroup.position.set(-0.2, 1.565, 4.44);
+  const clockHousing = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.055, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.4, metalness: 0.4 })
+  );
+  const clockFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.115, 0.034),
+    new THREE.MeshStandardMaterial({
+      color: 0x101114,
+      emissive: 0xc8a45b,
+      emissiveIntensity: 0.85,
+    })
+  );
+  clockFace.position.z = -0.021;
+  clockFace.rotation.y = Math.PI;
+  digitalClockGroup.add(clockHousing, clockFace);
+  digitalClockGroup.visible = false;
+
+  dashAccessoryGroup.add(brassIdolGroup, jasmineGarlandGroup, digitalClockGroup);
+  busGroup.add(dashAccessoryGroup);
+
+  // Interior overhead convex wide rearview mirror + Seatbelt & Mirror quick overhead clasp
+  const intMirrorHead = new THREE.Group();
+  intMirrorHead.position.set(-0.24, 2.57, 4.34);
+  intMirrorHead.rotation.set(-0.16, 0.22, 0);
+  const intMirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.11, 0.03), blackTrimMaterial);
+  const interiorGlass = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(
+    flipPlaneUvHorizontal(new THREE.PlaneGeometry(0.35, 0.088)),
+    fallbackMirrorMatBase
+  );
+  interiorGlass.position.z = -0.018;
+  interiorGlass.rotation.y = Math.PI;
+  registerClickable(intMirrorFrame, 'mirrorAdjust');
+  registerClickable(interiorGlass, 'mirrorAdjust');
+  intMirrorHead.add(intMirrorFrame, interiorGlass);
+  busGroup.add(intMirrorHead);
+
+  // Clickable Seatbelt Buckle Switch on driver's left hip bolster
+  const beltBuckle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.055, 0.09, 0.055),
+    new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.45 })
+  );
+  beltBuckle.position.set(-0.44, 1.34, 3.45);
+  registerClickable(beltBuckle, 'seatbelt');
+  busGroup.add(beltBuckle);
+
+  // Cushioned Passenger Cabin Interiors (Distinct layouts across all 6 TN Bus Categories!)
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.55 });
+  const berthSheetMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
+  const nightLedMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 1.2,
+  });
+  const tvScreenMat = new THREE.MeshStandardMaterial({
+    color: 0x090d16,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.55,
+  });
+
+  // Shared static geometries so switching buses/liveries creates zero GPU geometry leaks
+  const cushionStdGeom = new THREE.BoxGeometry(0.75, 0.14, 0.44);
+  const backrestLowGeom = new THREE.BoxGeometry(0.75, 0.52, 0.12);
+  const backrestHighGeom = new THREE.BoxGeometry(0.75, 0.74, 0.14);
+  const benchTripleCushionGeom = new THREE.BoxGeometry(0.98, 0.14, 0.44);
+  const benchTripleBackGeom = new THREE.BoxGeometry(0.98, 0.52, 0.12);
+  const execSingleCushionGeom = new THREE.BoxGeometry(0.64, 0.16, 0.48);
+  const execSingleBackGeom = new THREE.BoxGeometry(0.64, 0.84, 0.15);
+  const execTwinCushionGeom = new THREE.BoxGeometry(0.98, 0.16, 0.48);
+  const execTwinBackGeom = new THREE.BoxGeometry(0.98, 0.84, 0.15);
+  const sleeperSingleBunkGeom = new THREE.BoxGeometry(0.68, 0.15, 1.55);
+  const sleeperTwinBunkGeom = new THREE.BoxGeometry(1.06, 0.15, 1.55);
+  const stanchionGeom = new THREE.CylinderGeometry(0.018, 0.018, 1.82, 8);
+  const handStrapLoopGeom = new THREE.BoxGeometry(0.03, 0.22, 0.08);
+  const seatGrabBarGeom = new THREE.CylinderGeometry(0.014, 0.014, 0.62, 6);
+  seatGrabBarGeom.rotateZ(Math.PI / 2);
+  const parcelShelfGeom = new THREE.BoxGeometry(0.42, 0.04, 6.8);
+  const lockerDoorGeom = new THREE.BoxGeometry(0.46, 0.24, 6.8);
+
+  const cabinInteriorGroup = new THREE.Group();
+  busGroup.add(cabinInteriorGroup);
+
   const grabRailGeom = new THREE.CylinderGeometry(0.02, 0.02, 6.8, 8);
   grabRailGeom.rotateX(Math.PI / 2);
   const leftRail = new THREE.Mesh(grabRailGeom, chromeMaterial);
@@ -788,6 +1562,124 @@ export function createCoimbatoreBus(
   const rightRail = new THREE.Mesh(grabRailGeom, chromeMaterial);
   rightRail.position.set(0.55, 2.75, -0.8);
   busGroup.add(leftRail, rightRail);
+
+  const rebuildCabinInterior = (cat: BusCategory, isSleeperBus: boolean) => {
+    while (cabinInteriorGroup.children.length > 0) {
+      cabinInteriorGroup.remove(cabinInteriorGroup.children[0]);
+    }
+
+    if (isSleeperBus) {
+      // 2+1 Double-Tier Sleeper Berths (Upper & Lower bunks + Chrome ladders + Blue night strips)
+      for (let z = 1.9; z >= -3.6; z -= 1.82) {
+        [1.18, 2.08].forEach((by) => {
+          const twinMat = new THREE.Mesh(sleeperTwinBunkGeom, seatMat);
+          twinMat.position.set(-0.62, by, z);
+          const twinSheet = new THREE.Mesh(sleeperTwinBunkGeom, berthSheetMat);
+          twinSheet.scale.set(0.92, 0.35, 0.85);
+          twinSheet.position.set(-0.62, by + 0.09, z - 0.05);
+
+          const singleMat = new THREE.Mesh(sleeperSingleBunkGeom, seatMat);
+          singleMat.position.set(0.8, by, z);
+          const singleSheet = new THREE.Mesh(sleeperSingleBunkGeom, berthSheetMat);
+          singleSheet.scale.set(0.9, 0.35, 0.85);
+          singleSheet.position.set(0.8, by + 0.09, z - 0.05);
+          cabinInteriorGroup.add(twinMat, twinSheet, singleMat, singleSheet);
+        });
+        const ladder = new THREE.Mesh(stanchionGeom, chromeMaterial);
+        ladder.scale.y = 0.65;
+        ladder.position.set(0.32, 1.56, z + 0.48);
+        cabinInteriorGroup.add(ladder);
+      }
+      const nightStripL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 6.4), nightLedMat);
+      nightStripL.position.set(-1.12, 2.55, -0.9);
+      const nightStripR = nightStripL.clone();
+      nightStripR.position.x = 1.12;
+      cabinInteriorGroup.add(nightStripL, nightStripR);
+      return;
+    }
+
+    if (cat === 'setc_long' || cat === 'private_operator') {
+      // 2+1 Executive Wide Push-Back Recliners + Overhead Enclosed Lockers + Coach Infotainment TV
+      for (let z = 2.3; z >= -3.8; z -= 1.12) {
+        const twinC = new THREE.Mesh(execTwinCushionGeom, seatMat);
+        twinC.position.set(-0.66, 1.16, z + 0.14);
+        const twinB = new THREE.Mesh(execTwinBackGeom, seatMat);
+        twinB.position.set(-0.66, 1.54, z - 0.09);
+        twinB.rotation.x = -0.14;
+
+        const singleC = new THREE.Mesh(execSingleCushionGeom, seatMat);
+        singleC.position.set(0.79, 1.16, z + 0.14);
+        const singleB = new THREE.Mesh(execSingleBackGeom, seatMat);
+        singleB.position.set(0.79, 1.54, z - 0.09);
+        singleB.rotation.x = -0.14;
+        cabinInteriorGroup.add(twinC, twinB, singleC, singleB);
+      }
+      const lockerL = new THREE.Mesh(lockerDoorGeom, interiorWallMat);
+      lockerL.position.set(-0.92, 2.74, -0.8);
+      const lockerR = new THREE.Mesh(lockerDoorGeom, interiorWallMat);
+      lockerR.position.set(0.92, 2.74, -0.8);
+      const tvPanel = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, 0.04), tvScreenMat);
+      tvPanel.position.set(0, 2.66, 3.05);
+      cabinInteriorGroup.add(lockerL, lockerR, tvPanel);
+      return;
+    }
+
+    if (cat === 'city_town' || cat === 'gov_ordinary') {
+      // 3+2 High-Capacity Commuter Benches + Vertical Grab Stanchions + Hanging Straps + Conductor ETM
+      for (let z = 2.4; z >= -3.8; z -= 0.98) {
+        const leftBenchC = new THREE.Mesh(cushionStdGeom, seatMat);
+        leftBenchC.position.set(-0.76, 1.14, z + 0.14);
+        const leftBenchB = new THREE.Mesh(backrestLowGeom, seatMat);
+        leftBenchB.position.set(-0.76, 1.4, z - 0.06);
+
+        const rightBenchC = new THREE.Mesh(benchTripleCushionGeom, seatMat);
+        rightBenchC.position.set(0.65, 1.14, z + 0.14);
+        const rightBenchB = new THREE.Mesh(benchTripleBackGeom, seatMat);
+        rightBenchB.position.set(0.65, 1.4, z - 0.06);
+        cabinInteriorGroup.add(leftBenchC, leftBenchB, rightBenchC, rightBenchB);
+      }
+      // Vertical grab stanchions & hanging commuter hand straps
+      for (let z = 1.8; z >= -3.2; z -= 1.65) {
+        [-0.25, 0.14].forEach((px) => {
+          const pole = new THREE.Mesh(stanchionGeom, chromeMaterial);
+          pole.position.set(px, 1.85, z);
+          cabinInteriorGroup.add(pole);
+        });
+        [-0.55, 0.55].forEach((rx) => {
+          const strap = new THREE.Mesh(handStrapLoopGeom, blackTrimMaterial);
+          strap.position.set(rx, 2.62, z - 0.35);
+          cabinInteriorGroup.add(strap);
+        });
+      }
+      // Conductor ETM ticket machine & leather fare pouch on bulkhead
+      const etmMount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.08), blackTrimMaterial);
+      etmMount.position.set(-0.14, 1.62, 3.74);
+      cabinInteriorGroup.add(etmMount);
+      return;
+    }
+
+    // Gov Express & Nilgiri Hill Bus: 2+2 High-Back Seats + Seat-Top Grab Handles / Overhead Parcel Shelves
+    for (let z = 2.4; z >= -3.8; z -= 1.05) {
+      [-0.68, 0.68].forEach((sx) => {
+        const cushion = new THREE.Mesh(cushionStdGeom, seatMat);
+        cushion.position.set(sx, 1.15, z + 0.14);
+        const back = new THREE.Mesh(backrestHighGeom, seatMat);
+        back.position.set(sx, 1.5, z - 0.06);
+        cabinInteriorGroup.add(cushion, back);
+        if (cat === 'hill_bus') {
+          const grabHandle = new THREE.Mesh(seatGrabBarGeom, chromeMaterial);
+          grabHandle.position.set(sx, 1.91, z - 0.06);
+          cabinInteriorGroup.add(grabHandle);
+        }
+      });
+    }
+    const shelfL = new THREE.Mesh(parcelShelfGeom, chromeMaterial);
+    shelfL.position.set(-0.95, 2.68, -0.8);
+    const shelfR = new THREE.Mesh(parcelShelfGeom, chromeMaterial);
+    shelfR.position.set(0.95, 2.68, -0.8);
+    cabinInteriorGroup.add(shelfL, shelfR);
+  };
+  rebuildCabinInterior(livery.busCategory || 'gov_ordinary', Boolean(livery.isSleeper));
 
   // Driver bulkhead safety extinguisher & warm overhead ceiling light strip
   const extBody = new THREE.Mesh(
@@ -809,15 +1701,35 @@ export function createCoimbatoreBus(
   cabinLight.position.set(0, 2.7, 0.5);
   busGroup.add(cabinLight);
 
-  // 11. Pneumatic Passenger Door Assembly (Glass upper + painted lower)
+  // 11. Pneumatic Passenger Door Assembly (Glass upper + painted lower + dent decal) + Town Twin Rear Door
   const doorsGroup = new THREE.Group();
   doorsGroup.position.set(1.24, 1.45, 2.7);
   const doorLower = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.92), stripeMaterial);
   doorLower.position.y = -0.35;
   const doorUpper = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.85, 0.92), glassMaterial);
   doorUpper.position.y = 0.52;
-  doorsGroup.add(doorLower, doorUpper);
+  const doorDentMat = new THREE.MeshStandardMaterial({
+    map: damageTexSet.dentScratchMap,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    roughness: 0.78,
+  });
+  const doorDentOverlay = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.84), doorDentMat);
+  doorDentOverlay.position.set(0.036, -0.35, 0);
+  doorDentOverlay.rotation.y = Math.PI / 2;
+  doorDentOverlay.visible = false;
+  doorsGroup.add(doorLower, doorUpper, doorDentOverlay);
   busGroup.add(doorsGroup);
+
+  const rearDoorsGroup = new THREE.Group();
+  rearDoorsGroup.position.set(1.24, 1.45, -2.55);
+  const rearDoorLower = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.92), stripeMaterial);
+  rearDoorLower.position.y = -0.35;
+  const rearDoorUpper = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.85, 0.92), glassMaterial);
+  rearDoorUpper.position.y = 0.52;
+  rearDoorsGroup.add(rearDoorLower, rearDoorUpper);
+  busGroup.add(rearDoorsGroup);
 
   // 12. 6 Heavy Duty Wheels with Tread, Slotted Steel Hubs & Mudflaps
   const tireTreadTexture = createTireTreadTexture(anisotropy);
@@ -835,6 +1747,12 @@ export function createCoimbatoreBus(
     metalness: 0.85,
   });
 
+  const tyreSidewallMat = new THREE.MeshStandardMaterial({
+    color: TYRE_STYLES[0].sidewallHex,
+    roughness: 0.72,
+    metalness: 0.12,
+  });
+
   const createWheel = (isDualRear: boolean = false) => {
     const wheelG = new THREE.Group();
     const width = isDualRear ? 0.52 : 0.36;
@@ -846,6 +1764,13 @@ export function createCoimbatoreBus(
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, width + 0.02, 16), rimMaterial);
     rim.rotation.z = Math.PI / 2;
     wheelG.add(rim);
+
+    const sidewallRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, width + 0.012, 20),
+      tyreSidewallMat
+    );
+    sidewallRing.rotation.z = Math.PI / 2;
+    wheelG.add(sidewallRing);
 
     const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, width + 0.05, 12), chromeMaterial);
     hubCap.rotation.z = Math.PI / 2;
@@ -887,14 +1812,31 @@ export function createCoimbatoreBus(
   busGroup.add(tandemAxleGroup);
   rearWheels.push(tlWheel, trWheel);
 
-  // Class-specific roof / sleeper / multi-axle visibility sync
+  // Class-specific exterior hardware & interior layout sync across all 6 TN Bus Categories
+  let lastLedSignature = `${livery.ledTamil}|${livery.ledEnglish}`;
   const applyBusClassFeatures = (targetLivery: BusLivery) => {
-    const isOpenRoofClass =
-      targetLivery.id === 'tnstc_ordinary' || targetLivery.id === 'tnstc_mofussil';
-    rackGroup.visible = isOpenRoofClass;
-    acPodsGroup.visible = !isOpenRoofClass;
-    sleeperFramingGroup.visible = Boolean(targetLivery.isSleeper);
+    const cat = targetLivery.busCategory || 'gov_ordinary';
+    const isHill = cat === 'hill_bus' || targetLivery.id === 'tnstc_nilgiri_hill';
+    const isTown = cat === 'city_town' || targetLivery.id === 'tnstc_town_metro';
+    const isOrdinary = cat === 'gov_ordinary';
+    const isExpress = cat === 'gov_express';
+    const isSetc = cat === 'setc_long';
+    const isPrivate = cat === 'private_operator';
+    const isSleeperBus = Boolean(targetLivery.isSleeper);
+
+    rackGroup.visible = isOrdinary || isHill;
+    rearLadderGroup.visible = isOrdinary || isHill;
+    hillBullbarGroup.visible = isHill;
+    townCrownGroup.visible = isTown;
+    rearDoorsGroup.visible = isTown;
+    expressFairingGroup.visible = isExpress;
+    acPodsGroup.visible = isSetc || isPrivate || targetLivery.id === 'tnstc_deluxe';
+    underfloorBaysGroup.visible = isSetc || isPrivate || targetLivery.id === 'tnstc_deluxe';
+    privateDrlGroup.visible = isPrivate;
+    sleeperFramingGroup.visible = isSleeperBus;
     tandemAxleGroup.visible = targetLivery.id === 'private_luxury_volvo';
+
+    rebuildCabinInterior(cat, isSleeperBus);
   };
   applyBusClassFeatures(livery);
 
@@ -931,12 +1873,62 @@ export function createCoimbatoreBus(
   shadowPlane.position.set(0, 0.025, 0);
   busGroup.add(shadowPlane);
 
-  let lastVisualSignature = `${livery.id}|${livery.bodyColorHex}|${livery.stripeColorHex}|${livery.defaultReg}|${livery.stripeColorHex}|${0x991b1b}`;
+  let lastVisualSignature = '';
+  let currentRimColorHex = livery.stripeColorHex;
+  let wheelDamageState = 0;
+  let doorJammedState = false;
   let leftHeadlightBroken = false;
   let rightHeadlightBroken = false;
   let leftTaillightBroken = false;
   let rightTaillightBroken = false;
-  let doorJammedState = false;
+  let leftIndicatorBroken = false;
+  let rightIndicatorBroken = false;
+  let mirrorWideState = false;
+  let mirrorYawOffsetState = 0;
+  let mirrorPitchOffsetState = 0;
+  let leftMirrorDamagedState = false;
+  let rightMirrorDamagedState = false;
+  let smoothGearX = 0;
+  let smoothGearZ = 0;
+  let smoothSpeedoZ = 0.75 * Math.PI;
+  let smoothRpmZ = 0.75 * Math.PI;
+  let smoothTempZ = 0.75 * Math.PI;
+  let smoothFuelZ = 0.75 * Math.PI;
+  let smoothBattZ = 0.75 * Math.PI;
+  let smoothAirPZ = 0.75 * Math.PI;
+  let smoothAirSZ = 0.75 * Math.PI;
+
+  const computeNeedleTargets = (m: {
+    speedKmh: number;
+    rpm: number;
+    engineRunning?: boolean;
+    airPressurePrimaryPsi?: number;
+    airPressureSecondaryPsi?: number;
+    airPressurePsi?: number;
+    fuelPct: number;
+    engineTempC: number;
+    batteryVolts?: number;
+  }) => {
+    const spdNorm = Math.max(0, Math.min(1, m.speedKmh / 120));
+    const rpmVal = m.engineRunning === false ? 0 : m.rpm;
+    const rpmNorm = Math.max(0, Math.min(1, rpmVal / 3000));
+    const tempNorm = Math.max(0, Math.min(1, (m.engineTempC - 55) / 60));
+    const fuelNorm = Math.max(0, Math.min(1, m.fuelPct / 100));
+    const battNorm = Math.max(0, Math.min(1, ((m.batteryVolts ?? 24.4) - 20) / 12));
+    const airP = m.airPressurePrimaryPsi ?? m.airPressurePsi ?? 114;
+    const airS = m.airPressureSecondaryPsi ?? m.airPressurePsi ?? airP;
+    const airPNorm = Math.max(0, Math.min(1, (airP - 30) / 100));
+    const airSNorm = Math.max(0, Math.min(1, (airS - 30) / 100));
+    return {
+      speedo: (0.75 - spdNorm * 1.5) * Math.PI,
+      rpm: (0.75 - rpmNorm * 1.5) * Math.PI,
+      temp: (0.75 - tempNorm * 1.5) * Math.PI,
+      fuel: (0.75 - fuelNorm * 1.5) * Math.PI,
+      batt: (0.75 - battNorm * 1.5) * Math.PI,
+      airP: (0.75 - airPNorm * 1.5) * Math.PI,
+      airS: (0.75 - airSNorm * 1.5) * Math.PI,
+    };
+  };
 
   return {
     busGroup,
@@ -947,26 +1939,94 @@ export function createCoimbatoreBus(
     rightHeadlight,
     cabinLight,
     doorsMesh: doorsGroup,
+    cockpitClickables,
+    mirrors: {
+      busLeftGlass,
+      busRightGlass,
+      interiorGlass,
+      busLeftHead: leftMirrorHead,
+      busRightHead: rightMirrorHead,
+      interiorHead: intMirrorHead,
+      setMirrorAngle: (wide: boolean, yawOffset: number = 0, pitchOffset: number = 0) => {
+        mirrorWideState = wide;
+        mirrorYawOffsetState = yawOffset;
+        mirrorPitchOffsetState = pitchOffset;
+        const wideYaw = wide ? 0.1 : 0;
+        if (!leftMirrorDamagedState) {
+          leftMirrorHead.rotation.set(pitchOffset, 0.52 + wideYaw - yawOffset, 0);
+        }
+        if (!rightMirrorDamagedState) {
+          rightMirrorHead.rotation.set(pitchOffset, -0.34 - wideYaw + yawOffset, 0);
+        }
+        intMirrorHead.rotation.set(-0.16 + pitchOffset * 0.5, 0.22 + yawOffset * 0.4, 0);
+      },
+      setLiveMirrorTextures: (enabled, busLeftTex, busRightTex, interiorTex) => {
+        if (enabled && busLeftTex && busRightTex && interiorTex) {
+          busLeftMirrorGlassMat.map = busLeftTex;
+          busLeftMirrorGlassMat.needsUpdate = true;
+          busRightMirrorGlassMat.map = busRightTex;
+          busRightMirrorGlassMat.needsUpdate = true;
+          interiorMirrorGlassMat.map = interiorTex;
+          interiorMirrorGlassMat.needsUpdate = true;
+          busLeftGlass.material = busLeftMirrorGlassMat;
+          busRightGlass.material = busRightMirrorGlassMat;
+          interiorGlass.material = interiorMirrorGlassMat;
+        } else {
+          busLeftGlass.material = fallbackMirrorMatBase;
+          busRightGlass.material = fallbackMirrorMatBase;
+          interiorGlass.material = fallbackMirrorMatBase;
+        }
+      },
+    },
+    getCockpitVariantId: () => currentCockpitProfile.id,
     updateLivery: (newL, custom) => {
       const bodyHex = custom?.bodyColorHex ?? newL.bodyColorHex;
       const stripeHex = custom?.stripeColorHex ?? newL.stripeColorHex;
       const rimObj = WHEEL_STYLES.find((w) => w.id === custom?.wheelStyleId);
       const uphObj = UPHOLSTERY_STYLES.find((u) => u.id === custom?.upholsteryId);
+      const mirrorObj = MIRROR_STYLES.find((m) => m.id === custom?.mirrorStyleId) || MIRROR_STYLES[0];
+      const tyreObj = TYRE_STYLES.find((t) => t.id === custom?.tyreStyleId) || TYRE_STYLES[0];
+      const dashAccId = custom?.dashAccessoryId || 'none';
       const reg = custom?.registrationNumber || newL.defaultReg;
       const rimHex = rimObj ? rimObj.hex : stripeHex;
       const seatHex = uphObj ? uphObj.hex : 0x991b1b;
+      const hlStyle = custom?.headlightStyleId || 'halogen';
+      const hlLampHex =
+        hlStyle === 'xenon' ? 0xe0f2fe : hlStyle === 'amber_drl' ? 0xfbbf24 : 0xfffbeb;
+      const hlBeamHex =
+        hlStyle === 'xenon' ? 0xbae6fd : hlStyle === 'amber_drl' ? 0xf59e0b : 0xfef08a;
 
-      const sig = `${newL.id}|${bodyHex}|${stripeHex}|${reg}|${rimHex}|${seatHex}`;
+      const sig = `${newL.id}|${bodyHex}|${stripeHex}|${reg}|${rimHex}|${seatHex}|${hlStyle}|${mirrorObj.id}|${tyreObj.id}|${dashAccId}`;
       if (sig === lastVisualSignature) return;
       lastVisualSignature = sig;
 
       bodyMaterial.color.setHex(bodyHex);
       stripeMaterial.color.setHex(stripeHex);
       roofMaterial.color.setHex(newL.roofColorHex);
-      rimMaterial.color.setHex(rimHex);
+      currentRimColorHex = rimHex;
+      rimMaterial.color.setHex(wheelDamageState > 0.35 ? 0x64748b : rimHex);
+      tyreSidewallMat.color.setHex(tyreObj.sidewallHex);
+      mirrorStalkMat.color.setHex(mirrorObj.stalkHex);
+      mirrorShellMat.color.setHex(mirrorObj.shellHex);
+      brassIdolGroup.visible = dashAccId === 'brass_idol';
+      jasmineGarlandGroup.visible = dashAccId === 'jasmine_garland';
+      digitalClockGroup.visible = dashAccId === 'digital_clock';
       seatMat.color.setHex(seatHex);
+      leftHeadlampMat.emissive.setHex(hlLampHex);
+      rightHeadlampMat.emissive.setHex(hlLampHex);
+      leftBeamMat.color.setHex(hlBeamHex);
+      rightBeamMat.color.setHex(hlBeamHex);
+      leftHeadlight.color.setHex(hlLampHex);
+      rightHeadlight.color.setHex(hlLampHex);
       applyBusClassFeatures(newL);
       drawPlate(reg);
+
+      currentCockpitProfile = getCockpitVariantProfile(newL);
+      dashCowlMat.color.setHex(currentCockpitProfile.cowlColorHex);
+      dashAccentMat.color.setHex(currentCockpitProfile.trimAccentHex);
+      dashBezelMat.color.setHex(currentCockpitProfile.bezelColorHex);
+      shifterKnobMat.color.setHex(currentCockpitProfile.shifterKnobColorHex);
+      applySteeringStyle(currentCockpitProfile.steeringStyle);
 
       const hexToCss = (h: number) => `#${h.toString(16).padStart(6, '0')}`;
       const newTexSet = createBusSideLiveryTexture(newL, anisotropy, {
@@ -988,22 +2048,43 @@ export function createCoimbatoreBus(
       ledMat.map = newLedTex;
       ledMat.emissiveMap = newLedTex;
       ledMat.needsUpdate = true;
+      lastLedSignature = `${newL.ledTamil}|${newL.ledEnglish}`;
       if (oldLed && oldLed !== newLedTex) oldLed.dispose();
       if (oldLedEmissive && oldLedEmissive !== oldLed && oldLedEmissive !== newLedTex) {
         oldLedEmissive.dispose();
       }
     },
-    updateWheelTurn: (turnAngle: number, rollAngle: number) => {
-      frontWheels.forEach((w) => {
+    updateLedDestination: (tamilText: string, englishText: string) => {
+      const sig = `${tamilText}|${englishText}`;
+      if (sig === lastLedSignature) return;
+      lastLedSignature = sig;
+      const oldLed = ledMat.map;
+      const oldLedEmissive = ledMat.emissiveMap;
+      const newLedTex = createLedBoardTexture(tamilText, englishText);
+      ledMat.map = newLedTex;
+      ledMat.emissiveMap = newLedTex;
+      ledMat.needsUpdate = true;
+      if (oldLed && oldLed !== newLedTex) oldLed.dispose();
+      if (oldLedEmissive && oldLedEmissive !== oldLed && oldLedEmissive !== newLedTex) {
+        oldLedEmissive.dispose();
+      }
+    },
+    updateWheelTurn: (turnAngle: number, rollAngle: number, roughnessVib: number = 0, time: number = 0) => {
+      frontWheels.forEach((w, idx) => {
         w.rotation.y = turnAngle;
+        w.rotation.z =
+          wheelDamageState > 0.25 ? Math.sin(time * 22 + idx * 1.9) * wheelDamageState * 0.048 : 0;
         w.children[0].rotation.x += rollAngle;
         w.children[1].rotation.x += rollAngle;
       });
-      rearWheels.forEach((w) => {
+      rearWheels.forEach((w, idx) => {
+        w.rotation.z =
+          wheelDamageState > 0.35 ? Math.sin(time * 19 + idx * 2.1) * wheelDamageState * 0.032 : 0;
         w.children[0].rotation.x += rollAngle;
         w.children[1].rotation.x += rollAngle;
       });
-      steeringGroup.rotation.z = -turnAngle * 2.6;
+      const vibJitter = roughnessVib > 0.02 ? Math.sin(time * 44) * roughnessVib * 0.024 : 0;
+      steeringGroup.rotation.z = -turnAngle * 3.6 + vibJitter;
     },
     setDoorOpen: (isOpen: boolean) => {
       if (doorJammedState) {
@@ -1014,6 +2095,10 @@ export function createCoimbatoreBus(
         doorsGroup.position.x = isOpen ? 1.46 : 1.24;
         doorsGroup.scale.z = isOpen ? 0.25 : 1.0;
         doorsGroup.rotation.z = 0;
+      }
+      if (rearDoorsGroup.visible) {
+        rearDoorsGroup.position.x = isOpen ? 1.46 : 1.24;
+        rearDoorsGroup.scale.z = isOpen ? 0.25 : 1.0;
       }
     },
     updateWipers: (isRaining: boolean, timeOrPhase: number, intensityOrUseDirect: number | boolean = 1.0) => {
@@ -1063,20 +2148,16 @@ export function createCoimbatoreBus(
       const leftDent = Math.max(0, Math.min(1, z.leftBodyDent));
       const rightDent = Math.max(0, Math.min(1, z.rightBodyDent));
 
-      // Front bumper push-in, drop & crooked twist
       bumperMesh.position.set(0, 0.6 - frontDent * 0.12, 4.86 - frontDent * 0.16);
       bumperMesh.rotation.z = frontDent * 0.06;
       bumperMesh.rotation.x = frontDent * 0.08;
 
-      // Grille bend & push-in
       frontGrilleGroup.position.set(0, 1.18 - grilleDent * 0.05, 4.88 - grilleDent * 0.1);
       frontGrilleGroup.rotation.z = -grilleDent * 0.055;
 
-      // Rear bumper push-in & sag
       rearBumperMesh.position.set(0, 0.58 - rearDent * 0.1, -4.82 + rearDent * 0.13);
       rearBumperMesh.rotation.z = -rearDent * 0.05;
 
-      // Surface scratch & crease decals
       physLeftPanelDamageOverlay.visible = leftDent > 0.04;
       physLeftPanelDamageMat.opacity = Math.min(0.88, leftDent * 0.92);
 
@@ -1089,55 +2170,123 @@ export function createCoimbatoreBus(
       rearDamageOverlay.visible = rearDent > 0.05;
       rearDamageMat.opacity = Math.min(0.85, rearDent * 0.9);
 
-      // Laminated windshield cracks (levels 0..3)
       windshieldCrackOverlay.visible = z.windshieldCracks > 0;
       windshieldCrackMat.opacity =
         z.windshieldCracks >= 3 ? 0.92 : z.windshieldCracks === 2 ? 0.7 : z.windshieldCracks === 1 ? 0.45 : 0;
+      physLeftWindowCrackOverlay.visible = Boolean(z.leftWindowCracked);
+      physRightWindowCrackOverlay.visible = Boolean(z.rightWindowCracked);
 
-      // Side mirrors bend/droop on side or corner scrapes
+      wheelDamageState = Math.max(
+        0,
+        Math.min(1, Math.max(z.wheelDamage ?? 0, condition.tyres < 50 ? (50 - condition.tyres) / 50 : 0))
+      );
+      rimMaterial.roughness = 0.22 + wheelDamageState * 0.58;
+      rimMaterial.color.setHex(wheelDamageState > 0.35 ? 0x64748b : currentRimColorHex);
+
+      leftMirrorDamagedState = z.leftMirrorDamaged;
+      rightMirrorDamagedState = z.rightMirrorDamaged;
+      const wideYaw = mirrorWideState ? 0.1 : 0;
+
       if (z.leftMirrorDamaged) {
-        leftStalk.rotation.z = Math.PI / 1.8;
-        leftMirrorHead.position.set(-1.46, 2.08, 4.35);
-        leftMirrorHead.rotation.set(0.35, 0.25, 0.65);
+        leftStalk.rotation.z = -Math.PI / 1.8;
+        leftMirrorHead.position.set(1.46, 2.08, 4.35);
+        leftMirrorHead.rotation.set(0.35, -0.25, -0.65);
       } else {
-        leftStalk.rotation.z = Math.PI / 3;
-        leftMirrorHead.position.set(-1.58, 2.46, 4.48);
-        leftMirrorHead.rotation.set(0, 0, 0);
+        leftStalk.rotation.z = -Math.PI / 3;
+        leftMirrorHead.position.set(1.58, 2.46, 4.48);
+        leftMirrorHead.rotation.set(mirrorPitchOffsetState, 0.52 + wideYaw - mirrorYawOffsetState, 0);
       }
       if (z.rightMirrorDamaged) {
-        rightStalk.rotation.z = -Math.PI / 1.8;
-        rightMirrorHead.position.set(1.46, 2.08, 4.35);
-        rightMirrorHead.rotation.set(0.35, -0.25, -0.65);
+        rightStalk.rotation.z = Math.PI / 1.8;
+        rightMirrorHead.position.set(-1.46, 2.08, 4.35);
+        rightMirrorHead.rotation.set(0.35, 0.25, 0.65);
       } else {
-        rightStalk.rotation.z = -Math.PI / 3;
-        rightMirrorHead.position.set(1.58, 2.46, 4.48);
-        rightMirrorHead.rotation.set(0, 0, 0);
+        rightStalk.rotation.z = Math.PI / 3;
+        rightMirrorHead.position.set(-1.58, 2.46, 4.48);
+        rightMirrorHead.rotation.set(mirrorPitchOffsetState, -0.34 - wideYaw + mirrorYawOffsetState, 0);
       }
 
       leftHeadlightBroken = z.leftHeadlightBroken;
       rightHeadlightBroken = z.rightHeadlightBroken;
       leftTaillightBroken = z.leftTaillightBroken;
       rightTaillightBroken = z.rightTaillightBroken;
+      leftIndicatorBroken = Boolean(z.leftIndicatorBroken);
+      rightIndicatorBroken = Boolean(z.rightIndicatorBroken);
       doorJammedState = z.doorJammed;
+      doorDentOverlay.visible = z.doorJammed || leftDent > 0.28;
 
-      leftLamp.visible = !leftHeadlightBroken;
-      rightLamp.visible = !rightHeadlightBroken;
+      // Darken & crack broken headlamp/taillamp/indicator housings instead of hiding the fixture
+      leftLamp.visible = true;
+      rightLamp.visible = true;
+      brokenLeftLampCap.visible = leftHeadlightBroken;
+      brokenRightLampCap.visible = rightHeadlightBroken;
+      leftHeadlampMat.color.setHex(leftHeadlightBroken ? 0x1e293b : 0xffffff);
+      leftHeadlampMat.roughness = leftHeadlightBroken ? 0.78 : 0.1;
+      rightHeadlampMat.color.setHex(rightHeadlightBroken ? 0x1e293b : 0xffffff);
+      rightHeadlampMat.roughness = rightHeadlightBroken ? 0.78 : 0.1;
+
+      leftTailLightMat.color.setHex(leftTaillightBroken ? 0x2a0a0a : 0x991b1b);
+      leftTailLightMat.roughness = leftTaillightBroken ? 0.8 : 0.35;
+      rightTailLightMat.color.setHex(rightTaillightBroken ? 0x2a0a0a : 0x991b1b);
+      rightTailLightMat.roughness = rightTaillightBroken ? 0.8 : 0.35;
+
+      leftIndicatorMat.color.setHex(leftIndicatorBroken ? 0x292524 : 0xd97706);
+      rightIndicatorMat.color.setHex(rightIndicatorBroken ? 0x292524 : 0xd97706);
+
       if (leftHeadlightBroken) {
         leftHeadlight.intensity = 0;
+        leftHeadlampMat.emissiveIntensity = 0;
         leftBeamMat.opacity = 0;
       }
       if (rightHeadlightBroken) {
         rightHeadlight.intensity = 0;
+        rightHeadlampMat.emissiveIntensity = 0;
         rightBeamMat.opacity = 0;
       }
     },
+    updateDashNeedles: (dt, metrics) => {
+      const alpha = 1 - Math.exp(-16 * Math.max(0.001, dt));
+      const t = computeNeedleTargets(metrics);
+      smoothSpeedoZ += (t.speedo - smoothSpeedoZ) * alpha;
+      smoothRpmZ += (t.rpm - smoothRpmZ) * alpha;
+      smoothTempZ += (t.temp - smoothTempZ) * alpha;
+      smoothFuelZ += (t.fuel - smoothFuelZ) * alpha;
+      smoothBattZ += (t.batt - smoothBattZ) * alpha;
+      smoothAirPZ += (t.airP - smoothAirPZ) * alpha;
+      smoothAirSZ += (t.airS - smoothAirSZ) * alpha;
+
+      speedoNeedlePivot.rotation.z = smoothSpeedoZ;
+      rpmNeedlePivot.rotation.z = smoothRpmZ;
+      tempNeedlePivot.rotation.z = smoothTempZ;
+      fuelNeedlePivot.rotation.z = smoothFuelZ;
+      battNeedlePivot.rotation.z = smoothBattZ;
+      airPrimaryNeedlePivot.rotation.z = smoothAirPZ;
+      airSecondaryNeedlePivot.rotation.z = smoothAirSZ;
+
+      dashDisplayMat.emissiveIntensity = 0.25 + (metrics.dashBrightness ?? 0.9) * 0.95;
+    },
     updateDashboard: (metrics) => {
-      liveDash.update(metrics);
+      dashDisplayMat.emissiveIntensity = 0.25 + (metrics.dashBrightness ?? 0.9) * 0.95;
+
+      liveDash.update({
+        ...metrics,
+        variantId: currentCockpitProfile.id,
+      });
     },
     setSignalStates: ({
       headlights,
+      parkingLights = false,
       highBeam = false,
       braking,
+      serviceBrakePedal,
+      parkingBrake = false,
+      engineRunning = true,
+      hazardLights = false,
+      wiperSpeed = 0,
+      doorOpen = false,
+      cabinLightOn = false,
+      seatbeltOn = false,
+      dashBrightness = 0.9,
       reverse,
       leftSignal,
       rightSignal,
@@ -1148,44 +2297,94 @@ export function createCoimbatoreBus(
       rollTilt = 0,
       time,
     }) => {
-      const hlIntensity = highBeam ? 3.8 : headlights ? 2.4 : 0.35;
+      const hlIntensity = highBeam ? 3.8 : headlights ? 2.4 : parkingLights ? 0.85 : 0.3;
       const beamOp = highBeam ? 0.26 : headlights ? 0.14 : 0.0;
       leftHeadlampMat.emissiveIntensity = leftHeadlightBroken ? 0 : hlIntensity;
       rightHeadlampMat.emissiveIntensity = rightHeadlightBroken ? 0 : hlIntensity;
       leftBeamMat.opacity = leftHeadlightBroken ? 0 : beamOp;
       rightBeamMat.opacity = rightHeadlightBroken ? 0 : beamOp;
 
-      const tlIntensity = braking ? 3.5 : headlights ? 1.1 : 0.3;
+      const tlIntensity = braking ? 3.5 : headlights || parkingLights ? 1.15 : 0.3;
       leftTailLightMat.emissiveIntensity = leftTaillightBroken ? 0 : tlIntensity;
       rightTailLightMat.emissiveIntensity = rightTaillightBroken ? 0 : tlIntensity;
       reverseLightMat.emissiveIntensity = reverse ? 2.8 : 0.0;
 
       const blink = Math.sin(time * 8.5) > 0;
-      leftIndicatorMat.emissiveIntensity = leftSignal && blink ? 3.0 : 0.0;
-      rightIndicatorMat.emissiveIntensity = rightSignal && blink ? 3.0 : 0.0;
+      leftIndicatorMat.emissiveIntensity = leftSignal && !leftIndicatorBroken && blink ? 3.0 : 0.0;
+      rightIndicatorMat.emissiveIntensity = rightSignal && !rightIndicatorBroken && blink ? 3.0 : 0.0;
 
-      const gearOffset =
-        gear === 'R'
-          ? -0.18
-          : gear === '1' || gear === '3' || gear === '5'
-          ? 0.14
+      // 6-Speed + R + N H-Gate X/Z lever throws
+      const targetGearX =
+        gear === '1' || gear === '3' || gear === '5'
+          ? 0.16
           : gear === '2' || gear === '4' || gear === '6'
-          ? -0.14
+          ? -0.16
+          : gear === 'R'
+          ? -0.18
           : 0;
-      gearStickGroup.rotation.x += (gearOffset - gearStickGroup.rotation.x) * 0.25;
+      const targetGearZ =
+        gear === 'R'
+          ? 0.16
+          : gear === '1' || gear === '2'
+          ? 0.09
+          : gear === '5' || gear === '6'
+          ? -0.12
+          : 0;
+      smoothGearX += (targetGearX - smoothGearX) * 0.28;
+      smoothGearZ += (targetGearZ - smoothGearZ) * 0.28;
+      gearStickGroup.rotation.x = smoothGearX;
+      gearStickGroup.rotation.z = smoothGearZ;
 
-      // Animate right driver hand reaching to gearstick during shifts!
+      // Animate left driver hand reaching to H-gate gearstick during shifts!
       const isShifting = gearShiftAnim > 0.15;
-      rightHandOnWheel.visible = !isShifting;
+      leftHandOnWheel.visible = !isShifting;
       shiftArmGroup.visible = isShifting;
       if (isShifting) {
-        shiftArmGroup.position.z = 3.72 + gearOffset * 0.35;
+        shiftArmGroup.position.set(-0.24 - smoothGearZ * 0.28, 1.69, 3.72 + smoothGearX * 0.35);
       }
 
-      // Footwell pedal travel & auspicious garland sway
-      clutchPedal.rotation.x = clutchPressed ? -0.72 : -0.35;
-      brakePedal.rotation.x = braking ? -0.7 : -0.35;
-      accelPedal.rotation.x = -0.4 - Math.max(0, throttle) * 0.34;
+      // Column stalks (Indicator + Wiper speed) & Ignition Key rotation
+      const stalkTargetY = leftSignal && !hazardLights ? 0.22 : rightSignal && !hazardLights ? -0.22 : 0;
+      indStalkPivot.rotation.z += (stalkTargetY - indStalkPivot.rotation.z) * 0.25;
+      wiperStalkPivot.rotation.z += (-wiperSpeed * 0.11 - wiperStalkPivot.rotation.z) * 0.25;
+      ignKeyPivot.rotation.x += ((engineRunning ? 0.85 : 0) - ignKeyPivot.rotation.x) * 0.28;
+
+      // Parking brake lever & dome ceiling strip
+      parkBrakePivot.rotation.x += ((parkingBrake ? 0.72 : 0.04) - parkBrakePivot.rotation.x) * 0.28;
+      ceilingStripMat.emissiveIntensity = cabinLightOn ? 1.55 : headlights ? 0.45 : 0.15;
+
+      // Dashboard switches tilt + LED brightness
+      for (const sw of switchEntries) {
+        const isActive =
+          sw.action === 'ignition'
+            ? engineRunning
+            : sw.action === 'headlights'
+            ? headlights || parkingLights
+            : sw.action === 'highBeam'
+            ? highBeam
+            : sw.action === 'hazard'
+            ? hazardLights && blink
+            : sw.action === 'door'
+            ? doorOpen
+            : sw.action === 'wiperSpeed'
+            ? wiperSpeed > 0
+            : sw.action === 'cabinLight'
+            ? cabinLightOn
+            : dashBrightness > 0.6;
+        sw.pivot.rotation.x += ((isActive ? -0.22 : 0.18) - sw.pivot.rotation.x) * 0.35;
+        sw.ledMat.emissiveIntensity = isActive ? 2.2 : 0.12;
+      }
+
+      // Seatbelt buckle clasp highlight
+      const beltMat = beltBuckle.material as THREE.MeshStandardMaterial;
+      beltMat.emissiveIntensity = seatbeltOn ? 0.1 : 1.6;
+      beltMat.color.setHex(seatbeltOn ? 0x10b981 : 0xef4444);
+
+      // Footwell proportional pedal travel & garland sway
+      const brakeTravel = serviceBrakePedal !== undefined ? serviceBrakePedal : braking ? 1 : 0;
+      clutchPedal.rotation.x = clutchPressed ? -0.74 : -0.35;
+      brakePedal.rotation.x = -0.35 - brakeTravel * 0.36;
+      accelPedal.rotation.x = -0.4 - Math.max(0, throttle) * 0.36;
       garlandGroup.rotation.z = rollTilt * 0.75 + Math.sin(time * 2.2) * 0.015;
     },
   };

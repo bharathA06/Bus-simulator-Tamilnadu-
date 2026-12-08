@@ -1,6 +1,66 @@
-import { RoadSurfaceType, WeatherId } from '../game/constants';
+import { BusCategory, RoadSurfaceType, WeatherId } from '../game/constants';
 
 export type AudioQualityMode = 'standard' | 'enhanced';
+
+interface EngineAcousticProfile {
+  baseFreqHz: number;
+  freqRangeHz: number;
+  filterBaseHz: number;
+  filterRangeHz: number;
+  turboFactor: number;
+  oscType: OscillatorType;
+}
+
+const ENGINE_PROFILES: Record<BusCategory, EngineAcousticProfile> = {
+  city_town: {
+    baseFreqHz: 34,
+    freqRangeHz: 62,
+    filterBaseHz: 210,
+    filterRangeHz: 560,
+    turboFactor: 0.72,
+    oscType: 'sawtooth',
+  },
+  gov_ordinary: {
+    baseFreqHz: 36,
+    freqRangeHz: 70,
+    filterBaseHz: 235,
+    filterRangeHz: 680,
+    turboFactor: 0.65,
+    oscType: 'sawtooth',
+  },
+  gov_express: {
+    baseFreqHz: 32,
+    freqRangeHz: 68,
+    filterBaseHz: 205,
+    filterRangeHz: 620,
+    turboFactor: 1.0,
+    oscType: 'sawtooth',
+  },
+  setc_long: {
+    baseFreqHz: 28,
+    freqRangeHz: 60,
+    filterBaseHz: 180,
+    filterRangeHz: 520,
+    turboFactor: 1.15,
+    oscType: 'triangle',
+  },
+  private_operator: {
+    baseFreqHz: 27,
+    freqRangeHz: 58,
+    filterBaseHz: 175,
+    filterRangeHz: 490,
+    turboFactor: 1.35,
+    oscType: 'triangle',
+  },
+  hill_bus: {
+    baseFreqHz: 39,
+    freqRangeHz: 78,
+    filterBaseHz: 250,
+    filterRangeHz: 740,
+    turboFactor: 1.05,
+    oscType: 'sawtooth',
+  },
+};
 
 /**
  * Procedural Web Audio Engine for Tamil Nadu Bus Simulator
@@ -25,6 +85,7 @@ class BusAudioEngine {
   private turboGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private isEngineRunning: boolean = false;
+  private currentEngineCategory: BusCategory = 'gov_ordinary';
 
   // Ambient highway music / Tamil FM radio timer
   private musicIntervalId: number | null = null;
@@ -281,6 +342,13 @@ class BusAudioEngine {
     }
   }
 
+  public setEngineProfile(category: BusCategory) {
+    this.currentEngineCategory = category;
+    if (this.engineOsc) {
+      this.engineOsc.type = ENGINE_PROFILES[category].oscType;
+    }
+  }
+
   public setCameraInterior(isInterior: boolean) {
     this.isInteriorCam = isInterior;
   }
@@ -296,11 +364,12 @@ class BusAudioEngine {
       return;
     }
 
+    const prof = ENGINE_PROFILES[this.currentEngineCategory] || ENGINE_PROFILES.gov_ordinary;
     const rpmNorm = Math.max(0, Math.min(1, (rpm - 650) / 1950));
     const speedRatio = Math.min(Math.abs(speedKmh) / 85, 1);
-    const targetFreq = 32 + rpmNorm * 68;
+    const targetFreq = prof.baseFreqHz + rpmNorm * prof.freqRangeHz;
     const interiorMuffle = this.isInteriorCam ? 0.62 : 1.0;
-    const targetFilter = (190 + rpmNorm * 620 + (throttle > 0 ? 220 : 0)) * interiorMuffle;
+    const targetFilter = (prof.filterBaseHz + rpmNorm * prof.filterRangeHz + (throttle > 0 ? 220 : 0)) * interiorMuffle;
     const targetGain = (0.08 + rpmNorm * 0.11 + (throttle > 0 ? 0.04 : 0)) * (this.isInteriorCam ? 0.78 : 1.0);
 
     this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.08);
@@ -312,7 +381,7 @@ class BusAudioEngine {
       const spool = Math.max(0, (rpmNorm - 0.35) / 0.65);
       this.turboOsc.frequency.setTargetAtTime(1500 + spool * 2600 + speedRatio * 400, now, 0.15);
       this.turboGain.gain.setTargetAtTime(
-        this.effectiveMuted ? 0 : spool * (throttle > 0 ? 0.022 : 0.008) * (this.isInteriorCam ? 0.55 : 1.0),
+        this.effectiveMuted ? 0 : spool * (throttle > 0 ? 0.022 : 0.008) * prof.turboFactor * (this.isInteriorCam ? 0.55 : 1.0),
         now,
         0.15
       );
@@ -801,8 +870,8 @@ class BusAudioEngine {
 
   public setWeather(weather: WeatherId) {
     this.currentWeather = weather;
-    const rainIntensity = weather === 'rain' ? 1.0 : weather === 'cloudy' ? 0.14 : 0;
-    const wet = weather === 'rain' ? 1.0 : weather === 'fog' ? 0.3 : 0;
+    const rainIntensity = weather === 'rain' || weather === 'thunderstorm' ? 1.0 : weather === 'cloudy' ? 0.14 : 0;
+    const wet = weather === 'rain' || weather === 'thunderstorm' ? 1.0 : weather === 'fog' ? 0.3 : 0;
     this.updateWeatherAcoustics(rainIntensity, wet, 0);
   }
 
@@ -998,6 +1067,47 @@ class BusAudioEngine {
     gain.connect(this.getOutputNode());
     osc.start(now);
     osc.stop(now + 0.032);
+  }
+
+  public playSwitchClick(heavy: boolean = false) {
+    if (this.effectiveMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 360 : 880, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 115 : 240, now + (heavy ? 0.042 : 0.022));
+    gain.gain.setValueAtTime(heavy ? 0.11 : 0.075, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.048 : 0.026));
+    osc.connect(gain);
+    gain.connect(this.getOutputNode());
+    osc.start(now);
+    osc.stop(now + 0.05);
+  }
+
+  public playDashChime(urgent: boolean = false) {
+    if (this.effectiveMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const freqs = urgent ? [980, 1320] : [740, 990];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx) return;
+      const t0 = now + idx * 0.095;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(urgent ? 0.07 : 0.045, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+      osc.connect(gain);
+      gain.connect(this.getOutputNode());
+      osc.start(t0);
+      osc.stop(t0 + 0.17);
+    });
   }
 
   public updateAmbientEnvironment(isNight: boolean, inCityZone: boolean, speedKmh: number) {

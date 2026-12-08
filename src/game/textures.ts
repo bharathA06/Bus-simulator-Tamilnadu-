@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BusLivery, TimeOfDayId, WeatherId } from './constants';
 
 /**
- * Procedural PBR Texture Generator for Coimbatore Bus Simulator
+ * Procedural PBR Texture Generator for Tamil Nadu Bus Simulator
  * Zero external image dependencies — all maps generated on HTML5 2D Canvas
  * with proper SRGBColorSpace (albedo/emissive) vs NoColorSpace (bump/roughness).
  */
@@ -496,192 +496,784 @@ export function createBusSideLiveryTexture(
   return { map, bumpMap };
 }
 
+export type CockpitVariantId =
+  | 'tnstc_classic'
+  | 'town_metro'
+  | 'hill_ghat'
+  | 'express_deluxe'
+  | 'setc_highway'
+  | 'sleeper_coach'
+  | 'luxury_volvo';
+
+export interface CockpitVariantProfile {
+  id: CockpitVariantId;
+  label: string;
+  cowlColorHex: number;
+  trimAccentHex: number;
+  bezelColorHex: number;
+  steeringStyle: 'classic_2spoke' | 'sport_3spoke' | 'executive_4spoke' | 'luxury_flat';
+  shifterKnobColorHex: number;
+  faceBg: string;
+  bezelStroke: string;
+  primaryArc: string;
+  rpmArc: string;
+  backlightColor: string;
+  accentText: string;
+  midBg: string;
+}
+
+export const COCKPIT_VARIANTS: Record<CockpitVariantId, CockpitVariantProfile> = {
+  tnstc_classic: {
+    id: 'tnstc_classic',
+    label: 'TNSTC / Ashok Leyland Classic',
+    cowlColorHex: 0x1e2024,
+    trimAccentHex: 0x374151,
+    bezelColorHex: 0x27272a,
+    steeringStyle: 'classic_2spoke',
+    shifterKnobColorHex: 0x18181b,
+    faceBg: '#0b0e14',
+    bezelStroke: '#4b5563',
+    primaryArc: '#34d399',
+    rpmArc: '#fbbf24',
+    backlightColor: '#fde68a',
+    accentText: '#fbbf24',
+    midBg: '#09111a',
+  },
+  town_metro: {
+    id: 'town_metro',
+    label: 'Kovai Metro Low-Floor Urban Cockpit',
+    cowlColorHex: 0x1b1e28,
+    trimAccentHex: 0xbe185d,
+    bezelColorHex: 0x334155,
+    steeringStyle: 'classic_2spoke',
+    shifterKnobColorHex: 0x831843,
+    faceBg: '#090d16',
+    bezelStroke: '#ec4899',
+    primaryArc: '#f472b6',
+    rpmArc: '#facc15',
+    backlightColor: '#fbcfe8',
+    accentText: '#f472b6',
+    midBg: '#180c1b',
+  },
+  hill_ghat: {
+    id: 'hill_ghat',
+    label: 'Nilgiri Ghat Short-Wheelbase Climb Pod',
+    cowlColorHex: 0x1a221d,
+    trimAccentHex: 0xd97706,
+    bezelColorHex: 0x78350f,
+    steeringStyle: 'classic_2spoke',
+    shifterKnobColorHex: 0x14532d,
+    faceBg: '#07110b',
+    bezelStroke: '#f59e0b',
+    primaryArc: '#22c55e',
+    rpmArc: '#f59e0b',
+    backlightColor: '#bbf7d0',
+    accentText: '#facc15',
+    midBg: '#07180d',
+  },
+  express_deluxe: {
+    id: 'express_deluxe',
+    label: 'Express / Deluxe Twin-Pod',
+    cowlColorHex: 0x181c24,
+    trimAccentHex: 0x94a3b8,
+    bezelColorHex: 0xcbd5e1,
+    steeringStyle: 'sport_3spoke',
+    shifterKnobColorHex: 0x334155,
+    faceBg: '#070b14',
+    bezelStroke: '#94a3b8',
+    primaryArc: '#38bdf8',
+    rpmArc: '#fb923c',
+    backlightColor: '#7dd3fc',
+    accentText: '#38bdf8',
+    midBg: '#071324',
+  },
+  setc_highway: {
+    id: 'setc_highway',
+    label: 'SETC Ultra Deluxe Teak Console',
+    cowlColorHex: 0x221712,
+    trimAccentHex: 0x78350f,
+    bezelColorHex: 0xd97706,
+    steeringStyle: 'executive_4spoke',
+    shifterKnobColorHex: 0x78350f,
+    faceBg: '#091118',
+    bezelStroke: '#d97706',
+    primaryArc: '#2dd4bf',
+    rpmArc: '#f59e0b',
+    backlightColor: '#5eead4',
+    accentText: '#2dd4bf',
+    midBg: '#051a1e',
+  },
+  sleeper_coach: {
+    id: 'sleeper_coach',
+    label: 'AC Sleeper Touring Cockpit',
+    cowlColorHex: 0x171a26,
+    trimAccentHex: 0x6366f1,
+    bezelColorHex: 0x94a3b8,
+    steeringStyle: 'executive_4spoke',
+    shifterKnobColorHex: 0x1e1b4b,
+    faceBg: '#090d1b',
+    bezelStroke: '#64748b',
+    primaryArc: '#60a5fa',
+    rpmArc: '#f59e0b',
+    backlightColor: '#93c5fd',
+    accentText: '#93c5fd',
+    midBg: '#0c152e',
+  },
+  luxury_volvo: {
+    id: 'luxury_volvo',
+    label: 'Volvo / BharatBenz TFT Glass Cockpit',
+    cowlColorHex: 0x11151d,
+    trimAccentHex: 0x475569,
+    bezelColorHex: 0xe2e8f0,
+    steeringStyle: 'luxury_flat',
+    shifterKnobColorHex: 0x0f172a,
+    faceBg: '#030712',
+    bezelStroke: '#38bdf8',
+    primaryArc: '#22d3ee',
+    rpmArc: '#a78bfa',
+    backlightColor: '#e0f2fe',
+    accentText: '#38bdf8',
+    midBg: '#041226',
+  },
+};
+
+export function getCockpitVariantProfile(livery?: BusLivery | string): CockpitVariantProfile {
+  const id = typeof livery === 'string' ? livery : livery?.id || 'tnstc_ordinary';
+  if (id === 'private_luxury_volvo') return COCKPIT_VARIANTS.luxury_volvo;
+  if (id === 'private_ac_sleeper' || id === 'setc_ac_sleeper' || id === 'private_semi_sleeper') {
+    return COCKPIT_VARIANTS.sleeper_coach;
+  }
+  if (id === 'setc_ultra_deluxe') return COCKPIT_VARIANTS.setc_highway;
+  if (id === 'tnstc_express' || id === 'tnstc_deluxe' || id === 'private_intercity_deluxe') {
+    return COCKPIT_VARIANTS.express_deluxe;
+  }
+  if (id === 'tnstc_town_metro') return COCKPIT_VARIANTS.town_metro;
+  if (id === 'tnstc_nilgiri_hill') return COCKPIT_VARIANTS.hill_ghat;
+  return COCKPIT_VARIANTS.tnstc_classic;
+}
+
+export function createDashPlasticTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#1b1e24';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 256;
+  bumpCanvas.height = 256;
+  const bctx = bumpCanvas.getContext('2d')!;
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 256, 256);
+
+  // Fine molded ABS dashboard grain (deterministic pseudo-random so textures are crisp)
+  let seed = 1337;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 4200; i++) {
+    const x = Math.floor(nextRand() * 256);
+    const y = Math.floor(nextRand() * 256);
+    const sz = nextRand() > 0.72 ? 2 : 1;
+    const tone = nextRand() > 0.5 ? '#252932' : '#14161b';
+    ctx.fillStyle = tone;
+    ctx.fillRect(x, y, sz, sz);
+    bctx.fillStyle = nextRand() > 0.5 ? '#969696' : '#6a6a6a';
+    bctx.fillRect(x, y, sz, sz);
+  }
+
+  // Subtle molded horizontal rib seam
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(0, 126, 256, 3);
+  bctx.fillStyle = '#4a4a4a';
+  bctx.fillRect(0, 126, 256, 3);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 2);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = anisotropy;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3, 2);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = anisotropy;
+
+  return { map, bumpMap };
+}
+
+export function createSteeringGripTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#14171c';
+  ctx.fillRect(0, 0, 128, 128);
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 128;
+  bumpCanvas.height = 128;
+  const bctx = bumpCanvas.getContext('2d')!;
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 128, 128);
+
+  // Subtle vulcanized rubber grip ribs along the steering rim circumference
+  for (let x = 0; x < 128; x += 6) {
+    ctx.fillStyle = x % 12 === 0 ? '#1e222a' : '#0d0f13';
+    ctx.fillRect(x, 0, 2, 128);
+    bctx.fillStyle = x % 12 === 0 ? '#a8a8a8' : '#585858';
+    bctx.fillRect(x, 0, 2, 128);
+  }
+
+  // Fine micro-pebble grain
+  let seed = 4207;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 1400; i++) {
+    const rx = Math.floor(nextRand() * 128);
+    const ry = Math.floor(nextRand() * 128);
+    ctx.fillStyle = nextRand() > 0.5 ? '#1b1f27' : '#0c0e12';
+    ctx.fillRect(rx, ry, 1, 1);
+    bctx.fillStyle = nextRand() > 0.5 ? '#989898' : '#646464';
+    bctx.fillRect(rx, ry, 1, 1);
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(16, 2);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = anisotropy;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(16, 2);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = anisotropy;
+
+  return { map, bumpMap };
+}
+
+export const DASH_DIAL_LAYOUT = {
+  canvasW: 1024,
+  canvasH: 384,
+  planeW: 1.04,
+  planeH: 0.39,
+  rpm: { cx: 138, cy: 178, r: 92 },
+  speedo: { cx: 356, cy: 174, r: 108 },
+  temp: { cx: 694, cy: 124, r: 44 },
+  fuel: { cx: 814, cy: 124, r: 44 },
+  batt: { cx: 934, cy: 124, r: 44 },
+  airPrimary: { cx: 748, cy: 274, r: 52 },
+  airSecondary: { cx: 888, cy: 274, r: 52 },
+  // Backward-compatible alias for primary air dial center
+  air: { cx: 748, cy: 274, r: 52 },
+} as const;
+
 export interface LiveCockpitMetrics {
   speedKmh: number;
   rpm: number;
   fuelPct: number;
   engineTempC: number;
+  airPressurePsi?: number;
+  airPressurePrimaryPsi?: number;
+  airPressureSecondaryPsi?: number;
+  oilPressureBar?: number;
+  batteryVolts?: number;
+  odometerKm?: number;
+  tripKm?: number;
   gear: string;
   leftInd: boolean;
   rightInd: boolean;
+  hazardLights?: boolean;
+  parkingLightsOn?: boolean;
   highBeam: boolean;
+  headlightsOn?: boolean;
   parkingBrake: boolean;
   blinkOn: boolean;
   wipersOn?: boolean;
+  wiperSpeed?: 0 | 1 | 2 | 3;
   lowAir?: boolean;
   brakeOverheat?: boolean;
   isStalled?: boolean;
+  checkEngine?: boolean;
+  absActive?: boolean;
+  doorsOpen?: boolean;
+  seatbeltOn?: boolean;
+  engineRunning?: boolean;
+  dashBrightness?: number;
+  variantId?: CockpitVariantId;
 }
 
 export function createLiveDashboardController(): {
   texture: THREE.CanvasTexture;
   update: (m: LiveCockpitMetrics) => void;
 } {
+  const { canvasW, canvasH } = DASH_DIAL_LAYOUT;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = canvasW;
+  canvas.height = canvasH;
   const ctx = canvas.getContext('2d')!;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
 
-  const drawGauge = (
+  const drawMainDialFace = (
     cx: number,
     cy: number,
     r: number,
-    color: string,
-    label: string,
-    valNorm: number,
-    digitalText: string
+    profile: CockpitVariantProfile,
+    arcColor: string,
+    maxTickLabel: number,
+    stepLabel: number,
+    redStartRatio: number,
+    unitLabel: string,
+    digitalVal: string,
+    dimMult: number,
+    greenBand?: [number, number]
   ) => {
+    ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = '#090d16';
+    ctx.fillStyle = profile.faceBg;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = profile.bezelStroke;
     ctx.stroke();
 
     const startA = Math.PI * 0.75;
     const endA = Math.PI * 2.25;
-    for (let i = 0; i <= 10; i++) {
-      const a = startA + ((endA - startA) * i) / 10;
+    const span = endA - startA;
+
+    // Base colored arc
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 11, startA, startA + span * redStartRatio);
+    ctx.strokeStyle = arcColor;
+    ctx.globalAlpha = 0.25 + 0.55 * dimMult;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    // Ashok Leyland green economy RPM / cruise zone arc
+    if (greenBand) {
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (r - 11), cy + Math.sin(a) * (r - 11));
-      ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
-      ctx.strokeStyle = i >= 8 ? '#ef4444' : color;
-      ctx.lineWidth = 2.2;
+      ctx.arc(cx, cy, r - 11, startA + span * greenBand[0], startA + span * greenBand[1]);
+      ctx.strokeStyle = '#10b981';
+      ctx.globalAlpha = 0.45 + 0.45 * dimMult;
+      ctx.lineWidth = 7;
       ctx.stroke();
     }
 
-    // Active sweep needle
-    const clamped = Math.max(0, Math.min(1, valNorm));
-    const needleA = startA + (endA - startA) * clamped;
+    // Redline arc
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(needleA) * (r - 12), cy + Math.sin(needleA) * (r - 12));
-    ctx.strokeStyle = '#f97316';
+    ctx.arc(cx, cy, r - 11, startA + span * redStartRatio, endA);
+    ctx.strokeStyle = '#ef4444';
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    const totalSubTicks = 24;
+    for (let i = 0; i <= totalSubTicks; i++) {
+      const ratio = i / totalSubTicks;
+      const a = startA + span * ratio;
+      const major = i % 2 === 0;
+      const innerR = major ? r - 22 : r - 14;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
+      ctx.lineTo(cx + Math.cos(a) * (r - 5), cy + Math.sin(a) * (r - 5));
+      ctx.strokeStyle =
+        ratio >= redStartRatio
+          ? '#f87171'
+          : major
+          ? profile.backlightColor
+          : 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = major ? 2.8 : 1.4;
+      ctx.stroke();
+    }
+
+    // Scale numerals
+    ctx.fillStyle = profile.backlightColor;
+    ctx.globalAlpha = 0.68 + 0.32 * dimMult;
+    ctx.font = 'bold 15px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const labelCount = Math.round(maxTickLabel / stepLabel);
+    for (let i = 0; i <= labelCount; i++) {
+      const ratio = i / labelCount;
+      const a = startA + span * ratio;
+      const tx = cx + Math.cos(a) * (r - 36);
+      const ty = cy + Math.sin(a) * (r - 36);
+      ctx.fillText(String(i * stepLabel), tx, ty);
+    }
+
+    // Digital inset window on lower dial quadrant
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(cx - 36, cy + 28, 72, 28);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cx - 36, cy + 28, 72, 28);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText(digitalVal, cx, cy + 43);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText(unitLabel, cx, cy + 68);
+    ctx.restore();
+  };
+
+  const drawSubDialFace = (
+    cx: number,
+    cy: number,
+    r: number,
+    profile: CockpitVariantProfile,
+    label: string,
+    lowWarn: boolean,
+    highWarn: boolean,
+    valText: string,
+    minTick: string,
+    maxTick: string
+  ) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = profile.faceBg;
+    ctx.fill();
     ctx.lineWidth = 3;
+    ctx.strokeStyle = highWarn || lowWarn ? '#ef4444' : profile.bezelStroke;
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 16px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(digitalText, cx, cy + 26);
+    const startA = Math.PI * 0.75;
+    const endA = Math.PI * 2.25;
+    for (let i = 0; i <= 8; i++) {
+      const a = startA + ((endA - startA) * i) / 8;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (r - 10), cy + Math.sin(a) * (r - 10));
+      ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
+      ctx.strokeStyle =
+        i <= 1 && lowWarn ? '#ef4444' : i >= 7 && highWarn ? '#ef4444' : '#cbd5e1';
+      ctx.lineWidth = i % 2 === 0 ? 2.2 : 1.2;
+      ctx.stroke();
+    }
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = 'bold 9px monospace';
-    ctx.fillText(label, cx, cy + 38);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(minTick, cx - r * 0.48, cy + r * 0.44);
+    ctx.fillText(maxTick, cx + r * 0.48, cy + r * 0.44);
+
+    ctx.fillStyle = highWarn || lowWarn ? '#fca5a5' : '#e2e8f0';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(valText, cx, cy + r * 0.48);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText(label, cx, cy - r * 0.34);
+    ctx.restore();
+  };
+
+  const drawTellTale = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    label: string,
+    active: boolean,
+    activeBg: string,
+    activeText: string
+  ) => {
+    ctx.fillStyle = active ? activeBg : '#0d131f';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = active ? activeText : '#1e293b';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = active ? activeText : '#334155';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
   };
 
   const update = (m: LiveCockpitMetrics) => {
-    ctx.fillStyle = '#111317';
-    ctx.fillRect(0, 0, 512, 192);
+    const profile = COCKPIT_VARIANTS[m.variantId || 'tnstc_classic'];
+    const dim = Math.max(0.25, Math.min(1, m.dashBrightness ?? 0.9));
 
-    ctx.fillStyle = '#05070a';
-    ctx.fillRect(14, 14, 344, 164);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(14, 14, 344, 164);
+    // Console housing backing
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // Speedometer (0..120 km/h)
-    drawGauge(80, 96, 52, '#34d399', 'KM/H', m.speedKmh / 110, String(Math.round(m.speedKmh)));
-    // RPM Dial (600..2600)
-    drawGauge(202, 96, 52, '#fbbf24', 'RPM', (m.rpm - 600) / 2000, String(Math.round(m.rpm)));
-
-    // Center Gear & Tell-Tale Strip
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(272, 24, 76, 144);
+    // Subtle fascia frame
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(10, 10, canvasW - 20, canvasH - 20);
     ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(272, 24, 76, 144);
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 10, canvasW - 20, canvasH - 20);
 
-    // Gear Indicator
-    ctx.fillStyle = m.gear === 'R' ? '#fb7185' : m.gear === 'N' ? '#94a3b8' : '#34d399';
-    ctx.font = 'bold 30px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(m.gear, 310, 62);
+    const engOn = m.engineRunning !== false;
+    const battV = m.batteryVolts ?? 27.9;
+    const oilBar = m.oilPressureBar ?? 3.8;
+    const airP = Math.round(m.airPressurePrimaryPsi ?? m.airPressurePsi ?? (m.lowAir ? 82 : 114));
+    const airS = Math.round(m.airPressureSecondaryPsi ?? m.airPressurePsi ?? airP);
+    const minAir = Math.min(airP, airS);
 
-    // Fuel Gauge bar
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 9px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`FUEL ${Math.round(m.fuelPct)}%`, 278, 84);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(278, 88, 64, 8);
-    ctx.fillStyle = m.fuelPct < 20 ? '#ef4444' : '#38bdf8';
-    ctx.fillRect(278, 88, Math.max(2, (64 * Math.max(0, Math.min(100, m.fuelPct))) / 100), 8);
+    const oilWarn = !engOn || oilBar < 1.8;
+    const battWarn = !engOn || battV < 24.8;
+    const tempWarn = m.engineTempC >= 99;
+    const fuelWarn = m.fuelPct <= 18;
+    const airWarn = Boolean(m.lowAir) || minAir < 88;
+    const checkWarn = Boolean(m.checkEngine || m.isStalled);
 
-    // Temp Gauge bar
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`TEMP ${Math.round(m.engineTempC)}C`, 278, 114);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(278, 118, 64, 8);
-    const tempNorm = Math.max(0, Math.min(1, (m.engineTempC - 60) / 55));
-    ctx.fillStyle = m.engineTempC > 99 ? '#ef4444' : '#f59e0b';
-    ctx.fillRect(278, 118, Math.max(4, 64 * tempNorm), 8);
-
-    // Turn & Status Icons
-    ctx.font = 'bold 13px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = m.leftInd && m.blinkOn ? '#10b981' : '#334155';
-    ctx.fillText('◀', 282, 150);
-    ctx.fillStyle = m.highBeam ? '#38bdf8' : '#334155';
-    ctx.fillText('≡D', 298, 150);
-    ctx.fillStyle = m.parkingBrake ? '#ef4444' : '#334155';
-    ctx.fillText('(P)', 316, 150);
-    ctx.fillStyle = m.rightInd && m.blinkOn ? '#10b981' : '#334155';
-    ctx.fillText('▶', 338, 150);
-
-    ctx.font = 'bold 9px monospace';
-    ctx.fillStyle = m.wipersOn ? '#38bdf8' : '#334155';
-    ctx.fillText('WIPER', 295, 163);
-    ctx.fillStyle = m.lowAir && m.blinkOn ? '#ef4444' : '#334155';
-    ctx.fillText('AIR!', 330, 163);
-
-    // Right AC Vents & Switch Panel + Thermal/Stall Tell-Tales
-    for (let vx = 374; vx < 495; vx += 38) {
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(vx, 28, 30, 44);
-      ctx.fillStyle = '#0f172a';
-      for (let vy = 34; vy < 68; vy += 8) ctx.fillRect(vx + 3, vy, 24, 3);
-    }
-    const switchColors = [
-      m.wipersOn ? '#38bdf8' : '#10b981',
-      m.brakeOverheat && m.blinkOn ? '#ef4444' : '#f59e0b',
-      m.lowAir ? '#ef4444' : '#475569',
-      m.isStalled && m.blinkOn ? '#fb7185' : '#38bdf8',
+    // Top 16-Window Tell-Tale Annunciator Bar (L..R)
+    const tellTales: Array<[string, boolean, string, string]> = [
+      ['◀ L', m.leftInd && m.blinkOn, '#064e3b', '#34d399'],
+      ['HAZ', Boolean(m.hazardLights) && m.blinkOn, '#7f1d1d', '#f87171'],
+      ['POS', Boolean(m.parkingLightsOn || m.headlightsOn), '#064e3b', '#6ee7b7'],
+      ['HEAD', Boolean(m.headlightsOn), '#065f46', '#34d399'],
+      ['≡D HI', m.highBeam, '#0c4a6e', '#38bdf8'],
+      ['(P)', m.parkingBrake, '#7f1d1d', '#fca5a5'],
+      ['ABS', Boolean(m.absActive), '#78350f', '#fde047'],
+      ['DOOR', Boolean(m.doorsOpen), '#7f1d1d', '#fca5a5'],
+      ['BELT', m.seatbeltOn === false, '#7f1d1d', '#fca5a5'],
+      ['CHK', checkWarn && (!m.isStalled || m.blinkOn), '#78350f', '#fbbf24'],
+      ['OIL', oilWarn, '#7f1d1d', '#fca5a5'],
+      ['TEMP', tempWarn, '#7f1d1d', '#fca5a5'],
+      ['FUEL', fuelWarn, '#78350f', '#fde047'],
+      ['AIR', airWarn && m.blinkOn, '#7f1d1d', '#fca5a5'],
+      ['BAT', battWarn, '#7f1d1d', '#fca5a5'],
+      ['R ▶', m.rightInd && m.blinkOn, '#064e3b', '#34d399'],
     ];
-    switchColors.forEach((sc, i) => {
-      ctx.fillStyle = sc;
-      ctx.fillRect(374 + i * 32, 102, 20, 30);
+    tellTales.forEach(([label, active, bg, fg], idx) => {
+      drawTellTale(34 + idx * 60, 18, 55, 26, label, active, bg, fg);
     });
 
-    ctx.font = 'bold 9px monospace';
+    // Ashok Leyland Traditional Left Dial: RPM Tachometer (0-30 x100 RPM)
+    const dispRpm = engOn ? Math.round(m.rpm) : 0;
+    drawMainDialFace(
+      DASH_DIAL_LAYOUT.rpm.cx,
+      DASH_DIAL_LAYOUT.rpm.cy,
+      DASH_DIAL_LAYOUT.rpm.r,
+      profile,
+      profile.rpmArc,
+      30,
+      5,
+      0.77,
+      'RPM x100',
+      String(dispRpm),
+      dim,
+      [0.24, 0.58]
+    );
+
+    // Center-Left Primary Large Dial: Speedometer (0-120 km/h, works even when rolling with engine OFF)
+    drawMainDialFace(
+      DASH_DIAL_LAYOUT.speedo.cx,
+      DASH_DIAL_LAYOUT.speedo.cy,
+      DASH_DIAL_LAYOUT.speedo.r,
+      profile,
+      profile.primaryArc,
+      120,
+      20,
+      0.72,
+      'KM/H',
+      String(Math.round(m.speedKmh)).padStart(2, '0'),
+      dim
+    );
+
+    // Center Multi-Information Display (MID) Screen (x: 484..626, y: 60..340)
+    ctx.fillStyle = profile.midBg;
+    ctx.fillRect(484, 60, 142, 278);
+    ctx.strokeStyle = profile.bezelStroke;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(484, 60, 142, 278);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GEAR', 555, 76);
+
+    ctx.fillStyle = m.gear === 'R' ? '#fb7185' : m.gear === 'N' ? '#cbd5e1' : '#34d399';
+    ctx.font = 'bold 46px monospace';
+    ctx.fillText(m.gear, 555, 114);
+
+    // N / R quick tell-tale pills inside MID
+    drawTellTale(494, 142, 56, 20, 'N', m.gear === 'N', '#1e293b', '#e2e8f0');
+    drawTellTale(560, 142, 56, 20, 'R', m.gear === 'R', '#7f1d1d', '#fda4af');
+
+    // Odometer & Trip Meter
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(492, 170, 126, 48);
+    ctx.strokeStyle = '#1e293b';
+    ctx.strokeRect(492, 170, 126, 48);
     ctx.textAlign = 'left';
-    ctx.fillStyle = m.brakeOverheat && m.blinkOn ? '#ef4444' : '#334155';
-    ctx.fillText('BRK HOT', 374, 152);
-    ctx.fillStyle = m.isStalled && m.blinkOn ? '#fb7185' : '#334155';
-    ctx.fillText('STALL', 432, 152);
+    ctx.fillStyle = profile.backlightColor;
+    ctx.font = 'bold 12px monospace';
+    const odoStr = String(Math.floor(m.odometerKm ?? 48210)).padStart(6, '0');
+    const tripStr = (m.tripKm ?? 0).toFixed(1).padStart(5, '0');
+    ctx.fillText(`ODO ${odoStr}`, 498, 187);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`TRP ${tripStr}k`, 498, 207);
+
+    // Battery Voltage, Oil Pressure & Wiper readout
+    ctx.fillStyle = battWarn ? '#fca5a5' : '#cbd5e1';
+    ctx.fillText(`BAT ${battV.toFixed(1)}V`, 498, 236);
+    ctx.fillStyle = oilWarn ? '#fca5a5' : '#34d399';
+    ctx.fillText(`OIL ${oilBar.toFixed(1)}b`, 498, 255);
+
+    const wiperLabel =
+      m.wiperSpeed === 3
+        ? 'WPR HI'
+        : m.wiperSpeed === 2
+        ? 'WPR LO'
+        : m.wiperSpeed === 1
+        ? 'WPR INT'
+        : m.wipersOn
+        ? 'WPR ON'
+        : 'WPR OFF';
+    ctx.fillStyle = m.wipersOn || (m.wiperSpeed ?? 0) > 0 ? '#38bdf8' : '#64748b';
+    ctx.fillText(wiperLabel, 498, 276);
+
+    if (m.brakeOverheat) {
+      ctx.fillStyle = m.blinkOn ? '#ef4444' : '#991b1b';
+      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText('BRAKE OVERHEAT', 555, 313);
+    } else if (m.isStalled) {
+      ctx.fillStyle = m.blinkOn ? '#b91c1c' : '#7f1d1d';
+      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText('ENGINE STALLED', 555, 313);
+    } else if (minAir < 68) {
+      ctx.fillStyle = m.blinkOn ? '#dc2626' : '#7f1d1d';
+      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText('LOW AIR BRAKE!', 555, 313);
+    } else {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillStyle = profile.accentText;
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(engOn ? 'SYSTEMS NORMAL' : 'IGNITION OFF', 555, 313);
+    }
+
+    // Right Top Sub-Dials: Coolant Temp, Diesel Fuel, Battery Voltage
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.temp.cx,
+      DASH_DIAL_LAYOUT.temp.cy,
+      DASH_DIAL_LAYOUT.temp.r,
+      profile,
+      'TEMP',
+      false,
+      tempWarn,
+      `${Math.round(m.engineTempC)}C`,
+      'C',
+      'H'
+    );
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.fuel.cx,
+      DASH_DIAL_LAYOUT.fuel.cy,
+      DASH_DIAL_LAYOUT.fuel.r,
+      profile,
+      'DIESEL',
+      fuelWarn,
+      false,
+      `${Math.round(m.fuelPct)}%`,
+      'E',
+      'F'
+    );
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.batt.cx,
+      DASH_DIAL_LAYOUT.batt.cy,
+      DASH_DIAL_LAYOUT.batt.r,
+      profile,
+      'VOLT',
+      battV < 23.8,
+      false,
+      `${battV.toFixed(1)}V`,
+      '20',
+      '32'
+    );
+
+    // Right Lower Dual Air Pressure Sub-Dials: Primary & Secondary Reservoirs
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.airPrimary.cx,
+      DASH_DIAL_LAYOUT.airPrimary.cy,
+      DASH_DIAL_LAYOUT.airPrimary.r,
+      profile,
+      'AIR P',
+      airP < 88,
+      false,
+      `${airP}`,
+      '30',
+      '130'
+    );
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.airSecondary.cx,
+      DASH_DIAL_LAYOUT.airSecondary.cy,
+      DASH_DIAL_LAYOUT.airSecondary.r,
+      profile,
+      'AIR S',
+      airS < 88,
+      false,
+      `${airS}`,
+      '30',
+      '130'
+    );
+
+    // Bottom fascia legend
+    ctx.fillStyle = '#64748b';
+    ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${profile.label.toUpperCase()}  ·  DUAL AIR PNEUMATIC CIRCUIT`, 34, 356);
 
     tex.needsUpdate = true;
   };
 
   update({
     speedKmh: 0,
-    rpm: 680,
-    fuelPct: 92,
-    engineTempC: 82,
+    rpm: 0,
+    fuelPct: 96,
+    engineTempC: 76,
+    airPressurePsi: 115,
+    airPressurePrimaryPsi: 115,
+    airPressureSecondaryPsi: 115,
+    oilPressureBar: 0,
+    batteryVolts: 24.4,
+    odometerKm: 48210,
+    tripKm: 0,
     gear: 'N',
     leftInd: false,
     rightInd: false,
+    hazardLights: false,
+    parkingLightsOn: false,
     highBeam: false,
+    headlightsOn: false,
     parkingBrake: false,
     blinkOn: false,
+    seatbeltOn: false,
+    engineRunning: false,
+    dashBrightness: 0.9,
   });
 
   return { texture: tex, update };
@@ -704,7 +1296,17 @@ export function createSkyDomeTexture(
   const isWarmHorizon = timeOfDay === 'sunset' || timeOfDay === 'sunrise';
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
 
-  if (weather === 'rain') {
+  if (weather === 'thunderstorm') {
+    if (isDarkSky) {
+      grad.addColorStop(0, '#010308');
+      grad.addColorStop(0.45, '#090e1c');
+      grad.addColorStop(1, '#111a2e');
+    } else {
+      grad.addColorStop(0, '#0b1120');
+      grad.addColorStop(0.48, '#1e293b');
+      grad.addColorStop(1, '#334155');
+    }
+  } else if (weather === 'rain') {
     if (isDarkSky) {
       grad.addColorStop(0, '#02040a');
       grad.addColorStop(0.55, '#0b1220');
@@ -773,7 +1375,7 @@ export function createSkyDomeTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
 
-  if (isDarkSky && weather !== 'rain' && weather !== 'fog') {
+  if (isDarkSky && weather !== 'rain' && weather !== 'thunderstorm' && weather !== 'fog') {
     const starCount = timeOfDay === 'midnight' ? 240 : 180;
     for (let i = 0; i < starCount; i++) {
       const sx = Math.random() * 512;
@@ -784,14 +1386,25 @@ export function createSkyDomeTexture(
     }
   }
 
-  const cloudCount = weather === 'rain' ? 45 : weather === 'cloudy' ? 38 : weather === 'fog' ? 28 : 16;
+  const cloudCount =
+    weather === 'thunderstorm'
+      ? 62
+      : weather === 'rain'
+      ? 45
+      : weather === 'cloudy'
+      ? 38
+      : weather === 'fog'
+      ? 28
+      : 16;
   for (let i = 0; i < cloudCount; i++) {
     const cx = Math.random() * 512;
-    const cy = 30 + Math.random() * 100;
-    const rx = 25 + Math.random() * 55;
-    const ry = 6 + Math.random() * 14;
+    const cy = 22 + Math.random() * 112;
+    const rx = 25 + Math.random() * 58;
+    const ry = 7 + Math.random() * 16;
     ctx.fillStyle =
-      weather === 'rain'
+      weather === 'thunderstorm'
+        ? 'rgba(6, 10, 20, 0.58)'
+        : weather === 'rain'
         ? 'rgba(15, 23, 42, 0.45)'
         : weather === 'fog'
         ? 'rgba(226, 232, 240, 0.35)'
@@ -942,6 +1555,7 @@ export function createSpeedBreakerTexture(anisotropy: number = 4): THREE.CanvasT
 export function createDamageTextures(anisotropy: number = 4): {
   dentScratchMap: THREE.CanvasTexture;
   windshieldCrackTex: THREE.CanvasTexture;
+  sideWindowCrackTex: THREE.CanvasTexture;
 } {
   // 1. Bodywork Scratches, Primer Exposed & Impact Scuff Map
   const scratchCanvas = document.createElement('canvas');
@@ -1028,6 +1642,37 @@ export function createDamageTextures(anisotropy: number = 4): {
   windshieldCrackTex.colorSpace = THREE.SRGBColorSpace;
   windshieldCrackTex.anisotropy = anisotropy;
 
-  return { dentScratchMap, windshieldCrackTex };
+  // 3. Long Passenger Side-Glazing Shatter Strips
+  const sideCanvas = document.createElement('canvas');
+  sideCanvas.width = 512;
+  sideCanvas.height = 128;
+  const sideCtx = sideCanvas.getContext('2d')!;
+  sideCtx.clearRect(0, 0, 512, 128);
+  const drawSideSpider = (cx: number, cy: number, radius: number) => {
+    const g = sideCtx.createRadialGradient(cx, cy, 2, cx, cy, radius);
+    g.addColorStop(0, 'rgba(248, 250, 252, 0.88)');
+    g.addColorStop(0.32, 'rgba(203, 213, 225, 0.4)');
+    g.addColorStop(1, 'rgba(203, 213, 225, 0)');
+    sideCtx.fillStyle = g;
+    sideCtx.beginPath();
+    sideCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+    sideCtx.fill();
+    sideCtx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    for (let r = 0; r < 14; r++) {
+      const a = (r / 14) * Math.PI * 2;
+      sideCtx.lineWidth = r % 3 === 0 ? 1.7 : 1.0;
+      sideCtx.beginPath();
+      sideCtx.moveTo(cx, cy);
+      sideCtx.lineTo(cx + Math.cos(a) * radius * 0.9, cy + Math.sin(a) * radius * 0.85);
+      sideCtx.stroke();
+    }
+  };
+  drawSideSpider(148, 66, 56);
+  drawSideSpider(342, 58, 48);
+  const sideWindowCrackTex = new THREE.CanvasTexture(sideCanvas);
+  sideWindowCrackTex.colorSpace = THREE.SRGBColorSpace;
+  sideWindowCrackTex.anisotropy = anisotropy;
+
+  return { dentScratchMap, windshieldCrackTex, sideWindowCrackTex };
 }
 

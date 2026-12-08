@@ -157,6 +157,7 @@ function createMock2DContext() {
     lineTo: noop,
     arc: noop,
     ellipse: noop,
+    bezierCurveTo: noop,
     quadraticCurveTo: noop,
     roundRect: noop,
     fillRect: noop,

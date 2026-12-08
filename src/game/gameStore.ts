@@ -1,12 +1,22 @@
 import {
   BUS_LIVERIES,
+  DASH_ACCESSORIES,
+  HEADLIGHT_STYLES,
+  MIRROR_STYLES,
   PAINT_PALETTE,
+  ROUTES,
   TIME_OF_DAY_PRESETS,
+  TYRE_STYLES,
   TimeOfDayId,
   UPHOLSTERY_STYLES,
   WeatherId,
   WHEEL_STYLES,
 } from './constants';
+import {
+  DEFAULT_HUD_EDITOR_CONFIG,
+  HudEditorConfig,
+  sanitizeHudEditorConfig,
+} from './hudLayoutConfig';
 import { DailyMissionsState, getLocalDateKey, syncDailyMissionsState } from './dailyMissions';
 import {
   PROGRESS_BACKUP_KEY,
@@ -20,6 +30,9 @@ export type SpeedUnit = 'kmh' | 'mph';
 export type ControlScheme = 'both' | 'wasd' | 'arrows';
 export type SteeringControlMode = 'wheel' | 'arrows' | 'tilt';
 export type OrientationPreference = 'auto' | 'landscape' | 'portrait';
+export type HudLayoutMode = 'standard' | 'compact' | 'wide';
+export type CockpitHudMode = 'full_cockpit' | 'driving_assistance';
+export type AppLanguage = 'en' | 'ta_en';
 export type TrafficDensity = 'off' | 'light' | 'normal' | 'heavy' | 'rush';
 export type TrafficSpeedMode = 'calm' | 'normal' | 'fast';
 export type RealismPreset = 'arcade' | 'standard' | 'simulation';
@@ -123,10 +136,15 @@ export interface VehicleDamageZones {
   leftBodyDent: number; // 0..1 (physical bus left +X)
   rightBodyDent: number; // 0..1 (physical bus right -X)
   windshieldCracks: number; // 0..3 levels
+  leftWindowCracked: boolean; // physical bus left (+X) side glazing
+  rightWindowCracked: boolean; // physical bus right (-X) side glazing
+  wheelDamage: number; // 0..1 rim/tyre scuff & alignment wobble
   leftHeadlightBroken: boolean; // physical bus left (+X lamp)
   rightHeadlightBroken: boolean; // physical bus right (-X lamp)
   leftTaillightBroken: boolean; // physical bus left (+X tail)
   rightTaillightBroken: boolean; // physical bus right (-X tail)
+  leftIndicatorBroken: boolean; // physical bus left (+X turn signal pods)
+  rightIndicatorBroken: boolean; // physical bus right (-X turn signal pods)
   leftMirrorDamaged: boolean; // physical bus left (+X mirror)
   rightMirrorDamaged: boolean; // physical bus right (-X mirror)
   doorJammed: boolean;
@@ -321,6 +339,8 @@ export interface BusShopSpec {
   liveryId: string;
   price: number;
   engineHp: number;
+  torqueNm: number;
+  fuelCapacityLiters: number;
   topSpeedKmh: number;
   brakingScore: number;
   comfortScore: number;
@@ -329,6 +349,10 @@ export interface BusShopSpec {
   lengthMeters: number;
   chassisModel: string;
   unlockLevel: number;
+  maxSteerAngleRad?: number;
+  torqueScale?: number;
+  brakeScale?: number;
+  rideHeightOffset?: number;
 }
 
 export interface UpgradeItem {
@@ -346,6 +370,10 @@ export interface BusCustomization {
   registrationNumber: string;
   upholsteryId: string;
   wheelStyleId: string;
+  headlightStyleId?: 'halogen' | 'xenon' | 'amber_drl';
+  mirrorStyleId?: 'tnstc_black' | 'highway_chrome' | 'champagne_exec';
+  tyreStyleId?: 'std_highway' | 'gold_ring' | 'whitewall_classic';
+  dashAccessoryId?: 'none' | 'brass_idol' | 'jasmine_garland' | 'digital_clock';
 }
 
 export interface TripLogEntry {
@@ -374,7 +402,7 @@ export interface GameSettings {
   musicVolume: number; // 0..100
   steeringSensitivity: number; // 0.5..1.8
   cameraSensitivity: number; // 0.5..2.0
-  defaultCamera: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  defaultCamera: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
   speedUnit: SpeedUnit;
   autoReverse: boolean;
   manualGearbox: boolean;
@@ -395,6 +423,17 @@ export interface GameSettings {
   realismPreset?: RealismPreset;
   realism?: RealismSettings;
   advancedGraphics?: AdvancedGraphicsSettings;
+  language?: AppLanguage;
+  hudScale?: number; // 0.85..1.15
+  hudLayout?: HudLayoutMode;
+  cockpitHudMode?: CockpitHudMode;
+  steeringWheelSize?: number; // 0.75..1.25 (scales 220-260px phone wheel & 280-320px hit zone)
+  steeringWheelOffsetX?: number; // -24..48 px
+  steeringWheelOffsetY?: number; // -16..64 px
+  cockpitCamHeight?: number; // -0.12..0.16 m
+  cockpitCamDistance?: number; // -0.14..0.14 m
+  cockpitFov?: number; // 58..84 deg
+  hudEditor?: HudEditorConfig;
 }
 
 export interface PlayerProgress {
@@ -407,6 +446,7 @@ export interface PlayerProgress {
   ownedUpgrades: string[];
   equippedUpgrades: string[];
   busCustomizations: Record<string, BusCustomization>;
+  depotAssignments?: Record<string, string>; // busId -> routeId
   completedRoutesCount: number;
   totalPassengersCarried: number;
   totalKmDriven: number;
@@ -421,6 +461,8 @@ export interface PlayerProgress {
   tripLogs: TripLogEntry[];
   dailyMissions: DailyMissionsState;
   settings: GameSettings;
+  lastRouteId?: string;
+  lastGameMode?: GameMode;
 }
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -436,6 +478,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'tnstc_ordinary',
     price: 0,
     engineHp: 195,
+    torqueNm: 700,
+    fuelCapacityLiters: 240,
     topSpeedKmh: 78,
     brakingScore: 74,
     comfortScore: 72,
@@ -449,6 +493,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'tnstc_mofussil',
     price: 650,
     engineHp: 230,
+    torqueNm: 850,
+    fuelCapacityLiters: 280,
     topSpeedKmh: 84,
     brakingScore: 78,
     comfortScore: 78,
@@ -462,6 +508,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'tnstc_express',
     price: 950,
     engineHp: 260,
+    torqueNm: 960,
+    fuelCapacityLiters: 320,
     topSpeedKmh: 88,
     brakingScore: 82,
     comfortScore: 82,
@@ -475,6 +523,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'tnstc_deluxe',
     price: 1350,
     engineHp: 280,
+    torqueNm: 1050,
+    fuelCapacityLiters: 340,
     topSpeedKmh: 90,
     brakingScore: 85,
     comfortScore: 86,
@@ -488,6 +538,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'setc_ultra_deluxe',
     price: 1800,
     engineHp: 310,
+    torqueNm: 1200,
+    fuelCapacityLiters: 360,
     topSpeedKmh: 94,
     brakingScore: 88,
     comfortScore: 90,
@@ -501,6 +553,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'setc_ac_sleeper',
     price: 2400,
     engineHp: 335,
+    torqueNm: 1380,
+    fuelCapacityLiters: 400,
     topSpeedKmh: 96,
     brakingScore: 90,
     comfortScore: 94,
@@ -514,6 +568,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'private_semi_sleeper',
     price: 2900,
     engineHp: 360,
+    torqueNm: 1550,
+    fuelCapacityLiters: 420,
     topSpeedKmh: 98,
     brakingScore: 92,
     comfortScore: 95,
@@ -527,6 +583,8 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     liveryId: 'private_luxury_volvo',
     price: 3800,
     engineHp: 410,
+    torqueNm: 1950,
+    fuelCapacityLiters: 460,
     topSpeedKmh: 102,
     brakingScore: 96,
     comfortScore: 99,
@@ -535,6 +593,46 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 13.8,
     chassisModel: 'B11R Multi-Axle Panorama Luxury',
     unlockLevel: 4,
+    maxSteerAngleRad: 0.56,
+    torqueScale: 1.08,
+    brakeScale: 1.08,
+  },
+  {
+    liveryId: 'tnstc_town_metro',
+    price: 450,
+    engineHp: 190,
+    torqueNm: 720,
+    fuelCapacityLiters: 210,
+    topSpeedKmh: 72,
+    brakingScore: 80,
+    comfortScore: 76,
+    seats: 44,
+    weightKg: 10200,
+    lengthMeters: 11.0,
+    chassisModel: 'TNSTC Urban Twin-Door Metro 11M',
+    unlockLevel: 1,
+    maxSteerAngleRad: 0.62,
+    torqueScale: 1.05,
+    brakeScale: 1.04,
+  },
+  {
+    liveryId: 'tnstc_nilgiri_hill',
+    price: 880,
+    engineHp: 245,
+    torqueNm: 1020,
+    fuelCapacityLiters: 240,
+    topSpeedKmh: 76,
+    brakingScore: 92,
+    comfortScore: 80,
+    seats: 40,
+    weightKg: 9800,
+    lengthMeters: 9.2,
+    chassisModel: 'TNSTC Nilgiri Ghat Short-WB 9.2M',
+    unlockLevel: 1,
+    maxSteerAngleRad: 0.68,
+    torqueScale: 1.2,
+    brakeScale: 1.18,
+    rideHeightOffset: 0.08,
   },
 ];
 
@@ -604,7 +702,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   controlScheme: 'both',
   steeringMode: 'wheel',
   vibrationEnabled: true,
-  orientationPreference: 'landscape',
+  orientationPreference: 'auto',
   hudOpacity: 0.92,
   voiceNavigation: true,
   preferredTimeOfDay: 'day',
@@ -617,6 +715,17 @@ export const DEFAULT_SETTINGS: GameSettings = {
   realismPreset: 'standard',
   realism: { ...REALISM_PRESET_CONFIGS.standard },
   advancedGraphics: { ...GRAPHICS_PRESET_CONFIGS.medium },
+  language: 'en',
+  hudScale: 1.0,
+  hudLayout: 'standard',
+  cockpitHudMode: 'full_cockpit',
+  steeringWheelSize: 1.0,
+  steeringWheelOffsetX: 0,
+  steeringWheelOffsetY: 0,
+  cockpitCamHeight: 0,
+  cockpitCamDistance: 0,
+  cockpitFov: 72,
+  hudEditor: DEFAULT_HUD_EDITOR_CONFIG,
 };
 
 export function createDefaultVehicleCondition(healthPct: number = 100): VehicleConditionState {
@@ -641,10 +750,15 @@ export function createDefaultVehicleCondition(healthPct: number = 100): VehicleC
       leftBodyDent: 0,
       rightBodyDent: 0,
       windshieldCracks: h < 45 ? 2 : h < 70 ? 1 : 0,
+      leftWindowCracked: false,
+      rightWindowCracked: false,
+      wheelDamage: h < 50 ? Math.min(0.85, (100 - h) / 100) : 0,
       leftHeadlightBroken: h < 40,
       rightHeadlightBroken: false,
       leftTaillightBroken: false,
       rightTaillightBroken: false,
+      leftIndicatorBroken: h < 35,
+      rightIndicatorBroken: false,
       leftMirrorDamaged: false,
       rightMirrorDamaged: false,
       doorJammed: h < 30,
@@ -714,6 +828,31 @@ export function getEffectiveBusCustomization(progress: PlayerProgress, busId: st
     registrationNumber: saved?.registrationNumber || livery.defaultReg,
     upholsteryId: saved?.upholsteryId || UPHOLSTERY_STYLES[0].id,
     wheelStyleId: saved?.wheelStyleId || WHEEL_STYLES[0].id,
+    headlightStyleId:
+      saved?.headlightStyleId === 'halogen' ||
+      saved?.headlightStyleId === 'xenon' ||
+      saved?.headlightStyleId === 'amber_drl'
+        ? saved.headlightStyleId
+        : HEADLIGHT_STYLES[0].id,
+    mirrorStyleId:
+      saved?.mirrorStyleId === 'tnstc_black' ||
+      saved?.mirrorStyleId === 'highway_chrome' ||
+      saved?.mirrorStyleId === 'champagne_exec'
+        ? saved.mirrorStyleId
+        : MIRROR_STYLES[0].id,
+    tyreStyleId:
+      saved?.tyreStyleId === 'std_highway' ||
+      saved?.tyreStyleId === 'gold_ring' ||
+      saved?.tyreStyleId === 'whitewall_classic'
+        ? saved.tyreStyleId
+        : TYRE_STYLES[0].id,
+    dashAccessoryId:
+      saved?.dashAccessoryId === 'none' ||
+      saved?.dashAccessoryId === 'brass_idol' ||
+      saved?.dashAccessoryId === 'jasmine_garland' ||
+      saved?.dashAccessoryId === 'digital_clock'
+        ? saved.dashAccessoryId
+        : DASH_ACCESSORIES[0].id,
   };
 }
 
@@ -863,10 +1002,15 @@ export function sanitizeVehicleCondition(
       leftBodyDent: clampNum(zRaw.leftBodyDent, 0, 1, base.zones.leftBodyDent),
       rightBodyDent: clampNum(zRaw.rightBodyDent, 0, 1, base.zones.rightBodyDent),
       windshieldCracks: Math.round(clampNum(zRaw.windshieldCracks, 0, 3, base.zones.windshieldCracks)),
+      leftWindowCracked: Boolean(zRaw.leftWindowCracked),
+      rightWindowCracked: Boolean(zRaw.rightWindowCracked),
+      wheelDamage: clampNum(zRaw.wheelDamage, 0, 1, base.zones.wheelDamage),
       leftHeadlightBroken: Boolean(zRaw.leftHeadlightBroken),
       rightHeadlightBroken: Boolean(zRaw.rightHeadlightBroken),
       leftTaillightBroken: Boolean(zRaw.leftTaillightBroken),
       rightTaillightBroken: Boolean(zRaw.rightTaillightBroken),
+      leftIndicatorBroken: Boolean(zRaw.leftIndicatorBroken),
+      rightIndicatorBroken: Boolean(zRaw.rightIndicatorBroken),
       leftMirrorDamaged: Boolean(zRaw.leftMirrorDamaged),
       rightMirrorDamaged: Boolean(zRaw.rightMirrorDamaged),
       doorJammed: Boolean(zRaw.doorJammed),
@@ -901,20 +1045,25 @@ function clampNum(val: unknown, min: number, max: number, fallback: number): num
   return typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
 }
 
-export function loadPlayerProgress(): PlayerProgress {
+export function hasStoredPrimaryProgress(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object');
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeLoadedProgress(rawInput: unknown): PlayerProgress {
   const defaults = cloneDefaultProgress();
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
+    if (!rawInput || typeof rawInput !== 'object') {
       return defaults;
     }
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
-
-    // Non-destructive snapshot before migrating legacy saves that lack realism schema
-    if (!window.localStorage.getItem(PROGRESS_BACKUP_KEY) && parsed && typeof parsed === 'object') {
-      backupProgressSnapshotSync(parsed as PlayerProgress, 2);
-    }
+    const parsed = rawInput as Partial<PlayerProgress>;
 
     const validLiveryIds = new Set(BUS_LIVERIES.map((b) => b.id));
     const ownedBusIdsRaw = Array.isArray(parsed.ownedBusIds)
@@ -927,7 +1076,7 @@ export function loadPlayerProgress(): PlayerProgress {
         : ownedBusIds[0];
 
     const rawSettings = (parsed.settings || {}) as Partial<GameSettings>;
-    const defCamNum = clampNum(rawSettings.defaultCamera, 0, 6, DEFAULT_SETTINGS.defaultCamera);
+    const defCamNum = clampNum(rawSettings.defaultCamera, 0, 7, DEFAULT_SETTINGS.defaultCamera);
     const validTimes = new Set<string>(TIME_OF_DAY_PRESETS.map((t) => t.id));
     const preferredTimeOfDay: TimeOfDayId =
       typeof rawSettings.preferredTimeOfDay === 'string' && validTimes.has(rawSettings.preferredTimeOfDay)
@@ -946,6 +1095,37 @@ export function loadPlayerProgress(): PlayerProgress {
       safetyScore: clampNum(rawDriverStats?.safetyScore, 0, 100, defaults.driverStats!.safetyScore),
     };
 
+    const validRouteIds = new Set(ROUTES.map((r) => r.id));
+    const lastRouteId =
+      typeof parsed.lastRouteId === 'string' && validRouteIds.has(parsed.lastRouteId)
+        ? parsed.lastRouteId
+        : undefined;
+    const lastGameMode: GameMode | undefined =
+      parsed.lastGameMode === 'free' || parsed.lastGameMode === 'career'
+        ? parsed.lastGameMode
+        : undefined;
+    const language: AppLanguage =
+      rawSettings.language === 'ta_en' || rawSettings.language === 'en'
+        ? rawSettings.language
+        : 'en';
+    const hudLayout: HudLayoutMode =
+      rawSettings.hudLayout === 'compact' ||
+      rawSettings.hudLayout === 'wide' ||
+      rawSettings.hudLayout === 'standard'
+        ? rawSettings.hudLayout
+        : 'standard';
+    const cockpitHudMode: CockpitHudMode =
+      rawSettings.cockpitHudMode === 'driving_assistance' ||
+      rawSettings.cockpitHudMode === 'full_cockpit'
+        ? rawSettings.cockpitHudMode
+        : 'full_cockpit';
+    const orientationPreference: OrientationPreference =
+      rawSettings.orientationPreference === 'auto' ||
+      rawSettings.orientationPreference === 'landscape' ||
+      rawSettings.orientationPreference === 'portrait'
+        ? rawSettings.orientationPreference
+        : 'auto';
+
     return {
       ...defaults,
       ...parsed,
@@ -958,6 +1138,8 @@ export function loadPlayerProgress(): PlayerProgress {
       driverStats,
       ownedBusIds,
       selectedBusId,
+      lastRouteId,
+      lastGameMode,
       ownedUpgrades: Array.isArray(parsed.ownedUpgrades) ? [...parsed.ownedUpgrades] : [],
       equippedUpgrades: Array.isArray(parsed.equippedUpgrades) ? [...parsed.equippedUpgrades] : [],
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements) ? [...parsed.unlockedAchievements] : [],
@@ -967,6 +1149,18 @@ export function loadPlayerProgress(): PlayerProgress {
         parsed.busCustomizations && typeof parsed.busCustomizations === 'object'
           ? { ...parsed.busCustomizations }
           : {},
+      depotAssignments: (() => {
+        const clean: Record<string, string> = {};
+        const rawAssign = parsed.depotAssignments;
+        if (rawAssign && typeof rawAssign === 'object') {
+          for (const [bId, rId] of Object.entries(rawAssign)) {
+            if (validLiveryIds.has(bId) && typeof rId === 'string' && validRouteIds.has(rId)) {
+              clean[bId] = rId;
+            }
+          }
+        }
+        return clean;
+      })(),
       settings: {
         ...DEFAULT_SETTINGS,
         ...rawSettings,
@@ -976,12 +1170,87 @@ export function loadPlayerProgress(): PlayerProgress {
         steeringSensitivity: clampNum(rawSettings.steeringSensitivity, 0.4, 2.0, DEFAULT_SETTINGS.steeringSensitivity),
         cameraSensitivity: clampNum(rawSettings.cameraSensitivity, 0.4, 2.0, DEFAULT_SETTINGS.cameraSensitivity),
         hudOpacity: clampNum(rawSettings.hudOpacity, 0.5, 1.0, DEFAULT_SETTINGS.hudOpacity),
+        hudScale: clampNum(rawSettings.hudScale, 0.85, 1.15, 1.0),
+        steeringWheelSize: clampNum(rawSettings.steeringWheelSize, 0.75, 1.25, 1.0),
+        steeringWheelOffsetX: clampNum(rawSettings.steeringWheelOffsetX, -24, 48, 0),
+        steeringWheelOffsetY: clampNum(rawSettings.steeringWheelOffsetY, -16, 64, 0),
+        cockpitCamHeight: clampNum(rawSettings.cockpitCamHeight, -0.12, 0.16, 0),
+        cockpitCamDistance: clampNum(rawSettings.cockpitCamDistance, -0.14, 0.14, 0),
+        cockpitFov: clampNum(rawSettings.cockpitFov, 58, 84, 72),
+        hudLayout,
+        cockpitHudMode,
+        orientationPreference,
+        language,
         defaultCamera: Math.round(defCamNum) as GameSettings['defaultCamera'],
         realismPreset: effectiveRealism.preset,
         realism: effectiveRealism.config,
         advancedGraphics: effectiveGraphics,
+        hudEditor: sanitizeHudEditorConfig(rawSettings.hudEditor),
       },
     };
+  } catch {
+    return defaults;
+  }
+}
+
+export function resetHudLayoutOnly(progress: PlayerProgress): PlayerProgress {
+  return {
+    ...progress,
+    settings: {
+      ...progress.settings,
+      hudOpacity: DEFAULT_SETTINGS.hudOpacity,
+      hudScale: DEFAULT_SETTINGS.hudScale,
+      hudLayout: DEFAULT_SETTINGS.hudLayout,
+      steeringWheelSize: DEFAULT_SETTINGS.steeringWheelSize,
+      steeringWheelOffsetX: 0,
+      steeringWheelOffsetY: 0,
+      hudEditor: sanitizeHudEditorConfig(DEFAULT_HUD_EDITOR_CONFIG),
+    },
+  };
+}
+
+export function loadPlayerProgress(): PlayerProgress {
+  const defaults = cloneDefaultProgress();
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return defaults;
+    }
+    let parsed: Partial<PlayerProgress> | null = null;
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      try {
+        const candidate = JSON.parse(raw);
+        if (candidate && typeof candidate === 'object') {
+          parsed = candidate as Partial<PlayerProgress>;
+        }
+      } catch {
+        parsed = null;
+      }
+    }
+
+    // Fallback to local backup snapshot if primary key was evicted or corrupted
+    if (!parsed) {
+      const backupRaw = window.localStorage.getItem(PROGRESS_BACKUP_KEY);
+      if (backupRaw) {
+        try {
+          const backupParsed = JSON.parse(backupRaw) as { progress?: unknown };
+          if (backupParsed?.progress && typeof backupParsed.progress === 'object') {
+            parsed = backupParsed.progress as Partial<PlayerProgress>;
+          }
+        } catch {
+          parsed = null;
+        }
+      }
+    }
+
+    if (!parsed) return defaults;
+
+    // Non-destructive snapshot before migrating legacy saves that lack realism schema
+    if (!window.localStorage.getItem(PROGRESS_BACKUP_KEY)) {
+      backupProgressSnapshotSync(parsed as PlayerProgress, 2);
+    }
+
+    return sanitizeLoadedProgress(parsed);
   } catch {
     return defaults;
   }
@@ -1006,6 +1275,7 @@ export function savePlayerProgress(progress: PlayerProgress): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+      backupProgressSnapshotSync(progress, 3);
     }
     void saveProgressToIndexedDB(progress);
   } catch {
@@ -1048,8 +1318,13 @@ export function calculateSelectiveRepairCost(
         condition.zones.leftBodyDent > 0.02 ||
         condition.zones.rightBodyDent > 0.02 ||
         condition.zones.windshieldCracks > 0 ||
+        condition.zones.leftWindowCracked ||
+        condition.zones.rightWindowCracked ||
+        condition.zones.wheelDamage > 0.05 ||
         condition.zones.leftHeadlightBroken ||
         condition.zones.rightHeadlightBroken ||
+        condition.zones.leftIndicatorBroken ||
+        condition.zones.rightIndicatorBroken ||
         condition.zones.leftMirrorDamaged ||
         condition.zones.rightMirrorDamaged ||
         condition.zones.doorJammed;
@@ -1069,13 +1344,14 @@ export function calculateSelectiveRepairCost(
       deficit = Math.max(100 - condition.suspension, 100 - condition.steering);
       break;
     case 'tyres':
-      deficit = 100 - condition.tyres;
+      deficit = Math.max(100 - condition.tyres, Math.round(condition.zones.wheelDamage * 65));
       break;
     case 'windshield':
       deficit = Math.max(
         100 - condition.glass,
         100 - condition.doors,
         condition.zones.windshieldCracks * 28,
+        condition.zones.leftWindowCracked || condition.zones.rightWindowCracked ? 25 : 0,
         condition.zones.doorJammed ? 35 : 0
       );
       break;
@@ -1085,7 +1361,9 @@ export function calculateSelectiveRepairCost(
         (condition.zones.leftHeadlightBroken ? 35 : 0) +
           (condition.zones.rightHeadlightBroken ? 35 : 0) +
           (condition.zones.leftTaillightBroken ? 20 : 0) +
-          (condition.zones.rightTaillightBroken ? 20 : 0)
+          (condition.zones.rightTaillightBroken ? 20 : 0) +
+          (condition.zones.leftIndicatorBroken ? 18 : 0) +
+          (condition.zones.rightIndicatorBroken ? 18 : 0)
       );
       break;
     case 'mirrors':
@@ -1120,6 +1398,7 @@ export function applySelectiveRepair(
       next.body = Math.max(next.body, 72);
       next.doors = Math.max(next.doors, 80);
       z.doorJammed = false;
+      z.wheelDamage = Math.min(z.wheelDamage, 0.2);
       break;
     }
     case 'full_body':
@@ -1141,11 +1420,14 @@ export function applySelectiveRepair(
       break;
     case 'tyres':
       next.tyres = 100;
+      z.wheelDamage = 0;
       break;
     case 'windshield':
       next.glass = 100;
       next.doors = 100;
       z.windshieldCracks = 0;
+      z.leftWindowCracked = false;
+      z.rightWindowCracked = false;
       z.doorJammed = false;
       break;
     case 'headlights':
@@ -1154,6 +1436,8 @@ export function applySelectiveRepair(
       z.rightHeadlightBroken = false;
       z.leftTaillightBroken = false;
       z.rightTaillightBroken = false;
+      z.leftIndicatorBroken = false;
+      z.rightIndicatorBroken = false;
       break;
     case 'mirrors':
       next.body = Math.max(next.body, 96);

@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { ROAD_NETWORK, getTerrainHeight } from './constants';
+import {
+  BUS_STOPS,
+  ROAD_NETWORK,
+  HIGHWAY_CORRIDORS,
+  getCorridorSamples,
+  getNearestHighwayCorridor,
+  getTerrainHeight,
+} from './constants';
 import { TrafficDensity, TrafficSpeedMode } from './gameStore';
 import { getSignalState } from './navigationSystem';
 import { createAiBus, createAmbulance, createAutoRickshaw, createMotorbike, createSchoolBus, createScooter } from './proceduralModels';
@@ -60,6 +67,8 @@ export interface TrafficVehicle {
   turnPhase: TurnPhase | null;
   plannedTurn: 'straight' | 'left' | 'right' | 'uturn';
   lastDecisionCoord: number;
+  corridorId?: string;
+  corridorDist?: number;
 }
 
 export interface TrafficCollisionResult {
@@ -113,6 +122,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     viewRadius?: number
   ) => TrafficCollisionResult;
   setTrafficLights: (lightsOn: boolean) => void;
+  setRenderOrigin: (ox: number, oz: number) => void;
   dispose: () => void;
 } {
   const vehicles: TrafficVehicle[] = [];
@@ -120,6 +130,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
   const tailLampMats: THREE.MeshStandardMaterial[] = [];
   let activeLimit = TRAFFIC_DENSITY_COUNTS.normal;
   let speedMult = TRAFFIC_SPEED_MULTS.normal;
+  let renderOriginX = 0;
+  let renderOriginZ = 0;
 
   const createCityCar = (
     colorHex: number
@@ -309,7 +321,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'school_bus', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: 150 },
     { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 290 },
     { type: 'bus', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: -360 },
-    { type: 'ambulance', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: -40 },
+    { type: 'ambulance', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: -95 },
     { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 110 },
     { type: 'scooter', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 250 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -330 },
@@ -318,7 +330,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 220 },
     { type: 'school_bus', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: -420 },
     { type: 'auto', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: -200 },
-    { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 25 },
+    { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 75 },
     { type: 'lorry', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: 380 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -400 },
     { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: -1, initAlongOffset: 360 },
@@ -356,7 +368,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'bus', offset: 2.8, lane: 'horizontal', dir: -1, initAlongOffset: -35 },
     { type: 'scooter', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: 440 },
     { type: 'lorry', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: -495 },
-    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -15 },
+    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -65 },
     { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 175 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -295 },
     { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -90 },
@@ -375,10 +387,38 @@ export function createTrafficSystem(scene: THREE.Scene): {
     return 'uturn';
   };
 
-  const minZLoop = ROAD_NETWORK.minZ + 35;
-  const maxZLoop = ROAD_NETWORK.maxZ - 35;
-  const minXLoop = ROAD_NETWORK.minX + 35;
-  const maxXLoop = ROAD_NETWORK.maxX - 35;
+  const minZLoop = ROAD_NETWORK.gridMinZ + 35;
+  const maxZLoop = ROAD_NETWORK.gridMaxZ - 35;
+  const minXLoop = ROAD_NETWORK.gridMinX + 35;
+  const maxXLoop = ROAD_NETWORK.gridMaxX - 35;
+
+  const sampleCorridorPoint = (corridorId: string, targetDist: number) => {
+    const samples = getCorridorSamples(corridorId);
+    if (samples.length < 2) return null;
+    const totalLength = samples[samples.length - 1].distFromStart || 1;
+    const d = Math.max(0, Math.min(totalLength, targetDist));
+    let lo = 0;
+    let hi = samples.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (samples[mid].distFromStart <= d) lo = mid;
+      else hi = mid - 1;
+    }
+    const a = samples[lo];
+    const b = samples[lo + 1];
+    const span = Math.max(1e-4, b.distFromStart - a.distFromStart);
+    const t = Math.max(0, Math.min(1, (d - a.distFromStart) / span));
+    const tx = a.tx + (b.tx - a.tx) * t;
+    const tz = a.tz + (b.tz - a.tz) * t;
+    const tLen = Math.hypot(tx, tz) || 1;
+    return {
+      x: a.x + (b.x - a.x) * t,
+      z: a.z + (b.z - a.z) * t,
+      tx: tx / tLen,
+      tz: tz / tLen,
+      totalLength,
+    };
+  };
 
   const findNearestRoadCoord = (target: number, candidates: readonly number[]): number => {
     let best = candidates[0];
@@ -408,17 +448,92 @@ export function createTrafficSystem(scene: THREE.Scene): {
     const minRing = 155;
     const maxRing = Math.max(minRing + 180, outerRadius);
 
+    const insideInnerGrid =
+      busX >= ROAD_NETWORK.gridMinX - 350 &&
+      busX <= ROAD_NETWORK.gridMaxX + 350 &&
+      busZ >= ROAD_NETWORK.gridMinZ - 350 &&
+      busZ <= ROAD_NETWORK.gridMaxZ + 350;
+
     nearbyVerticalPool.length = 0;
-    for (const vx of ROAD_NETWORK.verticalX) {
-      if (Math.abs(vx - busX) <= outerRadius) nearbyVerticalPool.push(vx);
-    }
     nearbyHorizontalPool.length = 0;
-    for (const hz of ROAD_NETWORK.horizontalZ) {
-      if (Math.abs(hz - busZ) <= outerRadius) nearbyHorizontalPool.push(hz);
+    if (insideInnerGrid) {
+      if (busZ >= ROAD_NETWORK.gridMinZ - 250 && busZ <= ROAD_NETWORK.gridMaxZ + 250) {
+        for (const vx of ROAD_NETWORK.verticalX) {
+          if (Math.abs(vx - busX) <= outerRadius) nearbyVerticalPool.push(vx);
+        }
+      }
+      if (busX >= ROAD_NETWORK.gridMinX - 250 && busX <= ROAD_NETWORK.gridMaxX + 250) {
+        for (const hz of ROAD_NETWORK.horizontalZ) {
+          if (Math.abs(hz - busZ) <= outerRadius) nearbyHorizontalPool.push(hz);
+        }
+      }
     }
 
+    const nearestCorridor = getNearestHighwayCorridor(busX, busZ, outerRadius);
     const busFx = Math.sin(busHeading);
     const busFz = Math.cos(busHeading);
+
+    const preferCorridor =
+      !!nearestCorridor &&
+      ((nearbyVerticalPool.length === 0 && nearbyHorizontalPool.length === 0) || Math.random() < 0.72);
+
+    if (preferCorridor && nearestCorridor) {
+      const corr = nearestCorridor.corridor;
+      const totalLen = nearestCorridor.totalLength;
+      const alongSign = busFx * nearestCorridor.tx + busFz * nearestCorridor.tz >= 0 ? 1 : -1;
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+        const signBias = attempt < 4 ? alongSign : (Math.random() < 0.5 ? 1 : -1);
+        const span = minRing + Math.random() * (maxRing - minRing);
+        const candDist = Math.max(25, Math.min(totalLen - 25, nearestCorridor.distFromStart + signBias * span));
+        const sampled = sampleCorridorPoint(corr.id, candDist);
+        if (!sampled) break;
+
+        const ux = dir * sampled.tx;
+        const uz = dir * sampled.tz;
+        const laneOff = corr.width <= 15 ? Math.min(3.4, Math.max(2.4, veh.baseLaneOffset * 0.65)) : veh.baseLaneOffset;
+        const candX = sampled.x + uz * laneOff;
+        const candZ = sampled.z - ux * laneOff;
+
+        const bdx = candX - busX;
+        const bdz = candZ - busZ;
+        if (bdx * bdx + bdz * bdz < 36 * 36) continue;
+
+        let crowded = false;
+        for (let j = 0; j < activeLimit; j++) {
+          if (j === selfIdx) continue;
+          const other = vehicles[j];
+          const odx = candX - other.x;
+          const odz = candZ - other.z;
+          if (odx * odx + odz * odz < 24 * 24) {
+            crowded = true;
+            break;
+          }
+        }
+        if (crowded && attempt < 5) continue;
+
+        veh.corridorId = corr.id;
+        veh.corridorDist = candDist;
+        veh.direction = dir;
+        veh.laneOffset = laneOff;
+        veh.targetLaneOffset = laneOff;
+        veh.x = candX;
+        veh.z = candZ;
+        veh.heading = Math.atan2(ux, uz);
+        veh.turnPhase = null;
+        veh.plannedTurn = 'straight';
+        veh.lastDecisionCoord = -999999;
+        veh.mesh.position.set(veh.x - renderOriginX, getTerrainHeight(veh.x, veh.z), veh.z - renderOriginZ);
+        veh.mesh.rotation.y = veh.heading;
+        return;
+      }
+    }
+
+    // Inner Coimbatore grid street placement (strictly bounded within inner grid)
+    if (!insideInnerGrid || (nearbyVerticalPool.length === 0 && nearbyHorizontalPool.length === 0)) {
+      return;
+    }
 
     for (let attempt = 0; attempt < 6; attempt++) {
       let useVertical = veh.lane === 'vertical';
@@ -480,6 +595,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
       }
       if (crowded && attempt < 5) continue;
 
+      veh.corridorId = undefined;
+      veh.corridorDist = undefined;
       veh.lane = useVertical ? 'vertical' : 'horizontal';
       veh.roadCoord = roadCoord;
       veh.direction = dir;
@@ -496,7 +613,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
       veh.turnPhase = null;
       veh.plannedTurn = pickNextTurn();
       veh.lastDecisionCoord = -999999;
-      veh.mesh.position.set(veh.x, getTerrainHeight(veh.x, veh.z), veh.z);
+      veh.mesh.position.set(veh.x - renderOriginX, getTerrainHeight(veh.x, veh.z), veh.z - renderOriginZ);
       veh.mesh.rotation.y = veh.heading;
       return;
     }
@@ -844,6 +961,16 @@ export function createTrafficSystem(scene: THREE.Scene): {
           }
         }
 
+        for (let sIdx = 0; sIdx < BUS_STOPS.length; sIdx++) {
+          const st = BUS_STOPS[sIdx];
+          const dxS = veh.x - st.x;
+          const dzS = veh.z - st.z;
+          if (Math.abs(dxS) < 28 && Math.abs(dzS) < 28 && dxS * dxS + dzS * dzS < 784) {
+            mustSlow = true;
+            break;
+          }
+        }
+
         let slowLeadAhead = false;
         let innerLaneBlocked = false;
         let yieldingToAmbulance = false;
@@ -886,10 +1013,18 @@ export function createTrafficSystem(scene: THREE.Scene): {
           }
         }
 
+        const activeCorrSpec = veh.corridorId
+          ? HIGHWAY_CORRIDORS.find((c) => c.id === veh.corridorId)
+          : undefined;
+        const canOvertakeHere = activeCorrSpec
+          ? Boolean(activeCorrSpec.divided && !activeCorrSpec.noOvertaking && activeCorrSpec.zone !== 'hill')
+          : true;
+
         if (yieldingToAmbulance) {
-          desiredOffset = 5.4;
+          desiredOffset = activeCorrSpec && activeCorrSpec.width <= 15 ? 3.5 : 5.4;
           shiftingLane = Math.abs(veh.laneOffset - desiredOffset) > 0.2;
         } else if (
+          canOvertakeHere &&
           slowLeadAhead &&
           !innerLaneBlocked &&
           (veh.type === 'car' || veh.type === 'bus' || veh.type === 'ambulance')
@@ -945,6 +1080,52 @@ export function createTrafficSystem(scene: THREE.Scene): {
               veh.rightIndMat.emissiveIntensity = tp.signalSide === 'right' && blinkOn ? 2.8 : 0;
             }
           }
+        } else if (veh.corridorId) {
+          if (isVisible) {
+            const hazardFlash = veh.hazardTimer > 0 && blinkOn;
+            if (veh.leftIndMat) veh.leftIndMat.emissiveIntensity = hazardFlash ? 2.6 : 0;
+            if (veh.rightIndMat) veh.rightIndMat.emissiveIntensity = hazardFlash ? 2.6 : 0;
+          }
+
+          const corrSpec = activeCorrSpec;
+          const catScale =
+            corrSpec?.roadCategory === 'nh_expressway'
+              ? 0.96
+              : corrSpec?.roadCategory === 'bypass'
+              ? 0.93
+              : corrSpec?.roadCategory === 'nh_4lane'
+              ? 0.9
+              : corrSpec?.roadCategory === 'ghat_mountain'
+              ? 0.78
+              : corrSpec?.roadCategory === 'village'
+              ? 0.82
+              : 0.86;
+          const corrSpeedCap = corrSpec ? Math.min(veh.targetSpeed, (corrSpec.speedLimitKmh / 3.6) * catScale) : veh.targetSpeed;
+          const nearRoundaboutSlow = corrSpec
+            ? corrSpec.points.some((pt) => pt.isRoundabout && Math.hypot(veh.x - pt.x, veh.z - pt.z) < (pt.roundaboutRadius ?? 32) + 28)
+            : false;
+          if (mustStop || veh.hazardTimer > 2.8) {
+            veh.speed = Math.max(0, veh.speed - 22 * delta);
+          } else if (mustSlow || nearRoundaboutSlow || veh.hazardTimer > 0) {
+            veh.speed = Math.max(3, veh.speed - 10 * delta);
+          } else {
+            veh.speed += (corrSpeedCap - veh.speed) * 0.9 * delta;
+          }
+          veh.laneOffset += (veh.targetLaneOffset - veh.laneOffset) * Math.min(1, delta * 2.6);
+
+          const nextDist = (veh.corridorDist ?? 0) + veh.direction * veh.speed * delta;
+          const sampled = sampleCorridorPoint(veh.corridorId, nextDist);
+          if (!sampled || nextDist < 12 || nextDist > sampled.totalLength - 12) {
+            repositionVehicleIntoBubble(veh, selfIdx, busX, busZ, busHeading, viewRadius);
+            continue;
+          }
+          veh.corridorDist = nextDist;
+          const ux = veh.direction * sampled.tx;
+          const uz = veh.direction * sampled.tz;
+          const clampedOff = corrSpec && corrSpec.width <= 15 ? Math.min(3.5, veh.laneOffset) : veh.laneOffset;
+          veh.x = sampled.x + uz * clampedOff;
+          veh.z = sampled.z - ux * clampedOff;
+          veh.heading = Math.atan2(ux, uz);
         } else {
           const axisPos = veh.lane === 'vertical' ? veh.z : veh.x;
           const crossCoords = veh.lane === 'vertical' ? ROAD_NETWORK.horizontalZ : ROAD_NETWORK.verticalX;
@@ -1079,7 +1260,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
           for (let w = 0; w < veh.wheels.length; w++) {
             veh.wheels[w].rotation.x += wheelSpin;
           }
-          veh.mesh.position.set(veh.x, getTerrainHeight(veh.x, veh.z), veh.z);
+          veh.mesh.position.set(veh.x - renderOriginX, getTerrainHeight(veh.x, veh.z), veh.z - renderOriginZ);
           veh.mesh.rotation.y = veh.heading;
         }
       }
@@ -1094,6 +1275,14 @@ export function createTrafficSystem(scene: THREE.Scene): {
         targetMassKg,
       };
     },
+    setRenderOrigin: (ox: number, oz: number) => {
+      renderOriginX = ox;
+      renderOriginZ = oz;
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles[i];
+        v.mesh.position.set(v.x - renderOriginX, getTerrainHeight(v.x, v.z), v.z - renderOriginZ);
+      }
+    },
     setTrafficLights: (lightsOn: boolean) => {
       headLampMats.forEach((m) => {
         m.emissiveIntensity = lightsOn ? 2.4 : 0.25;
@@ -1105,6 +1294,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     dispose: () => {
       const disposedGeoms = new Set<THREE.BufferGeometry>();
       const disposedMats = new Set<THREE.Material>();
+      const disposedTex = new Set<THREE.Texture>();
       vehicles.forEach((v) => {
         scene.remove(v.mesh);
         v.mesh.traverse((obj) => {
@@ -1117,6 +1307,14 @@ export function createTrafficSystem(scene: THREE.Scene): {
           for (const mat of mats) {
             if (mat && !disposedMats.has(mat)) {
               disposedMats.add(mat);
+              const m = mat as unknown as Record<string, unknown>;
+              for (const key of ['map', 'bumpMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'normalMap', 'alphaMap']) {
+                const tex = m[key] as THREE.Texture | undefined;
+                if (tex && !disposedTex.has(tex) && typeof tex.dispose === 'function') {
+                  disposedTex.add(tex);
+                  tex.dispose();
+                }
+              }
               mat.dispose();
             }
           }

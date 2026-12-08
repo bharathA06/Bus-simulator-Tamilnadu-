@@ -8,9 +8,12 @@ import {
   BUS_LIVERIES,
   BUS_STOPS,
   CURVED_ROADS,
+  HIGHWAY_CORRIDORS,
   HIGHWAY_FACILITIES,
   ROAD_NETWORK,
   ROUTES,
+  getCorridorSamples,
+  getDistrictBiomeAt,
   getTerrainHeight,
 } from '../src/game/constants';
 import {
@@ -32,9 +35,15 @@ test('Every Bus Livery has matching Shop Spec and unique IDs across stops/routes
   assert.equal(new Set(ROUTES.map((r) => r.id)).size, ROUTES.length, 'Route IDs must be unique');
   assert.equal(new Set(HIGHWAY_FACILITIES.map((f) => f.id)).size, HIGHWAY_FACILITIES.length, 'Facility IDs must be unique');
   assert.equal(new Set(UPGRADE_CATALOG.map((u) => u.id)).size, UPGRADE_CATALOG.length, 'Upgrade IDs must be unique');
+  assert.equal(BUS_STOPS.length, 35, 'Expected 35 Tamil Nadu bus terminals');
+  assert.equal(ROUTES.length, 20, 'Expected 20 preset routes');
+  assert.equal(HIGHWAY_CORRIDORS.length, 19, 'Expected 19 statewide highway corridor segments');
+  assert.ok(BUS_STOPS.some((s) => s.id === 'stop_cbt_mtp_road'), 'Expected Coimbatore MTP Road Bus Stand');
+  assert.ok(ROUTES.some((r) => r.id === 'route_kovai_mtp'), 'Expected Kovai-Mettupalayam route');
+  assert.ok(ROUTES.some((r) => r.id === 'route_kovai_pollachi'), 'Expected Kovai-Pollachi route');
 });
 
-test('All 13 preset Routes have valid stops, positive routed distances, and realistic ETAs', () => {
+test('All 20 preset Routes have valid stops, positive routed distances, and realistic ETAs', () => {
   const stopMap = new Map(BUS_STOPS.map((s) => [s.id, s]));
   for (const route of ROUTES) {
     assert.ok(route.stops.length >= 2, `Route ${route.id} must have >= 2 stops`);
@@ -51,7 +60,33 @@ test('All 13 preset Routes have valid stops, positive routed distances, and real
   }
 });
 
-test('Navigation graph connects every pair of the 23 Bus Stops', () => {
+test('All 9 major Tamil Nadu intercity routes have authentic real-world km distances', () => {
+  const stopMap = new Map(BUS_STOPS.map((s) => [s.id, s]));
+  const expectedRangesKm: Array<[string, number, number]> = [
+    ['route_kovai_salem', 140, 200],
+    ['route_nilgiri_ghat', 65, 118],
+    ['route_pollachi_palani', 95, 160],
+    ['route_tiruppur_erode', 100, 160],
+    ['route_salem_trichy', 120, 185],
+    ['route_kovai_madurai', 180, 260],
+    ['route_kovai_palakkad', 40, 80],
+    ['route_chennai_madurai', 410, 520],
+    ['route_madurai_kanyakumari', 210, 290],
+  ];
+  for (const [routeId, minKm, maxKm] of expectedRangesKm) {
+    const route = ROUTES.find((r) => r.id === routeId);
+    assert.ok(route, `Missing route ${routeId}`);
+    const resolved = route!.stops.map((sid) => stopMap.get(sid)!);
+    const plan = navigationGraph.computeMultiStopPlan(resolved);
+    const km = plan.totalDistanceMeters / 1000;
+    assert.ok(
+      km >= minKm && km <= maxKm,
+      `Route ${routeId} distance ${km.toFixed(1)} km outside expected [${minKm}, ${maxKm}] km`
+    );
+  }
+});
+
+test('Navigation graph connects every pair of the 35 Bus Stops', () => {
   for (let i = 0; i < BUS_STOPS.length; i++) {
     const a = BUS_STOPS[i];
     for (let j = 0; j < BUS_STOPS.length; j++) {
@@ -76,7 +111,7 @@ test('4-Way Traffic Signal State never grants green/amber to intersecting corrid
   }
 });
 
-test('Left-Hand Traffic (LHT) wrong-way detection on vertical, horizontal, and curved ghat roads', () => {
+test('Left-Hand Traffic (LHT) wrong-way detection on grid, ghats, and statewide highway corridors', () => {
   // Vertical highway X = -14400: +X side (+5.2) goes South (heading=0, fz=+1); -X side (-5.2) goes North (heading=PI, fz=-1)
   assert.equal(checkWrongWay(-14400 + 5.2, -5000, 0, 30), false, 'Vertical +X southbound is legal LHT');
   assert.equal(checkWrongWay(-14400 + 5.2, -5000, Math.PI, 30), true, 'Vertical +X northbound is wrong-way');
@@ -87,7 +122,7 @@ test('Left-Hand Traffic (LHT) wrong-way detection on vertical, horizontal, and c
   assert.equal(checkWrongWay(2500, -5.2, Math.PI / 2, 30), false, 'Horizontal -Z eastbound is legal LHT');
   assert.equal(checkWrongWay(2500, -5.2, -Math.PI / 2, 30), true, 'Horizontal -Z westbound is wrong-way');
 
-  // Curved road LHT check on Kodaikanal ghat
+  // Curved road LHT check
   const cr = CURVED_ROADS[2];
   const p0 = cr.points[0];
   const p1 = cr.points[1];
@@ -104,24 +139,58 @@ test('Left-Hand Traffic (LHT) wrong-way detection on vertical, horizontal, and c
   assert.ok(getCurvedRoadAt(midX, midZ, 10) !== null);
   assert.equal(checkWrongWay(midX + leftX * 2.5, midZ + leftZ * 2.5, fwdHeading, 25), false, 'Curved LHT left lane forward is valid');
   assert.equal(checkWrongWay(midX + leftX * 2.5, midZ + leftZ * 2.5, fwdHeading + Math.PI, 25), true, 'Curved LHT left lane backward is wrong-way');
+
+  // Statewide NH-544 highway corridor LHT check
+  const nhSamples = getCorridorSamples('nh544_cbt_salem');
+  const sMid = nhSamples[Math.floor(nhSamples.length * 0.45)];
+  const cLeftX = sMid.tz;
+  const cLeftZ = -sMid.tx;
+  const cFwdHeading = Math.atan2(sMid.tx, sMid.tz);
+  assert.equal(
+    checkWrongWay(sMid.x + cLeftX * 5.2, sMid.z + cLeftZ * 5.2, cFwdHeading, 60),
+    false,
+    'NH-544 LHT left carriageway forward must be legal'
+  );
+  assert.equal(
+    checkWrongWay(sMid.x + cLeftX * 5.2, sMid.z + cLeftZ * 5.2, cFwdHeading + Math.PI, 60),
+    true,
+    'NH-544 LHT left carriageway reverse must trigger wrong-way'
+  );
 });
 
-test('Zone speed limits & continuous finite terrain elevation across the map', () => {
+test('Zone speed limits, regional Tamil Nadu biomes, and continuous terrain elevation across the map', () => {
   // Gandhipuram city hub -> 60 km/h
   assert.equal(getZoneSpeedLimit(-14394.8, -9900), 60);
-  // Open highway -> 80 km/h
-  assert.equal(getZoneSpeedLimit(7200, -31200), 80);
+  // Open 6-lane NH-544 highway near Perundurai -> 100 km/h
+  const nhPerundurai = getCorridorSamples('nh544_cbt_salem')[Math.floor(getCorridorSamples('nh544_cbt_salem').length * 0.35)];
+  assert.equal(getZoneSpeedLimit(nhPerundurai.x, nhPerundurai.z), 100);
   // Ooty hill station -> 45 km/h
-  assert.equal(getZoneSpeedLimit(-28794.8, -26700), 45);
-  // Terrain height finite everywhere including Ooty / Valparai / Kanyakumari
+  const ootyStop = BUS_STOPS.find((s) => s.id === 'stop_ooty')!;
+  assert.equal(getZoneSpeedLimit(ootyStop.x, ootyStop.z), 45);
+  // Biomes cover diverse Tamil Nadu districts
+  assert.equal(getDistrictBiomeAt(ootyStop.x, ootyStop.z), 'tea_estates');
+  const kkStop = BUS_STOPS.find((s) => s.id === 'stop_kanyakumari')!;
+  assert.equal(getDistrictBiomeAt(kkStop.x, kkStop.z), 'coastal_windmills');
+  // Terrain height finite everywhere across all 34 bus stops
   for (const s of BUS_STOPS) {
     const h = getTerrainHeight(s.x, s.z);
     assert.ok(Number.isFinite(h) && h >= 0, `Invalid terrain height at ${s.id}: ${h}`);
   }
-  assert.ok(getTerrainHeight(-28800, -26700) > 20, 'Ooty elevation should be elevated above plains');
+  assert.ok(getTerrainHeight(ootyStop.x, ootyStop.z) > 120, 'Ooty elevation should be well above plains');
 });
 
-test('Performance benchmark: 10,000 physics steps + 2,000 nav queries complete quickly', () => {
+test('Highway corridor navigation metadata populates highwayCode and upcoming town', () => {
+  const nhSamples = getCorridorSamples('nh544_cbt_salem');
+  const p = nhSamples[Math.floor(nhSamples.length * 0.25)];
+  const salemStop = BUS_STOPS.find((s) => s.id === 'stop_salem')!;
+  const heading = Math.atan2(p.tx, p.tz);
+  const advice = navigationGraph.computeAdvice(p.x + p.tz * 5.2, p.z - p.tx * 5.2, heading, salemStop, 0);
+  assert.equal(advice.highwayCode, 'NH-544');
+  assert.ok(advice.nextTownName && advice.nextTownName.length > 0, 'Expected upcoming town name on NH-544');
+  assert.ok((advice.nextTownDistanceMeters ?? 0) > 0, 'Expected positive next town distance on NH-544');
+});
+
+test('Performance benchmark: 10,000 physics steps + 200 long-distance statewide nav queries complete quickly', () => {
   const physics = new BusPhysics();
   physics.reset(-14394.8, -9900, 0);
   physics.toggleIgnition();
@@ -134,11 +203,11 @@ test('Performance benchmark: 10,000 physics steps + 2,000 nav queries complete q
   const physicsMs = performance.now() - t0;
   assert.ok(physicsMs < 1500, `10k physics ticks took too long: ${physicsMs.toFixed(1)}ms`);
 
-  const target = BUS_STOPS[18]; // Chennai CMBT
+  const target = BUS_STOPS[18]; // Chennai CMBT (~500 km away)
   const t1 = performance.now();
   for (let i = 0; i < 200; i++) {
     navigationGraph.computeAdvice(-14394.8, -9900, 0, target, i);
   }
   const navMs = performance.now() - t1;
-  assert.ok(navMs < 1500, `200 A*/Dijkstra nav queries took too long: ${navMs.toFixed(1)}ms`);
+  assert.ok(navMs < 1500, `200 A* statewide nav queries took too long: ${navMs.toFixed(1)}ms`);
 });

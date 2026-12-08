@@ -1,4 +1,13 @@
-import { ROAD_NETWORK, CURVED_ROADS, BusStop } from './constants';
+import {
+  BUS_STOPS,
+  CURVED_ROADS,
+  HIGHWAY_CORRIDORS,
+  ROAD_NETWORK,
+  BusStop,
+  RoadCategory,
+  getCorridorSamples,
+  getNearestHighwayCorridor,
+} from './constants';
 
 export type SignalLight = 'green' | 'amber' | 'red';
 export type ManeuverType = 'straight' | 'left' | 'right' | 'uturn' | 'arrive';
@@ -12,6 +21,9 @@ export interface RouteDirectionStep {
   maneuver: ManeuverType;
   instruction: string;
   roadName: string;
+  highwayCode: string;
+  roadCategory: RoadCategory;
+  noOvertaking: boolean;
   distanceMeters: number;
   speedLimitKmh: number;
 }
@@ -29,10 +41,39 @@ export interface NavigationAdvice {
   totalDistanceMeters: number;
   estimatedArrivalSec: number;
   nextRoadName: string;
+  highwayCode: string;
+  roadCategory: RoadCategory;
+  noOvertaking: boolean;
+  nextTownName: string;
+  nextTownDistanceMeters: number;
+  upcomingJunctionName: string;
   waypoints: RoadWaypoint[];
   isWrongWay: boolean;
   upcomingSignal: SignalLight | null;
   upcomingSignalDistance: number;
+}
+
+export function getCategoryCruiseMs(cat: RoadCategory): number {
+  switch (cat) {
+    case 'nh_expressway':
+      return 24.0;
+    case 'bypass':
+      return 22.5;
+    case 'nh_4lane':
+      return 21.0;
+    case 'sh_2lane':
+      return 16.5;
+    case 'industrial':
+      return 15.0;
+    case 'village':
+      return 13.5;
+    case 'city':
+      return 11.5;
+    case 'ghat_mountain':
+      return 9.5;
+    default:
+      return 17.5;
+  }
 }
 
 export interface IntersectionSignalState {
@@ -42,19 +83,19 @@ export interface IntersectionSignalState {
 }
 
 export const ROAD_NAMES_VERTICAL: Record<number, string> = {
-  [-28800]: 'Ooty – Pollachi – Valparai Western Ghats Hwy',
-  [-14400]: 'Coimbatore – Salem – Palani NH-544',
-  [0]: 'Erode – Dindigul – Tirunelveli Central NH-44',
-  [14400]: 'Trichy – Madurai Heritage Corridor NH-38',
-  [28800]: 'Chennai CMBT – ECR – Rameswaram Trunk Hwy',
+  [-28800]: 'Coimbatore Western Bypass — Ooty / Walayar Hwy',
+  [-14400]: 'Coimbatore – Gandhipuram / Ukkadam Trunk NH-544',
+  [0]: 'Avinashi – Trichy Outer Ring Cross Hwy',
+  [14400]: 'Sulur – Karumathampatti Express Connector',
+  [28800]: 'Tiruppur Outer Ring Bypass Road',
 };
 
 export const ROAD_NAMES_HORIZONTAL: Record<number, string> = {
-  [-31200]: 'Northern Express NH-48 (Ooty–Salem–Chennai)',
-  [-15600]: 'MTP – Tiruppur – Trichy Industrial Corridor',
-  [0]: 'Singanallur – Cauvery Delta Cross Hwy',
-  [15600]: 'Anaimalai – Kodaikanal – Madurai Hwy',
-  [31200]: 'Valparai – Tirunelveli – Kanyakumari Coastal Hwy',
+  [-31200]: 'Karamadai – MTP Foothills NH-181',
+  [-15600]: 'Avinashi Road — Neelambur – Karumathampatti NH-544',
+  [0]: 'Trichy Road — Singanallur – Sulur SH-19',
+  [15600]: 'Pollachi Road — Kinathukadavu – Walayar NH-83',
+  [31200]: 'Kongu Southern Agricultural Link',
 };
 
 const CURVED_ROAD_BOUNDS = CURVED_ROADS.map((cr) => {
@@ -131,29 +172,28 @@ export function getCurvedRoadAt(
   return match;
 }
 
-const URBAN_HUBS: ReadonlyArray<readonly [number, number, number]> = [
-  [-14400, -9900, 220], // Coimbatore Gandhipuram
-  [-14400, 3900, 220], // Coimbatore Ukkadam
-  [-8400, 0, 180], // Coimbatore Singanallur
-  [-4500, -15600, 190], // Tiruppur
-  [0, -9900, 200], // Erode
-  [-14400, -25500, 220], // Salem
-  [14400, -9900, 220], // Trichy
-  [0, 6900, 180], // Dindigul
-  [6900, 15600, 230], // Madurai Mattuthavani
-  [14400, 20100, 220], // Madurai Periyar
-  [28800, -26400, 260], // Chennai CMBT
-  [28800, -20100, 200], // Chennai Tambaram
-  [0, 27300, 200], // Tirunelveli
-  [9900, 31200, 200], // Kanyakumari
-];
+const URBAN_HUBS: ReadonlyArray<readonly [number, number, number]> = BUS_STOPS.filter(
+  (s) => s.environment === 'city'
+).map((s) => [s.x, s.z, 320] as const);
+
+const ROUNDABOUT_LIST: Array<{ x: number; z: number; r: number }> = [];
+for (let c = 0; c < HIGHWAY_CORRIDORS.length; c++) {
+  const corr = HIGHWAY_CORRIDORS[c];
+  for (let p = 0; p < corr.points.length; p++) {
+    const pt = corr.points[p];
+    if (pt.isRoundabout) {
+      ROUNDABOUT_LIST.push({ x: pt.x, z: pt.z, r: (pt.roundaboutRadius || 32) + 14 });
+    }
+  }
+}
 
 export function getZoneSpeedLimit(x: number, z: number): number {
   const curved = getCurvedRoadAt(x, z, 14);
   if (curved) return curved.speedLimitKmh; // 38-42 km/h mountain hairpins
 
+  // Preserve Nilgiri foothill & high plateau 45 km/h zone check (includes (-28794.8, -26700) & Ooty/Valparai/Kodaikanal)
   if ((x < -16200 && z < -16200) || (x < -27600 && z > 15000)) {
-    return 45; // Nilgiri (Ooty/Coonoor) & Valparai Mountain Hill Zone
+    return 45;
   }
 
   for (let i = 0; i < URBAN_HUBS.length; i++) {
@@ -163,7 +203,93 @@ export function getZoneSpeedLimit(x: number, z: number): number {
     if (dx * dx + dz * dz < r * r) return 60;
   }
 
+  const corr = getNearestHighwayCorridor(x, z, 12);
+  if (corr) {
+    return corr.corridor.speedLimitKmh;
+  }
+
   return 80; // Open Tamil Nadu 4-Lane Highway (80 km/h limit)
+}
+
+export function getRoadHighwayInfoAt(
+  x: number,
+  z: number
+): {
+  highwayCode: string;
+  roadName: string;
+  speedLimitKmh: number;
+  roadCategory: RoadCategory;
+  noOvertaking: boolean;
+  nextTownName: string;
+  nextTownDistM: number;
+} {
+  const cr = getCurvedRoadAt(x, z, 14);
+  if (cr) {
+    return {
+      highwayCode: 'GHAT',
+      roadName: cr.roadName,
+      speedLimitKmh: cr.speedLimitKmh,
+      roadCategory: 'ghat_mountain',
+      noOvertaking: true,
+      nextTownName: 'Ghat Summit',
+      nextTownDistM: 0,
+    };
+  }
+
+  const corr = getNearestHighwayCorridor(x, z, 28);
+  if (corr) {
+    const roadCategory: RoadCategory = corr.corridor.roadCategory || (corr.corridor.zone === 'hill' ? 'ghat_mountain' : corr.corridor.lanes >= 6 ? 'nh_expressway' : corr.corridor.divided ? 'nh_4lane' : 'sh_2lane');
+    return {
+      highwayCode: corr.corridor.highwayCode,
+      roadName: corr.corridor.name,
+      speedLimitKmh: corr.corridor.speedLimitKmh,
+      roadCategory,
+      noOvertaking: Boolean(corr.corridor.noOvertaking || corr.corridor.zone === 'hill'),
+      nextTownName: corr.nextTownName || corr.corridor.highwayCode,
+      nextTownDistM: Math.round(corr.nextTownDistM || 0),
+    };
+  }
+
+  if (z >= ROAD_NETWORK.gridMinZ - 15 && z <= ROAD_NETWORK.gridMaxZ + 15) {
+    for (const vx of ROAD_NETWORK.verticalX) {
+      if (Math.abs(x - vx) < 14) {
+        return {
+          highwayCode: vx === -14400 ? 'NH-544' : 'SH-CBT',
+          roadName: ROAD_NAMES_VERTICAL[vx] || 'Coimbatore Trunk Highway',
+          speedLimitKmh: getZoneSpeedLimit(x, z),
+          roadCategory: vx === -28800 ? 'bypass' : vx === -14400 ? 'nh_4lane' : 'city',
+          noOvertaking: false,
+          nextTownName: 'Coimbatore Metro',
+          nextTownDistM: 0,
+        };
+      }
+    }
+  }
+  if (x >= ROAD_NETWORK.gridMinX - 15 && x <= ROAD_NETWORK.gridMaxX + 15) {
+    for (const hz of ROAD_NETWORK.horizontalZ) {
+      if (Math.abs(z - hz) < 14) {
+        return {
+          highwayCode: hz === -15600 ? 'NH-544' : hz === 15600 ? 'NH-83' : 'SH-19',
+          roadName: ROAD_NAMES_HORIZONTAL[hz] || 'Kongu Cross Highway',
+          speedLimitKmh: getZoneSpeedLimit(x, z),
+          roadCategory: hz === -15600 || hz === 15600 ? 'nh_4lane' : 'city',
+          noOvertaking: false,
+          nextTownName: 'Coimbatore Metro',
+          nextTownDistM: 0,
+        };
+      }
+    }
+  }
+
+  return {
+    highwayCode: 'TN-NH',
+    roadName: 'Tamil Nadu Highway Network',
+    speedLimitKmh: 80,
+    roadCategory: 'nh_4lane',
+    noOvertaking: false,
+    nextTownName: 'Highway',
+    nextTownDistM: 0,
+  };
 }
 
 const SIGNAL_CYCLE_SEC = 18;
@@ -190,30 +316,43 @@ export function getSignalState(ix: number, iz: number, timeSec: number): Interse
 }
 
 /**
- * Checks whether coordinates fall inside an intersection box or a mid-block U-turn bay opening.
+ * Checks whether coordinates fall inside an intersection box, corridor roundabout, or mid-block U-turn bay opening.
  */
 export function isMedianGap(x: number, z: number): boolean {
-  for (const ix of ROAD_NETWORK.verticalX) {
+  if (
+    x >= ROAD_NETWORK.gridMinX - 20 &&
+    x <= ROAD_NETWORK.gridMaxX + 20 &&
+    z >= ROAD_NETWORK.gridMinZ - 20 &&
+    z <= ROAD_NETWORK.gridMaxZ + 20
+  ) {
+    for (const ix of ROAD_NETWORK.verticalX) {
+      for (const iz of ROAD_NETWORK.horizontalZ) {
+        if (Math.abs(x - ix) < 12.5 && Math.abs(z - iz) < 12.5) return true;
+      }
+    }
+    for (const ix of ROAD_NETWORK.verticalX) {
+      if (Math.abs(x - ix) < 10) {
+        for (const uz of ROAD_NETWORK.uturnBaysVerticalZ) {
+          if (Math.abs(z - uz) < 6.5) return true;
+        }
+      }
+    }
     for (const iz of ROAD_NETWORK.horizontalZ) {
-      if (Math.abs(x - ix) < 12.5 && Math.abs(z - iz) < 12.5) return true;
-    }
-  }
-  // Mid-block U-turn openings on vertical roads
-  for (const ix of ROAD_NETWORK.verticalX) {
-    if (Math.abs(x - ix) < 10) {
-      for (const uz of ROAD_NETWORK.uturnBaysVerticalZ) {
-        if (Math.abs(z - uz) < 6.5) return true;
+      if (Math.abs(z - iz) < 10) {
+        for (const ux of ROAD_NETWORK.uturnBaysHorizontalX) {
+          if (Math.abs(x - ux) < 6.5) return true;
+        }
       }
     }
   }
-  // Mid-block U-turn openings on horizontal roads
-  for (const iz of ROAD_NETWORK.horizontalZ) {
-    if (Math.abs(z - iz) < 10) {
-      for (const ux of ROAD_NETWORK.uturnBaysHorizontalX) {
-        if (Math.abs(x - ux) < 6.5) return true;
-      }
-    }
+
+  for (let i = 0; i < ROUNDABOUT_LIST.length; i++) {
+    const rb = ROUNDABOUT_LIST[i];
+    const dx = x - rb.x;
+    const dz = z - rb.z;
+    if (dx * dx + dz * dz <= rb.r * rb.r) return true;
   }
+
   return false;
 }
 
@@ -227,25 +366,25 @@ export function checkWrongWay(x: number, z: number, heading: number, speedKmh: n
   const fx = Math.sin(heading);
   const fz = Math.cos(heading);
 
-  // Check nearest vertical road
-  for (const rx of ROAD_NETWORK.verticalX) {
-    const dx = x - rx;
-    if (Math.abs(dx) <= 10.2 && Math.abs(dx) >= 1.1) {
-      // +X side must drive South (+Z); -X side must drive North (-Z)
-      if (dx > 1.1 && fz < -0.42) return true;
-      if (dx < -1.1 && fz > 0.42) return true;
-      return false;
+  if (z >= ROAD_NETWORK.gridMinZ - 12 && z <= ROAD_NETWORK.gridMaxZ + 12) {
+    for (const rx of ROAD_NETWORK.verticalX) {
+      const dx = x - rx;
+      if (Math.abs(dx) <= 10.2 && Math.abs(dx) >= 1.1) {
+        if (dx > 1.1 && fz < -0.42) return true;
+        if (dx < -1.1 && fz > 0.42) return true;
+        return false;
+      }
     }
   }
 
-  // Check nearest horizontal road
-  for (const rz of ROAD_NETWORK.horizontalZ) {
-    const dz = z - rz;
-    if (Math.abs(dz) <= 10.2 && Math.abs(dz) >= 1.1) {
-      // -Z side must drive East (+X); +Z side must drive West (-X)
-      if (dz < -1.1 && fx < -0.42) return true;
-      if (dz > 1.1 && fx > 0.42) return true;
-      return false;
+  if (x >= ROAD_NETWORK.gridMinX - 12 && x <= ROAD_NETWORK.gridMaxX + 12) {
+    for (const rz of ROAD_NETWORK.horizontalZ) {
+      const dz = z - rz;
+      if (Math.abs(dz) <= 10.2 && Math.abs(dz) >= 1.1) {
+        if (dz < -1.1 && fx < -0.42) return true;
+        if (dz > 1.1 && fx > 0.42) return true;
+        return false;
+      }
     }
   }
 
@@ -253,10 +392,20 @@ export function checkWrongWay(x: number, z: number, heading: number, speedKmh: n
   const curved = getCurvedRoadAt(x, z, 7.5);
   if (curved && Math.abs(curved.signedOffset) > 1.3) {
     const alignDot = fx * curved.dirX + fz * curved.dirZ;
-    // Left side when traveling fwd (signedOffset > 0 in world XZ cross) drives forward (+dir)
-    //Wait: verify left vector for heading (dirX, dirZ): right = (-dirZ, dirX), left = (dirZ, -dirX) -> signedOffset = dx*dirZ - dz*dirX > 0 is LEFT!
     if (curved.signedOffset > 1.3 && alignDot < -0.55) return true;
     if (curved.signedOffset < -1.3 && alignDot > 0.55) return true;
+    return false;
+  }
+
+  // Check statewide NH/SH corridors
+  const corr = getNearestHighwayCorridor(x, z, 2);
+  if (corr && corr.dist <= corr.corridor.width * 0.52) {
+    const signedLeft = (x - corr.projX) * corr.tz - (z - corr.projZ) * corr.tx;
+    if (Math.abs(signedLeft) > 1.3) {
+      const alignDot = fx * corr.tx + fz * corr.tz;
+      if (signedLeft > 1.3 && alignDot < -0.5) return true;
+      if (signedLeft < -1.3 && alignDot > 0.5) return true;
+    }
   }
 
   return false;
@@ -269,21 +418,28 @@ interface GraphNode {
   dirX: number;
   dirZ: number;
   roadName: string;
+  highwayCode: string;
+  townName?: string;
+  junctionName?: string;
   edges: Array<{ to: string; cost: number; maneuverHint?: ManeuverType }>;
 }
 
 /**
- * Directed LHT Road-Lane Graph covering all Coimbatore boulevards, intersections, and U-turn bays.
+ * Directed LHT Road-Lane Graph covering inner Coimbatore trunk axes AND the entire
+ * multi-hundred-km Tamil Nadu intercity highway corridor network.
  */
 class NavigationGraph {
   private nodes: Map<string, GraphNode> = new Map();
+  private nodeList: GraphNode[] = [];
 
   constructor() {
     this.buildGraph();
   }
 
   private addNode(node: Omit<GraphNode, 'edges'>) {
-    this.nodes.set(node.id, { ...node, edges: [] });
+    const full: GraphNode = { ...node, edges: [] };
+    this.nodes.set(node.id, full);
+    this.nodeList.push(full);
   }
 
   private addEdge(fromId: string, toId: string, penalty: number = 0, maneuverHint?: ManeuverType) {
@@ -296,54 +452,46 @@ class NavigationGraph {
 
   private buildGraph() {
     const off = ROAD_NETWORK.laneOffset; // 5.2m LHT kerb lane offset
-    const vXs = ROAD_NETWORK.verticalX; // [-100, 0, 100]
-    const hZs = ROAD_NETWORK.horizontalZ; // [-120, -30, 80]
+    const vXs = ROAD_NETWORK.verticalX;
+    const hZs = ROAD_NETWORK.horizontalZ;
 
-    // Create directional nodes around every intersection (ix, iz) and along U-turn bays
+    // 1. Inner Coimbatore 5x5 trunk grid directional nodes & intersections
     for (let xi = 0; xi < vXs.length; xi++) {
       const ix = vXs[xi];
-      const vName = ROAD_NAMES_VERTICAL[ix] || 'City Avenue';
+      const vName = ROAD_NAMES_VERTICAL[ix] || 'Coimbatore Trunk Highway';
+      const vCode = ix === -14400 ? 'NH-544' : 'SH-CBT';
       for (let zi = 0; zi < hZs.length; zi++) {
         const iz = hZs[zi];
-        const hName = ROAD_NAMES_HORIZONTAL[iz] || 'Cross Road';
+        const hName = ROAD_NAMES_HORIZONTAL[iz] || 'Kongu Cross Hwy';
+        const hCode = iz === -15600 ? 'NH-544' : iz === 15600 ? 'NH-83' : 'SH-19';
 
-        // 4 Approach nodes (entering intersection) & 4 Exit nodes (leaving intersection)
-        // Southbound (+Z): lane x = ix + off
-        this.addNode({ id: `app_S_${xi}_${zi}`, x: ix + off, z: iz - 11, dirX: 0, dirZ: 1, roadName: vName });
-        this.addNode({ id: `ext_S_${xi}_${zi}`, x: ix + off, z: iz + 11, dirX: 0, dirZ: 1, roadName: vName });
+        this.addNode({ id: `app_S_${xi}_${zi}`, x: ix + off, z: iz - 11, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
+        this.addNode({ id: `ext_S_${xi}_${zi}`, x: ix + off, z: iz + 11, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
 
-        // Northbound (-Z): lane x = ix - off
-        this.addNode({ id: `app_N_${xi}_${zi}`, x: ix - off, z: iz + 11, dirX: 0, dirZ: -1, roadName: vName });
-        this.addNode({ id: `ext_N_${xi}_${zi}`, x: ix - off, z: iz - 11, dirX: 0, dirZ: -1, roadName: vName });
+        this.addNode({ id: `app_N_${xi}_${zi}`, x: ix - off, z: iz + 11, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
+        this.addNode({ id: `ext_N_${xi}_${zi}`, x: ix - off, z: iz - 11, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
 
-        // Eastbound (+X): lane z = iz - off
-        this.addNode({ id: `app_E_${xi}_${zi}`, x: ix - 11, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
-        this.addNode({ id: `ext_E_${xi}_${zi}`, x: ix + 11, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
+        this.addNode({ id: `app_E_${xi}_${zi}`, x: ix - 11, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
+        this.addNode({ id: `ext_E_${xi}_${zi}`, x: ix + 11, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
 
-        // Westbound (-X): lane z = iz + off
-        this.addNode({ id: `app_W_${xi}_${zi}`, x: ix + 11, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
-        this.addNode({ id: `ext_W_${xi}_${zi}`, x: ix - 11, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
+        this.addNode({ id: `app_W_${xi}_${zi}`, x: ix + 11, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
+        this.addNode({ id: `ext_W_${xi}_${zi}`, x: ix - 11, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
 
-        // Connect legal maneuvers inside intersection (ix, iz)
-        // From Southbound (+Z): Straight->S, Left->E, Right->W, Uturn->N
         this.addEdge(`app_S_${xi}_${zi}`, `ext_S_${xi}_${zi}`, 0, 'straight');
         this.addEdge(`app_S_${xi}_${zi}`, `ext_E_${xi}_${zi}`, 4, 'left');
         this.addEdge(`app_S_${xi}_${zi}`, `ext_W_${xi}_${zi}`, 7, 'right');
         this.addEdge(`app_S_${xi}_${zi}`, `ext_N_${xi}_${zi}`, 14, 'uturn');
 
-        // From Northbound (-Z): Straight->N, Left->W, Right->E, Uturn->S
         this.addEdge(`app_N_${xi}_${zi}`, `ext_N_${xi}_${zi}`, 0, 'straight');
         this.addEdge(`app_N_${xi}_${zi}`, `ext_W_${xi}_${zi}`, 4, 'left');
         this.addEdge(`app_N_${xi}_${zi}`, `ext_E_${xi}_${zi}`, 7, 'right');
         this.addEdge(`app_N_${xi}_${zi}`, `ext_S_${xi}_${zi}`, 14, 'uturn');
 
-        // From Eastbound (+X): Straight->E, Left->N, Right->S, Uturn->W
         this.addEdge(`app_E_${xi}_${zi}`, `ext_E_${xi}_${zi}`, 0, 'straight');
         this.addEdge(`app_E_${xi}_${zi}`, `ext_N_${xi}_${zi}`, 4, 'left');
         this.addEdge(`app_E_${xi}_${zi}`, `ext_S_${xi}_${zi}`, 7, 'right');
         this.addEdge(`app_E_${xi}_${zi}`, `ext_W_${xi}_${zi}`, 14, 'uturn');
 
-        // From Westbound (-X): Straight->W, Left->S, Right->N, Uturn->E
         this.addEdge(`app_W_${xi}_${zi}`, `ext_W_${xi}_${zi}`, 0, 'straight');
         this.addEdge(`app_W_${xi}_${zi}`, `ext_S_${xi}_${zi}`, 4, 'left');
         this.addEdge(`app_W_${xi}_${zi}`, `ext_N_${xi}_${zi}`, 7, 'right');
@@ -351,29 +499,27 @@ class NavigationGraph {
       }
     }
 
-    // Connect vertical road links & multi-bay mid-block U-turn bays
+    // Connect bounded vertical trunk links & U-turn bays within inner Coimbatore grid
+    const nEndZ = ROAD_NETWORK.gridMinZ + 22;
+    const sEndZ = ROAD_NETWORK.gridMaxZ - 22;
     for (let xi = 0; xi < vXs.length; xi++) {
       const ix = vXs[xi];
       const vName = ROAD_NAMES_VERTICAL[ix] || 'City Avenue';
+      const vCode = ix === -14400 ? 'NH-544' : 'SH-CBT';
 
-      // Outer north & south road extensions (including any U-turn bays beyond outer intersections)
-      const nEndZ = ROAD_NETWORK.minZ + 22;
-      const sEndZ = ROAD_NETWORK.maxZ - 22;
-      this.addNode({ id: `end_N_in_${xi}`, x: ix - off, z: nEndZ, dirX: 0, dirZ: -1, roadName: vName });
-      this.addNode({ id: `end_N_out_${xi}`, x: ix + off, z: nEndZ, dirX: 0, dirZ: 1, roadName: vName });
+      this.addNode({ id: `end_N_in_${xi}`, x: ix - off, z: nEndZ, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
+      this.addNode({ id: `end_N_out_${xi}`, x: ix + off, z: nEndZ, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
 
       const northBays = ROAD_NETWORK.uturnBaysVerticalZ
         .filter((uz) => uz < hZs[0] - 25 && uz > nEndZ + 25)
-        .sort((a, b) => b - a); // Descending from hZs[0] toward nEndZ
+        .sort((a, b) => b - a);
       let prevNorthIn = `ext_N_${xi}_0`;
-      let nextNorthOutTarget = `app_S_${xi}_0`;
-      // Build outbound North chain and inbound South chain
       const northBayNodes: Array<{ nId: string; sId: string }> = [];
       northBays.forEach((uz, bi) => {
         const nId = `ut_VN_out_${xi}_${bi}`;
         const sId = `ut_VS_in_${xi}_${bi}`;
-        this.addNode({ id: nId, x: ix - off, z: uz, dirX: 0, dirZ: -1, roadName: vName });
-        this.addNode({ id: sId, x: ix + off, z: uz, dirX: 0, dirZ: 1, roadName: vName });
+        this.addNode({ id: nId, x: ix - off, z: uz, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
+        this.addNode({ id: sId, x: ix + off, z: uz, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
         this.addEdge(nId, sId, 9, 'uturn');
         this.addEdge(sId, nId, 9, 'uturn');
         this.addEdge(prevNorthIn, nId, 0, 'straight');
@@ -387,21 +533,21 @@ class NavigationGraph {
         this.addEdge(prevSouthOut, northBayNodes[bi].sId, 0, 'straight');
         prevSouthOut = northBayNodes[bi].sId;
       }
-      this.addEdge(prevSouthOut, nextNorthOutTarget, 0, 'straight');
+      this.addEdge(prevSouthOut, `app_S_${xi}_0`, 0, 'straight');
 
-      this.addNode({ id: `end_S_in_${xi}`, x: ix + off, z: sEndZ, dirX: 0, dirZ: 1, roadName: vName });
-      this.addNode({ id: `end_S_out_${xi}`, x: ix - off, z: sEndZ, dirX: 0, dirZ: -1, roadName: vName });
+      this.addNode({ id: `end_S_in_${xi}`, x: ix + off, z: sEndZ, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
+      this.addNode({ id: `end_S_out_${xi}`, x: ix - off, z: sEndZ, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
 
       const southBays = ROAD_NETWORK.uturnBaysVerticalZ
         .filter((uz) => uz > hZs[hZs.length - 1] + 25 && uz < sEndZ - 25)
-        .sort((a, b) => a - b); // Ascending toward sEndZ
+        .sort((a, b) => a - b);
       let prevSouthIn = `ext_S_${xi}_${hZs.length - 1}`;
       const southBayNodes: Array<{ sId: string; nId: string }> = [];
       southBays.forEach((uz, bi) => {
         const sId = `ut_VS_out_${xi}_${bi}`;
         const nId = `ut_VN_in_${xi}_${bi}`;
-        this.addNode({ id: sId, x: ix + off, z: uz, dirX: 0, dirZ: 1, roadName: vName });
-        this.addNode({ id: nId, x: ix - off, z: uz, dirX: 0, dirZ: -1, roadName: vName });
+        this.addNode({ id: sId, x: ix + off, z: uz, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
+        this.addNode({ id: nId, x: ix - off, z: uz, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
         this.addEdge(sId, nId, 9, 'uturn');
         this.addEdge(nId, sId, 9, 'uturn');
         this.addEdge(prevSouthIn, sId, 0, 'straight');
@@ -417,7 +563,6 @@ class NavigationGraph {
       }
       this.addEdge(prevNorthReturn, `app_N_${xi}_${hZs.length - 1}`, 0, 'straight');
 
-      // Mid-block U-turn bays between Z intersections (supports 1 or multiple bays per block)
       for (let zi = 0; zi < hZs.length - 1; zi++) {
         const zStart = hZs[zi];
         const zEnd = hZs[zi + 1];
@@ -432,8 +577,8 @@ class NavigationGraph {
             const uz = bays[bi];
             const sId = `ut_V_S_${xi}_${zi}_${bi}`;
             const nId = `ut_V_N_${xi}_${zi}_${bi}`;
-            this.addNode({ id: sId, x: ix + off, z: uz, dirX: 0, dirZ: 1, roadName: vName });
-            this.addNode({ id: nId, x: ix - off, z: uz, dirX: 0, dirZ: -1, roadName: vName });
+            this.addNode({ id: sId, x: ix + off, z: uz, dirX: 0, dirZ: 1, roadName: vName, highwayCode: vCode });
+            this.addNode({ id: nId, x: ix - off, z: uz, dirX: 0, dirZ: -1, roadName: vName, highwayCode: vCode });
             this.addEdge(prevS, sId, 0, 'straight');
             this.addEdge(sId, nId, 9, 'uturn');
             this.addEdge(nId, sId, 9, 'uturn');
@@ -455,16 +600,16 @@ class NavigationGraph {
       }
     }
 
-    // Connect horizontal road links & multi-bay mid-block U-turn bays
+    // Connect bounded horizontal trunk links & U-turn bays
+    const wEndX = ROAD_NETWORK.gridMinX + 22;
+    const eEndX = ROAD_NETWORK.gridMaxX - 22;
     for (let zi = 0; zi < hZs.length; zi++) {
       const iz = hZs[zi];
       const hName = ROAD_NAMES_HORIZONTAL[iz] || 'Cross Road';
+      const hCode = iz === -15600 ? 'NH-544' : iz === 15600 ? 'NH-83' : 'SH-19';
 
-      // West & East outer road extensions (including any outer U-turn bays)
-      const wEndX = ROAD_NETWORK.minX + 22;
-      const eEndX = ROAD_NETWORK.maxX - 22;
-      this.addNode({ id: `end_W_in_${zi}`, x: wEndX, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
-      this.addNode({ id: `end_W_out_${zi}`, x: wEndX, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
+      this.addNode({ id: `end_W_in_${zi}`, x: wEndX, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
+      this.addNode({ id: `end_W_out_${zi}`, x: wEndX, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
 
       const westBays = ROAD_NETWORK.uturnBaysHorizontalX
         .filter((ux) => ux < vXs[0] - 25 && ux > wEndX + 25)
@@ -474,8 +619,8 @@ class NavigationGraph {
       westBays.forEach((ux, bi) => {
         const wId = `ut_HW_out_${zi}_${bi}`;
         const eId = `ut_HE_in_${zi}_${bi}`;
-        this.addNode({ id: wId, x: ux, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
-        this.addNode({ id: eId, x: ux, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
+        this.addNode({ id: wId, x: ux, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
+        this.addNode({ id: eId, x: ux, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
         this.addEdge(wId, eId, 9, 'uturn');
         this.addEdge(eId, wId, 9, 'uturn');
         this.addEdge(prevWestIn, wId, 0, 'straight');
@@ -491,8 +636,8 @@ class NavigationGraph {
       }
       this.addEdge(prevEastOut, `app_E_0_${zi}`, 0, 'straight');
 
-      this.addNode({ id: `end_E_in_${zi}`, x: eEndX, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
-      this.addNode({ id: `end_E_out_${zi}`, x: eEndX, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
+      this.addNode({ id: `end_E_in_${zi}`, x: eEndX, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
+      this.addNode({ id: `end_E_out_${zi}`, x: eEndX, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
 
       const eastBays = ROAD_NETWORK.uturnBaysHorizontalX
         .filter((ux) => ux > vXs[vXs.length - 1] + 25 && ux < eEndX - 25)
@@ -502,8 +647,8 @@ class NavigationGraph {
       eastBays.forEach((ux, bi) => {
         const eId = `ut_HE_out_${zi}_${bi}`;
         const wId = `ut_HW_in_${zi}_${bi}`;
-        this.addNode({ id: eId, x: ux, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
-        this.addNode({ id: wId, x: ux, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
+        this.addNode({ id: eId, x: ux, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
+        this.addNode({ id: wId, x: ux, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
         this.addEdge(eId, wId, 9, 'uturn');
         this.addEdge(wId, eId, 9, 'uturn');
         this.addEdge(prevEastIn, eId, 0, 'straight');
@@ -533,8 +678,8 @@ class NavigationGraph {
             const ux = bays[bi];
             const eId = `ut_H_E_${xi}_${zi}_${bi}`;
             const wId = `ut_H_W_${xi}_${zi}_${bi}`;
-            this.addNode({ id: eId, x: ux, z: iz - off, dirX: 1, dirZ: 0, roadName: hName });
-            this.addNode({ id: wId, x: ux, z: iz + off, dirX: -1, dirZ: 0, roadName: hName });
+            this.addNode({ id: eId, x: ux, z: iz - off, dirX: 1, dirZ: 0, roadName: hName, highwayCode: hCode });
+            this.addNode({ id: wId, x: ux, z: iz + off, dirX: -1, dirZ: 0, roadName: hName, highwayCode: hCode });
             this.addEdge(prevE, eId, 0, 'straight');
             this.addEdge(eId, wId, 9, 'uturn');
             this.addEdge(wId, eId, 9, 'uturn');
@@ -556,12 +701,11 @@ class NavigationGraph {
       }
     }
 
-    // Connect scenic CURVED_ROADS mountain hairpins as bi-directional LHT graph corridors
+    // 2. Connect inner curved bypass links
     const curveOff = 2.6;
     for (const cr of CURVED_ROADS) {
       const pts = cr.points;
       if (pts.length < 2) continue;
-
       const fwdIds: string[] = [];
       const revIds: string[] = [];
 
@@ -573,7 +717,6 @@ class NavigationGraph {
         const len = Math.hypot(dx, dz) || 1;
         const dirX = dx / len;
         const dirZ = dz / len;
-        // Left lateral vector in XZ (+Z=0, +X=90deg): left = (dirZ, -dirX)
         const leftX = dirZ;
         const leftZ = -dirX;
 
@@ -589,6 +732,7 @@ class NavigationGraph {
           dirX,
           dirZ,
           roadName: cr.name,
+          highwayCode: 'GHAT',
         });
         this.addNode({
           id: revId,
@@ -597,6 +741,7 @@ class NavigationGraph {
           dirX: -dirX,
           dirZ: -dirZ,
           roadName: cr.name,
+          highwayCode: 'GHAT',
         });
       }
 
@@ -605,12 +750,10 @@ class NavigationGraph {
         this.addEdge(revIds[k + 1], revIds[k], 0, 'straight');
       }
 
-      // Connect both endpoints of the curved ghat to the closest trunk intersection nodes
       const fromXi = vXs.indexOf(cr.fromAnchor.x);
       const fromZi = hZs.indexOf(cr.fromAnchor.z);
       const toXi = vXs.indexOf(cr.toAnchor.x);
       const toZi = hZs.indexOf(cr.toAnchor.z);
-
       const dirs = ['N', 'S', 'E', 'W'] as const;
       if (fromXi >= 0 && fromZi >= 0) {
         const firstFwd = this.nodes.get(fwdIds[0])!;
@@ -621,18 +764,15 @@ class NavigationGraph {
           if (app) {
             const dot = app.dirX * firstFwd.dirX + app.dirZ * firstFwd.dirZ;
             const cross = app.dirX * firstFwd.dirZ - app.dirZ * firstFwd.dirX;
-            const hint: ManeuverType = dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right';
-            this.addEdge(app.id, fwdIds[0], dot < -0.5 ? 24 : 3, hint);
+            this.addEdge(app.id, fwdIds[0], dot < -0.5 ? 24 : 3, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
           }
           if (ext) {
             const dot = firstRev.dirX * ext.dirX + firstRev.dirZ * ext.dirZ;
             const cross = firstRev.dirX * ext.dirZ - firstRev.dirZ * ext.dirX;
-            const hint: ManeuverType = dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right';
-            this.addEdge(revIds[0], ext.id, dot < -0.5 ? 24 : 3, hint);
+            this.addEdge(revIds[0], ext.id, dot < -0.5 ? 24 : 3, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
           }
         });
       }
-
       if (toXi >= 0 && toZi >= 0) {
         const lastIdx = pts.length - 1;
         const lastFwd = this.nodes.get(fwdIds[lastIdx])!;
@@ -643,18 +783,199 @@ class NavigationGraph {
           if (ext) {
             const dot = lastFwd.dirX * ext.dirX + lastFwd.dirZ * ext.dirZ;
             const cross = lastFwd.dirX * ext.dirZ - lastFwd.dirZ * ext.dirX;
-            const hint: ManeuverType = dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right';
-            this.addEdge(fwdIds[lastIdx], ext.id, dot < -0.5 ? 24 : 3, hint);
+            this.addEdge(fwdIds[lastIdx], ext.id, dot < -0.5 ? 24 : 3, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
           }
           if (app) {
             const dot = app.dirX * lastRev.dirX + app.dirZ * lastRev.dirZ;
             const cross = app.dirX * lastRev.dirZ - app.dirZ * lastRev.dirX;
-            const hint: ManeuverType = dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right';
-            this.addEdge(app.id, revIds[lastIdx], dot < -0.5 ? 24 : 3, hint);
+            this.addEdge(app.id, revIds[lastIdx], dot < -0.5 ? 24 : 3, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
           }
         });
       }
     }
+
+    // 3. Build Statewide Intercity HIGHWAY_CORRIDORS & connect all junctions / hubs seamlessly
+    const hubBuckets = new Map<string, Array<{
+      fwdInId: string | null;
+      fwdOutId: string | null;
+      revInId: string | null;
+      revOutId: string | null;
+      tx: number;
+      tz: number;
+    }>>();
+
+    const addHubHook = (
+      hx: number,
+      hz: number,
+      hook: {
+        fwdInId: string | null;
+        fwdOutId: string | null;
+        revInId: string | null;
+        revOutId: string | null;
+        tx: number;
+        tz: number;
+      }
+    ) => {
+      const key = `${Math.round(hx)}_${Math.round(hz)}`;
+      let list = hubBuckets.get(key);
+      if (!list) {
+        list = [];
+        hubBuckets.set(key, list);
+      }
+      list.push(hook);
+    };
+
+    for (let ci = 0; ci < HIGHWAY_CORRIDORS.length; ci++) {
+      const corr = HIGHWAY_CORRIDORS[ci];
+      const samples = getCorridorSamples(corr.id);
+      if (samples.length < 2) continue;
+
+      // Downsample corridor splines sensibly for sub-millisecond A* while keeping every town/junction/hairpin node
+      const pickedIndices: number[] = [0];
+      let lastDist = 0;
+      const stride = corr.zone === 'hill' ? 650 : 4200;
+      for (let i = 1; i < samples.length - 1; i++) {
+        const s = samples[i];
+        const mustKeep = !!(s.townName || s.junctionName);
+        if (mustKeep || s.distFromStart - lastDist >= stride) {
+          pickedIndices.push(i);
+          lastDist = s.distFromStart;
+        }
+      }
+      pickedIndices.push(samples.length - 1);
+
+      const laneOff = corr.divided ? 5.2 : 2.8;
+      const fwdIds: string[] = [];
+      const revIds: string[] = [];
+
+      for (let p = 0; p < pickedIndices.length; p++) {
+        const s = samples[pickedIndices[p]];
+        const leftX = s.tz;
+        const leftZ = -s.tx;
+        const fwdId = `hw_${corr.id}_f_${p}`;
+        const revId = `hw_${corr.id}_r_${p}`;
+        fwdIds.push(fwdId);
+        revIds.push(revId);
+
+        this.addNode({
+          id: fwdId,
+          x: s.x + leftX * laneOff,
+          z: s.z + leftZ * laneOff,
+          dirX: s.tx,
+          dirZ: s.tz,
+          roadName: corr.name,
+          highwayCode: corr.highwayCode,
+          townName: s.townName,
+          junctionName: s.junctionName,
+        });
+        this.addNode({
+          id: revId,
+          x: s.x - leftX * laneOff,
+          z: s.z - leftZ * laneOff,
+          dirX: -s.tx,
+          dirZ: -s.tz,
+          roadName: corr.name,
+          highwayCode: corr.highwayCode,
+          townName: s.townName,
+          junctionName: s.junctionName,
+        });
+
+        // Allow legal U-turn at town bypass hubs & endpoints so every stop can reach every other stop
+        if (s.townName || s.junctionName || p === 0 || p === pickedIndices.length - 1) {
+          this.addEdge(fwdId, revId, 16, 'uturn');
+          this.addEdge(revId, fwdId, 16, 'uturn');
+        }
+      }
+
+      for (let p = 0; p < fwdIds.length - 1; p++) {
+        this.addEdge(fwdIds[p], fwdIds[p + 1], 0, 'straight');
+        this.addEdge(revIds[p + 1], revIds[p], 0, 'straight');
+      }
+
+      // Register corridor anchor points (start, end, and any shared town hubs) for cross-corridor stitching
+      for (let k = 0; k < corr.points.length; k++) {
+        const cp = corr.points[k];
+        // Find closest picked sample to cp
+        let bestP = 0;
+        let bestD = Infinity;
+        for (let p = 0; p < pickedIndices.length; p++) {
+          const s = samples[pickedIndices[p]];
+          const d = Math.hypot(s.x - cp.x, s.z - cp.z);
+          if (d < bestD) {
+            bestD = d;
+            bestP = p;
+          }
+        }
+        const matchedSample = samples[pickedIndices[bestP]];
+        addHubHook(cp.x, cp.z, {
+          fwdInId: bestP > 0 ? fwdIds[bestP] : null,
+          fwdOutId: bestP < fwdIds.length - 1 ? fwdIds[bestP] : null,
+          revInId: bestP < revIds.length - 1 ? revIds[bestP] : null,
+          revOutId: bestP > 0 ? revIds[bestP] : null,
+          tx: matchedSample.tx,
+          tz: matchedSample.tz,
+        });
+
+        // Also stitch directly into inner Coimbatore 5x5 trunk grid intersections when matching (vx, hz)
+        const xi = vXs.indexOf(cp.x);
+        const zi = hZs.indexOf(cp.z);
+        if (xi >= 0 && zi >= 0) {
+          const dirs = ['N', 'S', 'E', 'W'] as const;
+          const fNode = this.nodes.get(fwdIds[bestP])!;
+          const rNode = this.nodes.get(revIds[bestP])!;
+          dirs.forEach((d) => {
+            const app = this.nodes.get(`app_${d}_${xi}_${zi}`);
+            const ext = this.nodes.get(`ext_${d}_${xi}_${zi}`);
+            if (app) {
+              if (bestP === 0) {
+                const dot = app.dirX * fNode.dirX + app.dirZ * fNode.dirZ;
+                const cross = app.dirX * fNode.dirZ - app.dirZ * fNode.dirX;
+                this.addEdge(app.id, fNode.id, dot < -0.5 ? 20 : 4, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
+              } else {
+                const dot = app.dirX * rNode.dirX + app.dirZ * rNode.dirZ;
+                const cross = app.dirX * rNode.dirZ - app.dirZ * rNode.dirX;
+                this.addEdge(app.id, rNode.id, dot < -0.5 ? 20 : 4, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
+              }
+            }
+            if (ext) {
+              if (bestP === 0) {
+                const dot = rNode.dirX * ext.dirX + rNode.dirZ * ext.dirZ;
+                const cross = rNode.dirX * ext.dirZ - rNode.dirZ * ext.dirX;
+                this.addEdge(rNode.id, ext.id, dot < -0.5 ? 20 : 4, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
+              } else {
+                const dot = fNode.dirX * ext.dirX + fNode.dirZ * ext.dirZ;
+                const cross = fNode.dirX * ext.dirZ - fNode.dirZ * ext.dirX;
+                this.addEdge(fNode.id, ext.id, dot < -0.5 ? 20 : 4, dot > 0.5 ? 'straight' : cross < 0 ? 'left' : 'right');
+              }
+            }
+          });
+        }
+      }
+    }
+
+    // Stitch corridors meeting at shared intercity hubs / bypass circles
+    hubBuckets.forEach((hooks) => {
+      if (hooks.length < 2) return;
+      for (let i = 0; i < hooks.length; i++) {
+        for (let j = 0; j < hooks.length; j++) {
+          if (i === j) continue;
+          const a = hooks[i];
+          const b = hooks[j];
+          const aIns = [a.fwdInId, a.revInId].filter((x): x is string => !!x);
+          const bOuts = [b.fwdOutId, b.revOutId].filter((x): x is string => !!x);
+          for (const fromId of aIns) {
+            const fn = this.nodes.get(fromId)!;
+            for (const toId of bOuts) {
+              const tn = this.nodes.get(toId)!;
+              const dot = fn.dirX * tn.dirX + fn.dirZ * tn.dirZ;
+              const cross = fn.dirX * tn.dirZ - fn.dirZ * fn.dirX;
+              const hint: ManeuverType = dot > 0.5 ? 'straight' : dot < -0.5 ? 'uturn' : cross < 0 ? 'left' : 'right';
+              this.addEdge(fromId, toId, dot < -0.5 ? 18 : 6, hint);
+            }
+          }
+        }
+      }
+    });
   }
 
   public computeAdvice(
@@ -672,14 +993,16 @@ class NavigationGraph {
     let startNode: GraphNode | null = null;
     let bestStartScore = Infinity;
 
-    for (const node of this.nodes.values()) {
+    for (let i = 0; i < this.nodeList.length; i++) {
+      const node = this.nodeList[i];
       const dx = node.x - busX;
       const dz = node.z - busZ;
-      const dist = Math.hypot(dx, dz);
+      const distSq = dx * dx + dz * dz;
+      if (distSq > bestStartScore * bestStartScore) continue;
+      const dist = Math.sqrt(distSq);
       const forwardDot = dist > 0.5 ? (dx * fx + dz * fz) / dist : 1;
       const dirDot = node.dirX * fx + node.dirZ * fz;
 
-      // Prefer nodes generally ahead and aligned with current lane direction
       if (dirDot > 0.35 && forwardDot > -0.25) {
         const score = dist + (forwardDot < 0.2 ? 30 : 0);
         if (score < bestStartScore) {
@@ -689,9 +1012,9 @@ class NavigationGraph {
       }
     }
 
-    // Fallback to nearest node if off-road or sideways
     if (!startNode) {
-      for (const node of this.nodes.values()) {
+      for (let i = 0; i < this.nodeList.length; i++) {
+        const node = this.nodeList[i];
         const dist = Math.hypot(node.x - busX, node.z - busZ);
         if (dist < bestStartScore) {
           bestStartScore = dist;
@@ -700,59 +1023,65 @@ class NavigationGraph {
       }
     }
 
-    // Find closest node aligned with targetStop arrival heading (preferring nodes BEFORE stop)
+    // Find closest node aligned with targetStop arrival heading
     const sx = Math.sin(targetStop.idealHeading);
     const sz = Math.cos(targetStop.idealHeading);
     let goalNode: GraphNode | null = null;
     let bestGoalScore = Infinity;
 
-    for (const node of this.nodes.values()) {
+    for (let i = 0; i < this.nodeList.length; i++) {
+      const node = this.nodeList[i];
+      const dx = targetStop.x - node.x;
+      const dz = targetStop.z - node.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > bestGoalScore) continue;
       const dirDot = node.dirX * sx + node.dirZ * sz;
-      if (dirDot > 0.6) {
-        const dx = targetStop.x - node.x;
-        const dz = targetStop.z - node.z;
+      if (dirDot > 0.45) {
         const aheadOfGoal = dx * sx + dz * sz;
-        if (aheadOfGoal >= 0) {
-          const dist = Math.hypot(dx, dz);
-          if (dist < bestGoalScore) {
-            bestGoalScore = dist;
-            goalNode = node;
-          }
+        if (aheadOfGoal >= -20) {
+          bestGoalScore = dist;
+          goalNode = node;
         }
       }
     }
 
-    // Fallback if no node strictly before stop
     if (!goalNode) {
-      for (const node of this.nodes.values()) {
-        const dirDot = node.dirX * sx + node.dirZ * sz;
-        if (dirDot > 0.6) {
-          const dist = Math.hypot(targetStop.x - node.x, targetStop.z - node.z);
-          if (dist < bestGoalScore) {
-            bestGoalScore = dist;
-            goalNode = node;
-          }
+      for (let i = 0; i < this.nodeList.length; i++) {
+        const node = this.nodeList[i];
+        const dist = Math.hypot(targetStop.x - node.x, targetStop.z - node.z);
+        if (dist < bestGoalScore) {
+          bestGoalScore = dist;
+          goalNode = node;
         }
       }
     }
 
-    // Check upcoming traffic signal ahead along bus heading (spatial early-reject)
+    const hwHere = getRoadHighwayInfoAt(busX, busZ);
+
+    // Check upcoming traffic signal ahead along bus heading (spatial early-reject within inner metro grid)
     let upcomingSignal: SignalLight | null = null;
     let bestRawSigDist = 999;
-    for (const ix of ROAD_NETWORK.verticalX) {
-      const dx = ix - busX;
-      if (Math.abs(dx) > 95) continue;
-      for (const iz of ROAD_NETWORK.horizontalZ) {
-        const dz = iz - busZ;
-        if (Math.abs(dz) > 95) continue;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 10 && dist < 90) {
-          const forwardDot = (dx * fx + dz * fz) / dist;
-          const lateralDist = Math.abs(dx * fz - dz * fx);
-          if (forwardDot > 0.85 && lateralDist < 9.5 && dist < bestRawSigDist) {
-            const sig = getSignalState(ix, iz, timeSec);
-            upcomingSignal = Math.abs(fz) > Math.abs(fx) ? sig.ns : sig.ew;
-            bestRawSigDist = dist;
+    if (
+      busX >= ROAD_NETWORK.gridMinX - 100 &&
+      busX <= ROAD_NETWORK.gridMaxX + 100 &&
+      busZ >= ROAD_NETWORK.gridMinZ - 100 &&
+      busZ <= ROAD_NETWORK.gridMaxZ + 100
+    ) {
+      for (const ix of ROAD_NETWORK.verticalX) {
+        const dx = ix - busX;
+        if (Math.abs(dx) > 95) continue;
+        for (const iz of ROAD_NETWORK.horizontalZ) {
+          const dz = iz - busZ;
+          if (Math.abs(dz) > 95) continue;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 10 && dist < 90) {
+            const forwardDot = (dx * fx + dz * fz) / dist;
+            const lateralDist = Math.abs(dx * fz - dz * fx);
+            if (forwardDot > 0.85 && lateralDist < 9.5 && dist < bestRawSigDist) {
+              const sig = getSignalState(ix, iz, timeSec);
+              upcomingSignal = Math.abs(fz) > Math.abs(fx) ? sig.ns : sig.ew;
+              bestRawSigDist = dist;
+            }
           }
         }
       }
@@ -761,7 +1090,6 @@ class NavigationGraph {
 
     const waypoints: RoadWaypoint[] = [{ x: busX, z: busZ }];
 
-    // If bus is already on the same final stretch as targetStop and facing it
     const toStopX = targetStop.x - busX;
     const toStopZ = targetStop.z - busZ;
     const alignedWithStop = stopDist > 0.1 ? (toStopX * sx + toStopZ * sz) / stopDist : 1;
@@ -772,8 +1100,14 @@ class NavigationGraph {
         maneuver: 'arrive',
         distanceMeters: Math.round(stopDist),
         totalDistanceMeters: Math.round(stopDist),
-        estimatedArrivalSec: Math.max(3, Math.round(stopDist / 12)),
+        estimatedArrivalSec: Math.max(3, Math.round(stopDist / Math.min(12, getCategoryCruiseMs(hwHere.roadCategory)))),
         nextRoadName: targetStop.nameEn,
+        highwayCode: hwHere.highwayCode,
+        roadCategory: hwHere.roadCategory,
+        noOvertaking: hwHere.noOvertaking,
+        nextTownName: targetStop.city,
+        nextTownDistanceMeters: Math.round(stopDist),
+        upcomingJunctionName: targetStop.landmark,
         waypoints,
         isWrongWay: false,
         upcomingSignal,
@@ -787,8 +1121,14 @@ class NavigationGraph {
         maneuver: 'straight',
         distanceMeters: Math.round(stopDist),
         totalDistanceMeters: Math.round(stopDist),
-        estimatedArrivalSec: Math.max(5, Math.round(stopDist / 16)),
+        estimatedArrivalSec: Math.max(5, Math.round(stopDist / getCategoryCruiseMs(hwHere.roadCategory))),
         nextRoadName: targetStop.nameEn,
+        highwayCode: hwHere.highwayCode,
+        roadCategory: hwHere.roadCategory,
+        noOvertaking: hwHere.noOvertaking,
+        nextTownName: targetStop.city,
+        nextTownDistanceMeters: Math.round(stopDist),
+        upcomingJunctionName: '',
         waypoints,
         isWrongWay: false,
         upcomingSignal,
@@ -796,18 +1136,19 @@ class NavigationGraph {
       };
     }
 
-    // Binary Min-Heap Dijkstra shortest path from startNode to goalNode (sub-millisecond)
-    const distMap = new Map<string, number>();
+    // Binary Min-Heap A* Search from startNode to goalNode (fast across 600+ km corridors)
+    const gScore = new Map<string, number>();
     const prevMap = new Map<string, { nodeId: string; hint?: ManeuverType }>();
     const visited = new Set<string>();
-    const heap: Array<{ id: string; dist: number }> = [{ id: startNode.id, dist: 0 }];
+    const startH = Math.hypot(goalNode.x - startNode.x, goalNode.z - startNode.z);
+    const heap: Array<{ id: string; g: number; f: number }> = [{ id: startNode.id, g: 0, f: startH }];
 
-    const heapPush = (item: { id: string; dist: number }) => {
+    const heapPush = (item: { id: string; g: number; f: number }) => {
       heap.push(item);
       let idx = heap.length - 1;
       while (idx > 0) {
         const parent = (idx - 1) >> 1;
-        if (heap[parent].dist <= heap[idx].dist) break;
+        if (heap[parent].f <= heap[idx].f) break;
         const tmp = heap[parent];
         heap[parent] = heap[idx];
         heap[idx] = tmp;
@@ -815,7 +1156,7 @@ class NavigationGraph {
       }
     };
 
-    const heapPop = (): { id: string; dist: number } | undefined => {
+    const heapPop = (): { id: string; g: number; f: number } | undefined => {
       if (heap.length === 0) return undefined;
       const top = heap[0];
       const last = heap.pop()!;
@@ -827,8 +1168,8 @@ class NavigationGraph {
           const left = idx * 2 + 1;
           const right = left + 1;
           let smallest = idx;
-          if (left < len && heap[left].dist < heap[smallest].dist) smallest = left;
-          if (right < len && heap[right].dist < heap[smallest].dist) smallest = right;
+          if (left < len && heap[left].f < heap[smallest].f) smallest = left;
+          if (right < len && heap[right].f < heap[smallest].f) smallest = right;
           if (smallest === idx) break;
           const tmp = heap[idx];
           heap[idx] = heap[smallest];
@@ -839,7 +1180,7 @@ class NavigationGraph {
       return top;
     };
 
-    distMap.set(startNode.id, 0);
+    gScore.set(startNode.id, 0);
 
     while (heap.length > 0) {
       const top = heapPop()!;
@@ -854,16 +1195,18 @@ class NavigationGraph {
       for (let e = 0; e < currentNode.edges.length; e++) {
         const edge = currentNode.edges[e];
         if (visited.has(edge.to)) continue;
-        const alt = top.dist + edge.cost;
-        if (alt < (distMap.get(edge.to) ?? Infinity)) {
-          distMap.set(edge.to, alt);
+        const nextNode = this.nodes.get(edge.to);
+        if (!nextNode) continue;
+        const altG = top.g + edge.cost;
+        if (altG < (gScore.get(edge.to) ?? Infinity)) {
+          gScore.set(edge.to, altG);
           prevMap.set(edge.to, { nodeId: currentId, hint: edge.maneuverHint });
-          heapPush({ id: edge.to, dist: alt });
+          const h = Math.hypot(goalNode.x - nextNode.x, goalNode.z - nextNode.z);
+          heapPush({ id: edge.to, g: altG, f: altG + h });
         }
       }
     }
 
-    // Reconstruct path
     const pathIds: string[] = [];
     const hints: Array<ManeuverType | undefined> = [];
     let curr: string | undefined = goalNode.id;
@@ -900,10 +1243,35 @@ class NavigationGraph {
     }
     waypoints.push({ x: targetStop.x, z: targetStop.z });
 
-    // Determine next non-straight maneuver ahead
     let nextManeuver: ManeuverType = 'arrive';
     let maneuverDist = stopDist;
     let nextRoadName = targetStop.nameEn;
+    let nextTownName = targetStop.city;
+    let nextTownDistanceMeters = Math.round(stopDist);
+    let upcomingJunctionName = '';
+    let activeHighwayCode = hwHere.highwayCode;
+
+    let pathAccum = 0;
+    for (let i = 0; i < pathIds.length; i++) {
+      const n = this.nodes.get(pathIds[i]);
+      if (!n) continue;
+      if (i > 0) {
+        const prevN = this.nodes.get(pathIds[i - 1]);
+        if (prevN) pathAccum += Math.hypot(n.x - prevN.x, n.z - prevN.z);
+      } else {
+        pathAccum += Math.hypot(n.x - busX, n.z - busZ);
+      }
+      if (i === 0 && n.highwayCode) {
+        activeHighwayCode = n.highwayCode;
+      }
+      if (n.townName && pathAccum > 80 && nextTownName === targetStop.city) {
+        nextTownName = n.townName;
+        nextTownDistanceMeters = Math.round(pathAccum);
+      }
+      if (!upcomingJunctionName && n.junctionName && pathAccum > 60) {
+        upcomingJunctionName = n.junctionName;
+      }
+    }
 
     for (let i = 0; i < hints.length; i++) {
       const h = hints[i];
@@ -920,16 +1288,28 @@ class NavigationGraph {
     }
 
     let totalPathDist = 0;
+    let weightedEtaSec = 0;
     for (let i = 0; i < waypoints.length - 1; i++) {
-      totalPathDist += Math.hypot(waypoints[i + 1].x - waypoints[i].x, waypoints[i + 1].z - waypoints[i].z);
+      const segLen = Math.hypot(waypoints[i + 1].x - waypoints[i].x, waypoints[i + 1].z - waypoints[i].z);
+      totalPathDist += segLen;
+      if (segLen > 1) {
+        const midInfo = getRoadHighwayInfoAt((waypoints[i].x + waypoints[i + 1].x) * 0.5, (waypoints[i].z + waypoints[i + 1].z) * 0.5);
+        weightedEtaSec += segLen / getCategoryCruiseMs(midInfo.roadCategory);
+      }
     }
 
     return {
       maneuver: nextManeuver,
       distanceMeters: Math.round(maneuverDist),
       totalDistanceMeters: Math.round(totalPathDist),
-      estimatedArrivalSec: Math.max(5, Math.round(totalPathDist / 16.4)),
+      estimatedArrivalSec: Math.max(5, Math.round(weightedEtaSec)),
       nextRoadName,
+      highwayCode: activeHighwayCode,
+      roadCategory: hwHere.roadCategory,
+      noOvertaking: hwHere.noOvertaking,
+      nextTownName,
+      nextTownDistanceMeters,
+      upcomingJunctionName,
       waypoints,
       isWrongWay: false,
       upcomingSignal,
@@ -937,16 +1317,13 @@ class NavigationGraph {
     };
   }
 
-  /**
-   * Generates a complete ETS-style Route Planner breakdown (waypoints, exact distance, ETA, speed limits, left/right/U-turns)
-   * for any user-selected start stop -> optional intermediates -> destination stop.
-   */
   public computeMultiStopPlan(stopSequence: BusStop[]): DetailedRoutePlan {
     if (stopSequence.length === 0) {
       return { totalDistanceMeters: 0, estimatedSeconds: 0, waypoints: [], steps: [] };
     }
     if (stopSequence.length === 1) {
       const only = stopSequence[0];
+      const hwOnly = getRoadHighwayInfoAt(only.x, only.z);
       return {
         totalDistanceMeters: 0,
         estimatedSeconds: 0,
@@ -956,8 +1333,11 @@ class NavigationGraph {
             maneuver: 'arrive',
             instruction: `Explore Tamil Nadu starting from ${only.nameEn}`,
             roadName: only.landmark,
+            highwayCode: hwOnly.highwayCode,
+            roadCategory: hwOnly.roadCategory,
+            noOvertaking: hwOnly.noOvertaking,
             distanceMeters: 0,
-            speedLimitKmh: 60,
+            speedLimitKmh: hwOnly.speedLimitKmh,
           },
         ],
       };
@@ -966,20 +1346,21 @@ class NavigationGraph {
     const allWaypoints: RoadWaypoint[] = [{ x: stopSequence[0].x, z: stopSequence[0].z }];
     const steps: RouteDirectionStep[] = [];
     let totalDistanceMeters = 0;
+    let totalEtaSeconds = 0;
 
     for (let sIdx = 0; sIdx < stopSequence.length - 1; sIdx++) {
       const origin = stopSequence[sIdx];
       const dest = stopSequence[sIdx + 1];
       const seg = this.computeLegDetailed(origin, dest);
       totalDistanceMeters += seg.legDistanceMeters;
+      totalEtaSeconds += seg.legEstimatedSeconds;
       for (let w = 1; w < seg.waypoints.length; w++) {
         allWaypoints.push(seg.waypoints[w]);
       }
       steps.push(...seg.steps);
     }
 
-    // Avg Tamil Nadu intercity bus speed (~60 km/h = 16.6 m/s) + 20s per stop dwell & toll delay
-    const estimatedSeconds = Math.round(totalDistanceMeters / 16.4) + (stopSequence.length - 1) * 20;
+    const estimatedSeconds = Math.round(totalEtaSeconds) + (stopSequence.length - 1) * 20;
 
     return {
       totalDistanceMeters: Math.round(totalDistanceMeters),
@@ -992,7 +1373,7 @@ class NavigationGraph {
   private computeLegDetailed(
     origin: BusStop,
     dest: BusStop
-  ): { legDistanceMeters: number; waypoints: RoadWaypoint[]; steps: RouteDirectionStep[] } {
+  ): { legDistanceMeters: number; legEstimatedSeconds: number; waypoints: RoadWaypoint[]; steps: RouteDirectionStep[] } {
     const advice = this.computeAdvice(origin.x, origin.z, origin.idealHeading, dest, 0);
     const fx = Math.sin(origin.idealHeading);
     const fz = Math.cos(origin.idealHeading);
@@ -1008,18 +1389,6 @@ class NavigationGraph {
     let prevDirZ = fz;
     let accumDist = 0;
 
-    const getRoadNameAt = (px: number, pz: number): string => {
-      const cr = getCurvedRoadAt(px, pz, 14);
-      if (cr) return cr.roadName;
-      for (const vx of ROAD_NETWORK.verticalX) {
-        if (Math.abs(px - vx) < 12) return ROAD_NAMES_VERTICAL[vx] || 'Tamil Nadu State Highway';
-      }
-      for (const hz of ROAD_NETWORK.horizontalZ) {
-        if (Math.abs(pz - hz) < 12) return ROAD_NAMES_HORIZONTAL[hz] || 'Tamil Nadu Cross Hwy';
-      }
-      return dest.nameEn;
-    };
-
     for (let i = 0; i < wps.length - 1; i++) {
       const dx = wps[i + 1].x - wps[i].x;
       const dz = wps[i + 1].z - wps[i].z;
@@ -1031,23 +1400,30 @@ class NavigationGraph {
       const dot = prevDirX * nx + prevDirZ * nz;
       const cross = prevDirX * nz - prevDirZ * nx;
       const onCurved = !!getCurvedRoadAt(wps[i].x, wps[i].z, 12);
-      const zoneLimit = getZoneSpeedLimit(wps[i + 1].x, wps[i + 1].z);
+      const infoCurr = getRoadHighwayInfoAt(wps[i].x, wps[i].z);
+      const infoNext = getRoadHighwayInfoAt(wps[i + 1].x, wps[i + 1].z);
 
       if (dot < -0.55 && !onCurved) {
         if (accumDist > 5) {
           steps.push({
             maneuver: 'straight',
-            instruction: `Drive along ${getRoadNameAt(wps[i].x, wps[i].z)}`,
-            roadName: getRoadNameAt(wps[i].x, wps[i].z),
+            instruction: `Drive along ${infoCurr.roadName}`,
+            roadName: infoCurr.roadName,
+            highwayCode: infoCurr.highwayCode,
+            roadCategory: infoCurr.roadCategory,
+            noOvertaking: infoCurr.noOvertaking,
             distanceMeters: Math.round(accumDist),
-            speedLimitKmh: getZoneSpeedLimit(wps[i].x, wps[i].z),
+            speedLimitKmh: infoCurr.speedLimitKmh,
           });
           accumDist = 0;
         }
         steps.push({
           maneuver: 'uturn',
-          instruction: `Make U-Turn via median bay onto ${getRoadNameAt(wps[i + 1].x, wps[i + 1].z)}`,
-          roadName: getRoadNameAt(wps[i + 1].x, wps[i + 1].z),
+          instruction: `Make U-Turn via median bay onto ${infoNext.roadName}`,
+          roadName: infoNext.roadName,
+          highwayCode: infoNext.highwayCode,
+          roadCategory: infoNext.roadCategory,
+          noOvertaking: infoNext.noOvertaking,
           distanceMeters: Math.round(segLen),
           speedLimitKmh: 30,
         });
@@ -1055,27 +1431,32 @@ class NavigationGraph {
         if (accumDist > 5) {
           steps.push({
             maneuver: 'straight',
-            instruction: `Continue straight along ${getRoadNameAt(wps[i].x, wps[i].z)}`,
-            roadName: getRoadNameAt(wps[i].x, wps[i].z),
+            instruction: `Continue straight along ${infoCurr.roadName}`,
+            roadName: infoCurr.roadName,
+            highwayCode: infoCurr.highwayCode,
+            roadCategory: infoCurr.roadCategory,
+            noOvertaking: infoCurr.noOvertaking,
             distanceMeters: Math.round(accumDist),
-            speedLimitKmh: getZoneSpeedLimit(wps[i].x, wps[i].z),
+            speedLimitKmh: infoCurr.speedLimitKmh,
           });
           accumDist = 0;
         }
         const turn: ManeuverType = cross < 0 ? 'left' : 'right';
-        const roadName = getRoadNameAt(wps[i + 1].x, wps[i + 1].z);
         steps.push({
           maneuver: turn,
-          instruction: onCurved
+          instruction: onCurved || infoNext.noOvertaking
             ? turn === 'left'
-              ? `Swing Left around Ghat Hairpin on ${roadName}`
-              : `Swing Right around Ghat Hairpin on ${roadName}`
+              ? `Swing Left around Ghat Hairpin (No Overtake) on ${infoNext.roadName}`
+              : `Swing Right around Ghat Hairpin (No Overtake) on ${infoNext.roadName}`
             : turn === 'left'
-            ? `Turn Left onto ${roadName}`
-            : `Turn Right onto ${roadName}`,
-          roadName,
+            ? `Turn Left onto ${infoNext.roadName}`
+            : `Turn Right onto ${infoNext.roadName}`,
+          roadName: infoNext.roadName,
+          highwayCode: infoNext.highwayCode,
+          roadCategory: infoNext.roadCategory,
+          noOvertaking: infoNext.noOvertaking,
           distanceMeters: Math.round(segLen),
-          speedLimitKmh: Math.min(45, zoneLimit),
+          speedLimitKmh: Math.min(45, infoNext.speedLimitKmh),
         });
       } else {
         accumDist += segLen;
@@ -1086,24 +1467,32 @@ class NavigationGraph {
     }
 
     if (accumDist > 5) {
+      const destInfo = getRoadHighwayInfoAt(dest.x, dest.z);
       steps.push({
         maneuver: 'straight',
-        instruction: `Stay left & approach ${dest.nameEn}`,
+        instruction: `Stay left on ${destInfo.highwayCode} & approach ${dest.nameEn}`,
         roadName: dest.nameEn,
+        highwayCode: destInfo.highwayCode,
+        roadCategory: destInfo.roadCategory,
+        noOvertaking: destInfo.noOvertaking,
         distanceMeters: Math.round(accumDist),
-        speedLimitKmh: getZoneSpeedLimit(dest.x, dest.z),
+        speedLimitKmh: destInfo.speedLimitKmh,
       });
     }
 
+    const arriveInfo = getRoadHighwayInfoAt(dest.x, dest.z);
     steps.push({
       maneuver: 'arrive',
       instruction: `Pull into Kerb Bus Bay: ${dest.nameEn}`,
       roadName: dest.nameTa,
+      highwayCode: arriveInfo.highwayCode,
+      roadCategory: arriveInfo.roadCategory,
+      noOvertaking: arriveInfo.noOvertaking,
       distanceMeters: Math.round(dest.radius),
       speedLimitKmh: 20,
     });
 
-    return { legDistanceMeters, waypoints: wps, steps };
+    return { legDistanceMeters, legEstimatedSeconds: advice.estimatedArrivalSec, waypoints: wps, steps };
   }
 }
 

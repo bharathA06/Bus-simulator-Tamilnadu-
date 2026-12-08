@@ -242,3 +242,36 @@ test('Pneumatic air compressor only charges when engine is running and synchrome
   assert.ok(physics.state.healthPct < 100, 'Un-clutched shift at speed wears gearbox slightly');
 });
 
+test('Long-distance highway fuel economy yields ~350-450 km range and gradual tyre/brake wear', () => {
+  const physics = new BusPhysics();
+  physics.reset(-14394.8, -9900, 0);
+  physics.toggleIgnition();
+  physics.setSpeedLimiter80(false);
+  physics.state.fuelPct = 100;
+
+  // Cruise 1,200 seconds (20 min) at highway throttle (~75-85 km/h => ~25 km)
+  physics.setInputs(0.55, 0, false);
+  for (let i = 0; i < 2400; i++) {
+    physics.update(0.5, []);
+  }
+  const kmDriven = physics.state.tripKm;
+  const fuelUsedPct = 100 - physics.state.fuelPct;
+  assert.ok(kmDriven > 18, `Expected >= 18 km driven, got ${kmDriven.toFixed(2)} km`);
+  assert.ok(fuelUsedPct > 1.5, `Expected realistic fuel consumption, got ${fuelUsedPct.toFixed(2)}%`);
+  const projectedRangeKm = (kmDriven / fuelUsedPct) * 100;
+  assert.ok(
+    projectedRangeKm >= 260 && projectedRangeKm <= 540,
+    `Projected range ${projectedRangeKm.toFixed(1)} km outside realistic 260-540 km coach range`
+  );
+  assert.ok(physics.condition.tyres < 100 && physics.condition.tyres >= 97, `Expected gradual tyre wear, got ${physics.condition.tyres}`);
+
+  // Sustained downhill braking heats brakes & causes gradual brake pad wear
+  physics.setInputs(0, 0, true);
+  physics.state.brakeTempC = 220;
+  for (let i = 0; i < 120; i++) {
+    physics.state.speedKmh = 60;
+    physics.update(0.5, []);
+  }
+  assert.ok(physics.condition.brakes < 100, `Expected brake wear under heavy heated braking, got ${physics.condition.brakes}`);
+});
+

@@ -22,6 +22,7 @@ import {
   BUS_STOPS,
   CAMERA_MODES,
   CURVED_ROADS,
+  HIGHWAY_CORRIDORS,
   HIGHWAY_FACILITIES,
   ROAD_NETWORK,
   ROUTES,
@@ -31,11 +32,14 @@ import {
   RouteDefinition,
   TimeOfDayId,
   WeatherId,
+  getCorridorSamples,
+  getNearestHighwayCorridor,
   getTerrainHeight,
 } from './constants';
 import { BusPhysics } from './busPhysics';
 import { busAudio } from '../audio/busAudio';
 import { FacilityPrompt, GameTelemetry, ReplayFrame, RuleAlertEvent } from './gameEngine';
+import { getCockpitVariantProfile } from './textures';
 import { checkWrongWay, getSignalState, getZoneSpeedLimit, navigationGraph } from './navigationSystem';
 import { ConvoyPeerTelemetry } from './convoySync';
 
@@ -47,6 +51,9 @@ interface SimpleTrafficVeh {
   dir: 1 | -1;
   lane: 'vertical' | 'horizontal';
   color: string;
+  corridorId?: string;
+  corridorDist?: number;
+  heading?: number;
 }
 
 /**
@@ -62,9 +69,18 @@ export class CanvasEngine {
   private elapsedSec: number = 0;
   private resizeObserver?: ResizeObserver;
   private orientationResizeTimer: number = 0;
+  private pendingTimeouts = new Set<number>();
   private viewW: number = 1280;
   private viewH: number = 720;
   private dpr: number = 1;
+
+  private scheduleTimeout(fn: () => void, delayMs: number) {
+    const id = window.setTimeout(() => {
+      this.pendingTimeouts.delete(id);
+      fn();
+    }, delayMs);
+    this.pendingTimeouts.add(id);
+  }
 
   private physics: BusPhysics;
   private activeRoute: RouteDefinition = ROUTES[0];
@@ -83,6 +99,7 @@ export class CanvasEngine {
   private mistIntensity: number = 0;
   private roadWetness: number = 0;
   private headlightsOn: boolean = false;
+  private parkingLightsOn: boolean = false;
   private highBeam: boolean = false;
   private activeHornId: number = 0;
 
@@ -122,6 +139,10 @@ export class CanvasEngine {
   private radioStationId = 1;
   private seatOffsetY = 0;
   private mirrorWide = false;
+  private mirrorYawOffset = 0;
+  private mirrorPitchOffset = 0;
+  private cabinLightOn = false;
+  private dashBrightness = 0.9;
   private ticketsIssued = 0;
   private announcementText: string | null = null;
   private announcementTimer = 0;
@@ -140,6 +161,8 @@ export class CanvasEngine {
   private controlScheme: ControlScheme = 'both';
   private fareBonusMult: number = 1.0;
   private distanceTraveledMeters: number = 0;
+  private routeLegDistancesMeters: number[] = [];
+  private routeTotalDistanceMeters: number = 1000;
   private collisionCountTrip: number = 0;
   private latestCrashReport: CrashReport | null = null;
 
@@ -156,8 +179,13 @@ export class CanvasEngine {
   private wasStalled: boolean = false;
   private brakeOverheatAlertCooldown: number = 0;
   private isPaused: boolean = true;
+  private damageInspectionActive: boolean = false;
   private keysHeld: Record<string, boolean> = {};
-  private mobileInputsActive = false;
+  private mobileThrottleInput = 0;
+  private mobileSteerInput = 0;
+  private mobileBrakeInput: boolean | number = 0;
+  private mobileClutchInput = false;
+  private mobileHandbrakeInput = false;
   private emaFps = 60;
   private emaFrameMs = 16.6;
   private telemetryEmitAccum = 0;
@@ -227,6 +255,7 @@ export class CanvasEngine {
     const firstStopId = route.stops[0];
     const firstStop = BUS_STOPS.find((s) => s.id === firstStopId) || BUS_STOPS[0];
     this.physics.reset(firstStop.x, firstStop.z, firstStop.idealHeading);
+    this.computeRouteLegDistances(route);
 
     this.initTraffic();
     this.initControls();
@@ -234,11 +263,36 @@ export class CanvasEngine {
     this.startLoop();
   }
 
+  private computeRouteLegDistances(route: RouteDefinition) {
+    this.routeLegDistancesMeters = [];
+    let total = 0;
+    for (let i = 0; i < route.stops.length - 1; i++) {
+      const a = BUS_STOPS.find((s) => s.id === route.stops[i]);
+      const b = BUS_STOPS.find((s) => s.id === route.stops[i + 1]);
+      if (!a || !b) {
+        this.routeLegDistancesMeters.push(0);
+        continue;
+      }
+      const advice = navigationGraph.computeAdvice(a.x, a.z, a.idealHeading, b, 0);
+      const legLen =
+        advice.totalDistanceMeters > 1
+          ? advice.totalDistanceMeters
+          : Math.hypot(b.x - a.x, b.z - a.z);
+      this.routeLegDistancesMeters.push(legLen);
+      total += legLen;
+    }
+    this.routeTotalDistanceMeters = Math.max(1, Math.round(total));
+  }
+
   public setPaused(paused: boolean) {
     this.isPaused = paused;
     if (paused) {
       this.keysHeld = {};
-      this.mobileInputsActive = false;
+      this.mobileThrottleInput = 0;
+      this.mobileSteerInput = 0;
+      this.mobileBrakeInput = 0;
+      this.mobileClutchInput = false;
+      this.mobileHandbrakeInput = false;
       this.physics.setInputs(0, 0, false, undefined, false);
       busAudio.stopHorn();
       busAudio.cancelSpeech();
@@ -253,8 +307,11 @@ export class CanvasEngine {
     this.gameMode = mode;
   }
 
-  public setShowcaseOrbit(_active: boolean) {}
-  public setShowcasePreset(_preset: 'front' | 'rear' | 'left' | 'right' | 'interior') {}
+  public setShowcaseOrbit(_active: boolean, _heroMode: boolean = false) {}
+  public setShowcasePreset(
+    _preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+  ) {}
+  public setShowcaseAtmosphere(_timeOfDay: TimeOfDayId, _weather: WeatherId) {}
 
   public applySettings(settings: GameSettings, applyDefaultCamera: boolean = false) {
     this.speedUnit = settings.speedUnit;
@@ -561,7 +618,48 @@ export class CanvasEngine {
 
   public toggleMirrorView() {
     this.mirrorWide = !this.mirrorWide;
+    busAudio.playSwitchClick();
     this.triggerRuleAlert(this.mirrorWide ? 'WIDE HIGHWAY MIRROR ANGLE' : 'STANDARD MIRROR ANGLE', 0, false);
+  }
+
+  public adjustMirrorAngle(deltaYaw: number, deltaPitch: number) {
+    this.mirrorYawOffset = Math.max(-0.25, Math.min(0.25, Number((this.mirrorYawOffset + deltaYaw).toFixed(2))));
+    this.mirrorPitchOffset = Math.max(-0.18, Math.min(0.18, Number((this.mirrorPitchOffset + deltaPitch).toFixed(2))));
+    busAudio.playSwitchClick();
+  }
+
+  public cycleWiperSpeed() {
+    const spd = this.physics.cycleWiperSpeed();
+    busAudio.playSwitchClick();
+    const labels = ['WIPERS: OFF', 'WIPERS: INTERMITTENT', 'WIPERS: LOW SPEED', 'WIPERS: FAST MONSOON'];
+    this.triggerRuleAlert(labels[spd], 0, false);
+  }
+
+  public toggleSeatbelt() {
+    const fastened = this.physics.toggleSeatbelt();
+    busAudio.playSwitchClick(true);
+    this.triggerRuleAlert(fastened ? 'DRIVER SEATBELT FASTENED' : 'SEATBELT UNBUCKLED', 0, false);
+  }
+
+  public toggleCabinLight() {
+    this.cabinLightOn = !this.cabinLightOn;
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(this.cabinLightOn ? 'CABIN DOME LIGHT ON' : 'CABIN DOME LIGHT OFF', 0, false);
+  }
+
+  public cycleDashBrightness() {
+    this.dashBrightness = this.dashBrightness >= 1.1 ? 0.42 : this.dashBrightness >= 0.8 ? 1.15 : 0.9;
+    busAudio.playSwitchClick();
+  }
+
+  public resetTripMeter() {
+    this.physics.resetTripMeter();
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert('TRIP METER RESET TO 0.0 KM', 0, false);
+  }
+
+  public handleCockpitTap(_clientX: number, _clientY: number): boolean {
+    return false;
   }
 
   public setCondition(healthPct: number, dirtinessPct: number) {
@@ -600,13 +698,18 @@ export class CanvasEngine {
     this.triggerRuleAlert(`MECHANIC REPAIR COMPLETE (-₹${cost})`, 0, false);
   }
 
-  public repairServiceRoadside(serviceId: RepairServiceId): number {
+  public repairServiceRoadside(
+    serviceId: RepairServiceId,
+    trackInTripExpenses: boolean = true
+  ): number {
     const cost = calculateSelectiveRepairCost(this.physics.condition, serviceId);
     if (cost <= 0) {
       this.triggerRuleAlert('SELECTED SYSTEM ALREADY HEALTHY', 0, false);
       return 0;
     }
-    this.fuelSpentTrip += cost;
+    if (trackInTripExpenses) {
+      this.fuelSpentTrip += cost;
+    }
     this.physics.repairService(serviceId);
     this.triggerRuleAlert(`ROADSIDE REPAIR COMPLETE (-₹${cost})`, 0, false);
     return cost;
@@ -722,12 +825,27 @@ export class CanvasEngine {
 
   public toggleHeadlights() {
     this.headlightsOn = !this.headlightsOn;
-    if (!this.headlightsOn) this.highBeam = false;
+    if (this.headlightsOn) {
+      this.parkingLightsOn = true;
+    } else {
+      this.parkingLightsOn = false;
+      this.highBeam = false;
+    }
+  }
+
+  public toggleParkingLights() {
+    this.parkingLightsOn = !this.parkingLightsOn;
+    if (!this.parkingLightsOn && this.headlightsOn) {
+      this.headlightsOn = false;
+      this.highBeam = false;
+    }
+    busAudio.playSwitchClick();
   }
 
   public toggleHighBeam() {
     if (!this.headlightsOn) {
       this.headlightsOn = true;
+      this.parkingLightsOn = true;
       this.highBeam = true;
     } else {
       this.highBeam = !this.highBeam;
@@ -746,13 +864,18 @@ export class CanvasEngine {
 
   public setCameraLookDelta(dxNorm: number, dyNorm: number) {
     this.mirrorPeek = null;
-    this.cameraYawOffset = Math.max(-1.6, Math.min(1.6, this.cameraYawOffset - dxNorm * 1.8));
-    this.cameraPitchOffset = Math.max(-0.5, Math.min(0.5, this.cameraPitchOffset - dyNorm));
+    if (this.cameraMode === 7) {
+      this.cameraYawOffset -= dxNorm * 2.4;
+      this.cameraPitchOffset = Math.max(-0.5, Math.min(0.5, this.cameraPitchOffset - dyNorm));
+    } else {
+      this.cameraYawOffset = Math.max(-1.6, Math.min(1.6, this.cameraYawOffset - dxNorm * 1.8));
+      this.cameraPitchOffset = Math.max(-0.5, Math.min(0.5, this.cameraPitchOffset - dyNorm));
+    }
   }
 
   public resetCameraLook() {
     this.mirrorPeek = null;
-    this.cameraYawOffset = 0;
+    this.cameraYawOffset = this.cameraMode === 7 ? 0.65 : 0;
     this.cameraPitchOffset = 0;
   }
 
@@ -782,11 +905,34 @@ export class CanvasEngine {
     this.activeHornId = livery.hornDefault;
   }
 
+  public setDamageInspectionMode(
+    enabled: boolean,
+    _preset?: 'front' | 'rear' | 'left' | 'right'
+  ) {
+    this.damageInspectionActive = enabled;
+    if (enabled) {
+      this.physics.setInputs(0, 0, true, undefined, false);
+    }
+    this.emitTelemetry(this.physics.state.gear, false, false, 60);
+  }
+
+  public adjustInspectionOrbit(dxNorm: number, _dyNorm: number, _zoomDelta: number = 0) {
+    this.cameraYawOffset = Math.max(-3.14, Math.min(3.14, this.cameraYawOffset - dxNorm * 2.4));
+  }
+
   public setTimeOfDay(id: TimeOfDayId) {
     this.timeOfDay = id;
     this.dayNightProgressTimer = 0;
     const preset = TIME_OF_DAY_PRESETS.find((p) => p.id === id);
-    if (preset?.isNight || this.weather === 'rain' || this.weather === 'fog') this.headlightsOn = true;
+    if (
+      preset?.isNight ||
+      this.weather === 'rain' ||
+      this.weather === 'thunderstorm' ||
+      this.weather === 'fog'
+    ) {
+      this.headlightsOn = true;
+      this.parkingLightsOn = true;
+    }
   }
 
   public setWeather(weather: WeatherId, instant: boolean = true) {
@@ -796,11 +942,31 @@ export class CanvasEngine {
       this.targetWeather = weather;
       this.weatherBlend = 1.0;
       this.weatherHoldTimer = (44 + Math.random() * 24) * this.weatherCycleMult;
-      this.rainIntensity = weather === 'rain' ? 1 : weather === 'cloudy' ? 0.08 : 0;
-      this.mistIntensity = weather === 'fog' ? 1 : weather === 'cloudy' ? 0.28 : weather === 'rain' ? 0.34 : 0;
-      this.roadWetness = weather === 'rain' ? 1 : weather === 'fog' ? 0.06 : weather === 'cloudy' ? 0.08 : 0;
+      this.rainIntensity =
+        weather === 'rain' || weather === 'thunderstorm' ? 1 : weather === 'cloudy' ? 0.08 : 0;
+      this.mistIntensity =
+        weather === 'fog'
+          ? 1
+          : weather === 'thunderstorm'
+            ? 0.44
+            : weather === 'cloudy'
+              ? 0.28
+              : weather === 'rain'
+                ? 0.34
+                : 0;
+      this.roadWetness =
+        weather === 'rain' || weather === 'thunderstorm'
+          ? 1
+          : weather === 'fog'
+            ? 0.06
+            : weather === 'cloudy'
+              ? 0.08
+              : 0;
       this.physics.setWeather(weather);
-      if (weather === 'rain' || weather === 'fog') this.headlightsOn = true;
+      if (weather === 'rain' || weather === 'thunderstorm' || weather === 'fog') {
+        this.headlightsOn = true;
+        this.parkingLightsOn = true;
+      }
     } else {
       this.fromWeather = this.weather;
       this.targetWeather = weather;
@@ -809,7 +975,7 @@ export class CanvasEngine {
   }
 
   public cycleWeather() {
-    const list: WeatherId[] = ['sunny', 'cloudy', 'fog', 'rain'];
+    const list: WeatherId[] = ['sunny', 'cloudy', 'fog', 'rain', 'thunderstorm'];
     const nextIdx = (list.indexOf(this.weather) + 1) % list.length;
     this.setWeather(list[nextIdx], true);
   }
@@ -843,7 +1009,11 @@ export class CanvasEngine {
     this.replayCursor = 0;
     this.replayElapsed = 0;
     this.keysHeld = {};
-    this.mobileInputsActive = false;
+    this.mobileThrottleInput = 0;
+    this.mobileSteerInput = 0;
+    this.mobileBrakeInput = 0;
+    this.mobileClutchInput = false;
+    this.mobileHandbrakeInput = false;
     this.satisfaction = 100;
     this.distanceTraveledMeters = 0;
     this.collisionCountTrip = 0;
@@ -863,6 +1033,7 @@ export class CanvasEngine {
     const firstStopId = route.stops[0];
     const firstStop = BUS_STOPS.find((s) => s.id === firstStopId) || BUS_STOPS[0];
     this.physics.reset(firstStop.x, firstStop.z, firstStop.idealHeading);
+    this.computeRouteLegDistances(route);
   }
 
   public setMobileInput(
@@ -873,8 +1044,11 @@ export class CanvasEngine {
     clutch: boolean = false,
     handbrake?: boolean
   ) {
-    const brakeActive = typeof brake === 'number' ? brake > 0.02 : brake;
-    this.mobileInputsActive = throttle !== 0 || steer !== 0 || brakeActive || clutch || !!handbrake;
+    this.mobileThrottleInput = throttle;
+    this.mobileSteerInput = steer;
+    this.mobileBrakeInput = brake;
+    this.mobileClutchInput = clutch;
+    this.mobileHandbrakeInput = !!handbrake;
     this.physics.setInputs(throttle, steer, brake, undefined, clutch, handbrake);
     if (!this.isPaused) {
       if (this.physics.state.engineRunning) {
@@ -964,7 +1138,7 @@ export class CanvasEngine {
       this.totalEarnings += Math.round(count * rate * this.fareBonusMult);
       busAudio.playTicketPunch();
     }
-    setTimeout(() => busAudio.playFareChime(), 160);
+    this.scheduleTimeout(() => busAudio.playFareChime(), 160);
 
     if (this.currentStopIndex < this.activeRoute.stops.length - 1) {
       this.currentStopIndex++;
@@ -1012,6 +1186,29 @@ export class CanvasEngine {
     this.frameId = requestAnimationFrame(tick);
   }
 
+  private sampleCorridorAtDist(corridorId: string, dist: number) {
+    const samples = getCorridorSamples(corridorId);
+    if (samples.length === 0) return { x: 0, z: 0, tx: 0, tz: 1 };
+    const clamped = Math.max(0, Math.min(samples[samples.length - 1].distFromStart, dist));
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].distFromStart <= clamped) lo = mid;
+      else hi = mid;
+    }
+    const a = samples[lo];
+    const b = samples[hi];
+    const span = Math.max(0.001, b.distFromStart - a.distFromStart);
+    const t = Math.max(0, Math.min(1, (clamped - a.distFromStart) / span));
+    return {
+      x: a.x + (b.x - a.x) * t,
+      z: a.z + (b.z - a.z) * t,
+      tx: a.tx + (b.tx - a.tx) * t,
+      tz: a.tz + (b.tz - a.tz) * t,
+    };
+  }
+
   private emitTelemetry(
     gearStr: string,
     isWrongWay: boolean,
@@ -1028,10 +1225,29 @@ export class CanvasEngine {
         ? Math.round((this.replayCursor / (this.replayFrames.length - 1)) * 100)
         : 0;
 
+    let remainingLegsMeters = 0;
+    for (let i = this.currentStopIndex; i < this.routeLegDistancesMeters.length; i++) {
+      remainingLegsMeters += this.routeLegDistancesMeters[i];
+    }
+    const currentLegRemMeters = Math.max(0, advice.totalDistanceMeters || dist);
+    const routeRemainingMeters = Math.round(currentLegRemMeters + remainingLegsMeters);
+    const routeTotalDist = Math.max(routeRemainingMeters, this.routeTotalDistanceMeters || routeRemainingMeters || 1);
+    const routeProgressPct = Math.max(
+      0,
+      Math.min(100, Math.round((1 - routeRemainingMeters / routeTotalDist) * 100))
+    );
+    const liveCruiseMs =
+      Math.abs(s.speedKmh) > 15
+        ? Math.max(10, Math.min(28, (Math.abs(s.speedKmh) / 3.6) * 0.68 + 17.5 * 0.32))
+        : 17.5;
+    const dynamicEtaSec = Math.max(1, Math.round(routeRemainingMeters / liveCruiseMs));
+
     this.onTelemetryCallback({
       speedKmh: Math.round(Math.abs(s.speedKmh)),
       rpm: Math.round(s.rpm),
       airPressure: Math.round(s.airPressure),
+      airPressurePrimary: Math.round(s.airPressurePrimary),
+      airPressureSecondary: Math.round(s.airPressureSecondary),
       fuelPct: Math.round(s.fuelPct),
       engineTempC: Math.round(s.engineTempC),
       engineRunning: s.engineRunning,
@@ -1047,7 +1263,7 @@ export class CanvasEngine {
       currentStopName: activeStop.nameEn,
       currentStopTamil: activeStop.nameTa,
       passengerGroup: activeStop.passengerGroup,
-      nextStopDistanceMeters: Math.round(dist),
+      nextStopDistanceMeters: Math.round(currentLegRemMeters),
       isAtStop: this.isBusAtActiveStop(),
       canOpenDoors: this.isBusAtActiveStop() && Math.abs(s.speedKmh) <= 3,
       doorsOpen: s.doorOpen,
@@ -1082,12 +1298,14 @@ export class CanvasEngine {
       gripFactor: s.gripFactor,
       isDrifting: s.isDrifting,
       isBraking: s.isBraking,
+      steerAngle: Number(s.steerAngle.toFixed(4)),
       leftIndicator: s.leftIndicator,
       rightIndicator: s.rightIndicator,
       hazardLights: s.hazardLights,
       wipersOn: s.manualWipers,
       cruiseSpeed: s.cruiseControlSpeed,
       headlightsOn: this.headlightsOn,
+      parkingLightsOn: this.parkingLightsOn,
       highBeam: this.highBeam,
       activeHornId: this.activeHornId,
       livery: this.currentLivery,
@@ -1117,7 +1335,7 @@ export class CanvasEngine {
       nearFacilityPrompt: this.nearFacilityPrompt,
       gameMode: this.gameMode,
       speedUnit: this.speedUnit,
-      estimatedArrivalSec: advice.estimatedArrivalSec,
+      estimatedArrivalSec: dynamicEtaSec,
       totalDistanceTraveledM: Math.round(this.distanceTraveledMeters),
       isReplaying: this.isReplaying,
       replayPaused: this.replayPaused,
@@ -1133,6 +1351,26 @@ export class CanvasEngine {
       turboBoostBar: Number(s.turboBoostBar.toFixed(2)),
       mirrorPeek: this.mirrorPeek,
       dayNightCycleSpeed: this.dayNightCycleSpeed,
+      wiperSpeed: s.wiperSpeed,
+      odometerKm: Number(s.odometerKm.toFixed(1)),
+      tripKm: Number(s.tripKm.toFixed(1)),
+      batteryVolts: Number(s.batteryVolts.toFixed(1)),
+      oilPressureBar: Number(s.oilPressureBar.toFixed(1)),
+      absActive: s.absActive,
+      seatbeltOn: s.seatbeltOn,
+      checkEngine: s.checkEngine,
+      cabinLightOn: this.cabinLightOn,
+      dashBrightness: this.dashBrightness,
+      mirrorYawOffset: this.mirrorYawOffset,
+      mirrorPitchOffset: this.mirrorPitchOffset,
+      cockpitVariantLabel: getCockpitVariantProfile(this.currentLivery).label,
+      highwayCode: advice.highwayCode ?? 'TN',
+      nextTownName: advice.nextTownName ?? activeStop.nameEn,
+      nextTownDistanceMeters: advice.nextTownDistanceMeters ?? Math.round(currentLegRemMeters),
+      upcomingJunctionName: advice.upcomingJunctionName ?? advice.nextRoadName,
+      routeTotalDistanceMeters: routeTotalDist,
+      routeRemainingMeters,
+      routeProgressPct,
       boardingProgress: this.isBoardingActive
         ? {
             current: this.boardingDoneCount,
@@ -1147,6 +1385,7 @@ export class CanvasEngine {
       repairCostEstimate: calculateRepairCost(s.healthPct),
       vehicleCondition: this.physics.condition,
       latestCrashReport: this.latestCrashReport,
+      damageInspectionMode: this.damageInspectionActive,
       perfStats: {
         fps: Math.round(this.emaFps),
         frameTimeMs: Number(this.emaFrameMs.toFixed(1)),
@@ -1187,7 +1426,7 @@ export class CanvasEngine {
       return;
     }
 
-    if (this.isPaused) return;
+    if (this.isPaused || this.damageInspectionActive) return;
 
     let throttle = 0;
     let steer = 0;
@@ -1203,15 +1442,27 @@ export class CanvasEngine {
     if ((allowWasd && this.keysHeld['KeyD']) || (allowArrows && this.keysHeld['ArrowRight'])) steer -= 1;
     if (this.keysHeld['Space']) brake = true;
 
+    const effThrottle = Math.abs(this.mobileThrottleInput) > 0.02 ? this.mobileThrottleInput : throttle;
+    const effSteer = Math.abs(this.mobileSteerInput) > 0.01 ? this.mobileSteerInput : steer;
+    const mobileBrakeActive =
+      typeof this.mobileBrakeInput === 'number' ? this.mobileBrakeInput > 0.02 : this.mobileBrakeInput;
+    const effBrake: boolean | number = brake ? true : mobileBrakeActive ? this.mobileBrakeInput : false;
+    const effClutch = clutch || this.mobileClutchInput;
+    const effHandbrake = this.mobileHandbrakeInput ? true : undefined;
+
     if (this.ignitionReminderCooldown > 0) this.ignitionReminderCooldown -= dt;
-    if (throttle > 0 && !this.physics.state.engineRunning && this.ignitionReminderCooldown <= 0) {
+    if (effThrottle > 0 && !this.physics.state.engineRunning && this.ignitionReminderCooldown <= 0) {
       this.ignitionReminderCooldown = 3.0;
       this.triggerRuleAlert('PRESS [I] TO TURN IGNITION KEY & START ENGINE!', 0, false);
     }
 
-    if (!this.mobileInputsActive) {
-      this.physics.setInputs(throttle, steer, brake, this.physics.state.isReverse, clutch);
-    }
+    this.physics.setInputs(effThrottle, effSteer, effBrake, this.physics.state.isReverse, effClutch, effHandbrake);
+    this.physics.setElectricalAccessories({
+      parkingLightsOn: this.parkingLightsOn,
+      headlightsOn: this.headlightsOn,
+      highBeam: this.highBeam,
+      cabinLightOn: this.cabinLightOn,
+    });
 
     const { hitObstacle, collisionApplied, obstacleOutcome } = this.physics.update(dt, []);
     if (hitObstacle && collisionApplied) {
@@ -1227,6 +1478,29 @@ export class CanvasEngine {
       const dz = this.physics.state.z - veh.z;
       const dSq = dx * dx + dz * dz;
       if (dSq > 640 * 640) {
+        const nearCor = getNearestHighwayCorridor(this.physics.state.x, this.physics.state.z, 2600);
+        const insideGrid =
+          this.physics.state.x >= ROAD_NETWORK.gridMinX + 60 &&
+          this.physics.state.x <= ROAD_NETWORK.gridMaxX - 60 &&
+          this.physics.state.z >= ROAD_NETWORK.gridMinZ + 60 &&
+          this.physics.state.z <= ROAD_NETWORK.gridMaxZ - 60;
+        if (nearCor && (!insideGrid || Math.random() < 0.55)) {
+          const samples = getCorridorSamples(nearCor.corridor.id);
+          const totalLen = samples.length > 0 ? samples[samples.length - 1].distFromStart : 1000;
+          const span = (Math.random() < 0.5 ? 1 : -1) * (150 + Math.random() * 280);
+          veh.corridorId = nearCor.corridor.id;
+          veh.corridorDist = Math.max(40, Math.min(totalLen - 40, nearCor.distFromStart + span));
+          const pt = this.sampleCorridorAtDist(veh.corridorId, veh.corridorDist);
+          const lat = veh.corridorDist >= 0 ? (veh.dir === 1 ? -nearCor.corridor.width * 0.25 : nearCor.corridor.width * 0.25) : 0;
+          const lx = pt.tz;
+          const lz = -pt.tx;
+          veh.x = pt.x + lx * lat;
+          veh.z = pt.z + lz * lat;
+          veh.heading = Math.atan2(pt.tx * veh.dir, pt.tz * veh.dir);
+          continue;
+        }
+        veh.corridorId = undefined;
+        veh.heading = undefined;
         const useVert = veh.lane === 'vertical';
         const candidates = useVert ? ROAD_NETWORK.verticalX : ROAD_NETWORK.horizontalZ;
         let bestRoad = candidates[0];
@@ -1241,10 +1515,10 @@ export class CanvasEngine {
         const span = (Math.random() < 0.5 ? 1 : -1) * (150 + Math.random() * 280);
         if (useVert) {
           veh.x = veh.dir === 1 ? bestRoad + 5.2 : bestRoad - 5.2;
-          veh.z = Math.max(ROAD_NETWORK.minZ + 30, Math.min(ROAD_NETWORK.maxZ - 30, this.physics.state.z + span));
+          veh.z = Math.max(ROAD_NETWORK.gridMinZ + 30, Math.min(ROAD_NETWORK.gridMaxZ - 30, this.physics.state.z + span));
         } else {
           veh.z = veh.dir === 1 ? bestRoad - 5.2 : bestRoad + 5.2;
-          veh.x = Math.max(ROAD_NETWORK.minX + 30, Math.min(ROAD_NETWORK.maxX - 30, this.physics.state.x + span));
+          veh.x = Math.max(ROAD_NETWORK.gridMinX + 30, Math.min(ROAD_NETWORK.gridMaxX - 30, this.physics.state.x + span));
         }
         continue;
       }
@@ -1261,12 +1535,27 @@ export class CanvasEngine {
           this.collisionCountTrip += 1;
           this.satisfaction = Math.max(0, this.satisfaction - 8);
           if (outcome.report) this.latestCrashReport = outcome.report;
-          this.triggerRuleAlert('TRAFFIC COLLISION', outcome.report?.fineEstimate ?? TRAFFIC_RULES.collisionFine, true);
+          this.triggerRuleAlert('TRAFFIC COLLISION', outcome.report?.penaltyFine ?? TRAFFIC_RULES.collisionFine, true);
         }
       }
 
       const effSpeed = veh.speed * this.trafficSpeedMult;
-      if (veh.lane === 'vertical') {
+      if (veh.corridorId && veh.corridorDist !== undefined) {
+        const cor = HIGHWAY_CORRIDORS.find((c) => c.id === veh.corridorId);
+        const samples = getCorridorSamples(veh.corridorId);
+        const maxLen = samples.length > 0 ? samples[samples.length - 1].distFromStart : 1000;
+        veh.corridorDist += veh.dir * effSpeed * dt;
+        if (veh.corridorDist < 20 || veh.corridorDist > maxLen - 20) {
+          veh.corridorDist = Math.max(20, Math.min(maxLen - 20, veh.corridorDist));
+          veh.dir = veh.dir === 1 ? -1 : 1;
+        }
+        const pt = this.sampleCorridorAtDist(veh.corridorId, veh.corridorDist);
+        const halfOff = cor ? cor.width * 0.25 : 4.2;
+        const lat = veh.dir === 1 ? -halfOff : halfOff;
+        veh.x = pt.x + pt.tz * lat;
+        veh.z = pt.z - pt.tx * lat;
+        veh.heading = Math.atan2(pt.tx * veh.dir, pt.tz * veh.dir);
+      } else if (veh.lane === 'vertical') {
         veh.z += veh.dir * effSpeed * dt;
       } else {
         veh.x += veh.dir * effSpeed * dt;
@@ -1357,7 +1646,14 @@ export class CanvasEngine {
       this.triggerRuleAlert(`OVERSPEEDING (>${activeZoneLimit} KM/H)`, 25, true);
     }
 
-    if (s.speedKmh > 12 && this.redLightCooldown <= 0) {
+    if (
+      s.speedKmh > 12 &&
+      this.redLightCooldown <= 0 &&
+      s.x >= ROAD_NETWORK.gridMinX &&
+      s.x <= ROAD_NETWORK.gridMaxX &&
+      s.z >= ROAD_NETWORK.gridMinZ &&
+      s.z <= ROAD_NETWORK.gridMaxZ
+    ) {
       const fx = Math.sin(s.heading);
       const fz = Math.cos(s.heading);
       for (const ix of ROAD_NETWORK.verticalX) {
@@ -1437,7 +1733,9 @@ export class CanvasEngine {
               : this.targetWeather === 'cloudy'
               ? Math.random() < 0.6 ? 'rain' : 'fog'
               : this.targetWeather === 'rain'
-              ? 'cloudy'
+              ? Math.random() < 0.4 ? 'thunderstorm' : 'cloudy'
+              : this.targetWeather === 'thunderstorm'
+              ? 'rain'
               : 'sunny';
           this.setWeather(nextW, false);
         }
@@ -1445,9 +1743,9 @@ export class CanvasEngine {
     }
 
     const wVals = (w: WeatherId) => ({
-      rain: w === 'rain' ? 1 : w === 'cloudy' ? 0.08 : 0,
-      mist: w === 'fog' ? 1 : w === 'cloudy' ? 0.28 : w === 'rain' ? 0.34 : 0,
-      wet: w === 'rain' ? 1 : w === 'fog' ? 0.06 : w === 'cloudy' ? 0.08 : 0,
+      rain: w === 'rain' || w === 'thunderstorm' ? 1 : w === 'cloudy' ? 0.08 : 0,
+      mist: w === 'fog' ? 1 : w === 'thunderstorm' ? 0.44 : w === 'cloudy' ? 0.28 : w === 'rain' ? 0.34 : 0,
+      wet: w === 'rain' || w === 'thunderstorm' ? 1 : w === 'fog' ? 0.06 : w === 'cloudy' ? 0.08 : 0,
     });
     const fm = wVals(this.fromWeather);
     const tm = wVals(this.targetWeather);
@@ -1464,11 +1762,12 @@ export class CanvasEngine {
     busAudio.updateSurfaceAcoustics(s.surfaceType, s.speedKmh);
 
     if (this.rainIntensity > 0.55) {
+      const isStorm = this.weather === 'thunderstorm' || this.targetWeather === 'thunderstorm';
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
-        this.lightningTimer = 9 + Math.random() * 8;
-        this.lightningFlashDuration = 0.08;
-        setTimeout(() => busAudio.playThunder(), 250);
+        this.lightningTimer = isStorm ? 4.2 + Math.random() * 4.5 : 9 + Math.random() * 8;
+        this.lightningFlashDuration = isStorm ? 0.1 : 0.08;
+        this.scheduleTimeout(() => busAudio.playThunder(), isStorm ? 150 : 250);
       }
       if (this.lightningFlashDuration > 0) {
         this.lightningFlashDuration -= dt;
@@ -1513,20 +1812,48 @@ export class CanvasEngine {
     const scale = 5.0 * Math.max(0.75, Math.min(1.4, Math.min(width, height) / 420));
     ctx.scale(scale, scale);
 
-    if (this.cameraMode !== 6) {
+    if (this.cameraMode !== 7) {
       ctx.rotate(s.heading - Math.PI + this.cameraYawOffset * 0.45);
     }
     ctx.translate(-s.x, -s.z);
 
-    // Coastal Ocean (60x scale Bay of Bengal / Indian Ocean)
+    // Statewide Coastlines (Bay of Bengal & Indian Ocean)
     ctx.fillStyle = '#0369a1';
-    ctx.fillRect(29400, -45600, 19200, 91200);
-    ctx.fillRect(-45600, 31600, 91200, 19200);
+    ctx.fillRect(295000, -300000, 90000, 700000);
+    ctx.fillRect(-120000, 326000, 520000, 90000);
 
-    // Divided 20m Road Network (5x5 Tamil Nadu Trunk Highways)
+    // Divided 20m Road Network (Inner Kongu Trunk Grid)
     ctx.fillStyle = '#27272a';
-    ROAD_NETWORK.verticalX.forEach((vx) => ctx.fillRect(vx - 10, ROAD_NETWORK.minZ, 20, ROAD_NETWORK.maxZ - ROAD_NETWORK.minZ));
-    ROAD_NETWORK.horizontalZ.forEach((hz) => ctx.fillRect(ROAD_NETWORK.minX, hz - 10, ROAD_NETWORK.maxX - ROAD_NETWORK.minX, 20));
+    ROAD_NETWORK.verticalX.forEach((vx) =>
+      ctx.fillRect(vx - 10, ROAD_NETWORK.gridMinZ, 20, ROAD_NETWORK.gridMaxZ - ROAD_NETWORK.gridMinZ)
+    );
+    ROAD_NETWORK.horizontalZ.forEach((hz) =>
+      ctx.fillRect(ROAD_NETWORK.gridMinX, hz - 10, ROAD_NETWORK.gridMaxX - ROAD_NETWORK.gridMinX, 20)
+    );
+
+    // Statewide Multi-Lane Highway Corridors (NH-44, NH-544, NH-181, NH-83, NH-38, etc.)
+    HIGHWAY_CORRIDORS.forEach((cor) => {
+      const samples = getCorridorSamples(cor.id);
+      if (samples.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = cor.zone === 'hill' ? '#334155' : '#27272a';
+      ctx.lineWidth = cor.width;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(samples[0].x, samples[0].z);
+      for (let i = 1; i < samples.length; i += 2) {
+        ctx.lineTo(samples[i].x, samples[i].z);
+      }
+      ctx.lineTo(samples[samples.length - 1].x, samples[samples.length - 1].z);
+      ctx.stroke();
+      if (cor.divided) {
+        ctx.strokeStyle = '#ca8a04';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
 
     // Curved Mountain Hairpins
     CURVED_ROADS.forEach((seg) => {
@@ -1593,7 +1920,17 @@ export class CanvasEngine {
       const v = this.traffic[i];
       ctx.save();
       ctx.translate(v.x, v.z);
-      ctx.rotate(v.lane === 'vertical' ? (v.dir === 1 ? 0 : Math.PI) : v.dir === 1 ? Math.PI / 2 : -Math.PI / 2);
+      ctx.rotate(
+        v.heading !== undefined
+          ? -v.heading
+          : v.lane === 'vertical'
+            ? v.dir === 1
+              ? 0
+              : Math.PI
+            : v.dir === 1
+              ? Math.PI / 2
+              : -Math.PI / 2
+      );
       ctx.fillStyle = v.type === 'auto' ? '#facc15' : v.color;
       const w = v.type === 'bike' ? 0.8 : v.type === 'bus' ? 2.3 : 1.7;
       const len = v.type === 'bike' ? 1.8 : v.type === 'bus' ? 8.5 : 3.2;
@@ -1633,6 +1970,33 @@ export class CanvasEngine {
     ctx.fillStyle = '#0284c7';
     ctx.fillRect(-1.15, 3.5, 2.3, 1.1);
 
+    if (this.headlightsOn || this.parkingLightsOn) {
+      ctx.fillStyle = this.highBeam ? '#fef9c3' : this.headlightsOn ? '#fde047' : '#f59e0b';
+      ctx.fillRect(-1.05, 4.5, 0.35, 0.22);
+      ctx.fillRect(0.7, 4.5, 0.35, 0.22);
+      if (this.headlightsOn) {
+        const reach = this.highBeam ? 30 : 20;
+        const spread = this.highBeam ? 6.2 : 4.2;
+        ctx.fillStyle = this.highBeam ? 'rgba(254, 240, 138, 0.24)' : 'rgba(254, 240, 138, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(-0.9, 4.7);
+        ctx.lineTo(-spread, 4.7 + reach);
+        ctx.lineTo(spread, 4.7 + reach);
+        ctx.lineTo(0.9, 4.7);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    if (s.isBraking || this.headlightsOn || this.parkingLightsOn) {
+      ctx.fillStyle = s.isBraking ? '#ef4444' : '#991b1b';
+      ctx.fillRect(-1.02, -4.72, 0.36, 0.18);
+      ctx.fillRect(0.66, -4.72, 0.36, 0.18);
+    }
+    if (s.gear === 'R') {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-0.56, -4.72, 0.24, 0.16);
+      ctx.fillRect(0.32, -4.72, 0.24, 0.16);
+    }
     const blink = Math.sin(performance.now() * 0.0085) > 0;
     if ((s.leftIndicator || s.hazardLights) && blink) {
       ctx.fillStyle = '#f59e0b';
@@ -1689,6 +2053,8 @@ export class CanvasEngine {
     if (this.orientationResizeTimer) {
       window.clearTimeout(this.orientationResizeTimer);
     }
+    this.pendingTimeouts.forEach((id) => window.clearTimeout(id));
+    this.pendingTimeouts.clear();
     this.resizeObserver?.disconnect();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);

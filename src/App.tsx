@@ -17,6 +17,7 @@ import {
   ACHIEVEMENTS,
   BUS_SHOP_SPECS,
   BusCustomization,
+  CockpitHudMode,
   CrashReport,
   GameMode,
   GameSettings,
@@ -33,9 +34,18 @@ import {
   createDefaultVehicleCondition,
   getCareerLevel,
   getEffectiveBusCustomization,
+  hasStoredPrimaryProgress,
   loadPlayerProgress,
+  resetHudLayoutOnly,
+  sanitizeLoadedProgress,
   savePlayerProgress,
 } from './game/gameStore';
+import {
+  DEFAULT_HUD_EDITOR_CONFIG,
+  HudEditorConfig,
+  sanitizeHudEditorConfig,
+} from './game/hudLayoutConfig';
+import { loadProgressFromIndexedDB, restoreProgressBackup } from './game/storageManager';
 import { ROAD_NAMES_VERTICAL } from './game/navigationSystem';
 import { ConvoyPeerTelemetry, convoySync } from './game/convoySync';
 import {
@@ -57,6 +67,7 @@ import { ShopScreen } from './components/ShopScreen';
 import { BusDepotScreen } from './components/BusDepotScreen';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { HudEditorScreen } from './components/HudEditorScreen';
 import { GameHUD } from './components/GameHUD';
 import { AccidentReportModal, PauseModal, GameOverModal } from './components/GameModals';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -72,6 +83,7 @@ type ScreenState =
   | 'BUS_DEPOT'
   | 'MULTIPLAYER'
   | 'SETTINGS'
+  | 'HUD_EDITOR'
   | 'PLAYING'
   | 'PAUSED'
   | 'GAMEOVER'
@@ -82,9 +94,12 @@ interface SimulatorEngine {
   setLivery: (l: BusLivery) => void;
   setCustomization: (c: BusCustomization) => void;
   setGameMode: (mode: GameMode) => void;
-  setShowcaseOrbit: (active: boolean) => void;
+  setShowcaseOrbit: (active: boolean, heroMode?: boolean) => void;
   setShowcaseViewMode?: (mode: 'exterior' | 'interior') => void;
-  setShowcasePreset?: (preset: 'front' | 'rear' | 'left' | 'right' | 'interior') => void;
+  setShowcasePreset?: (
+    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+  ) => void;
+  setShowcaseAtmosphere?: (timeOfDay: TimeOfDayId, weather: WeatherId) => void;
   adjustShowcaseOrbit?: (dxNorm: number, dyNorm: number, zoomDelta?: number) => void;
   applySettings: (settings: GameSettings, applyDefaultCamera?: boolean) => void;
   applyUpgrades: (equippedIds: string[]) => void;
@@ -107,11 +122,18 @@ interface SimulatorEngine {
   setRadioStation: (id: number) => void;
   restAtStop: () => void;
   repairBusRoadside: () => void;
-  repairServiceRoadside?: (serviceId: RepairServiceId) => number;
+  repairServiceRoadside?: (serviceId: RepairServiceId, trackInTripExpenses?: boolean) => number;
   washBusRoadside: () => void;
   adjustSeat: (deltaY: number) => void;
   toggleMirrorView: () => void;
+  adjustMirrorAngle?: (deltaYaw: number, deltaPitch: number) => void;
   peekMirrorCamera?: (side: 'left' | 'right' | null) => void;
+  cycleWiperSpeed?: () => void;
+  toggleSeatbelt?: () => void;
+  toggleCabinLight?: () => void;
+  cycleDashBrightness?: () => void;
+  resetTripMeter?: () => void;
+  handleCockpitTap?: (clientX: number, clientY: number) => boolean;
   announceNextStop: () => void;
   startReplay: () => void;
   stopReplay: () => void;
@@ -119,6 +141,7 @@ interface SimulatorEngine {
   setReplaySpeed: (mult: 1 | 2) => void;
   scrubReplay: (pct: number) => void;
   toggleHeadlights: () => void;
+  toggleParkingLights?: () => void;
   toggleHighBeam: () => void;
   toggleLeftIndicator: () => void;
   toggleRightIndicator: () => void;
@@ -129,6 +152,9 @@ interface SimulatorEngine {
   setCameraMode: (m: number) => void;
   setCameraLookDelta: (dxNorm: number, dyNorm: number) => void;
   resetCameraLook: () => void;
+  setDamageInspectionMode?: (enabled: boolean, preset?: 'front' | 'rear' | 'left' | 'right') => void;
+  adjustInspectionOrbit?: (dxNorm: number, dyNorm: number, zoomDelta?: number) => void;
+  selectTerminalBay?: (stopId: string, bayNumber: number) => void;
   setTimeOfDay: (t: TimeOfDayId) => void;
   setWeather: (w: WeatherId) => void;
   cycleWeather: () => void;
@@ -160,6 +186,8 @@ export default function App() {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [is2DMode, setIs2DMode] = useState<boolean>(false);
   const [garageInitialTab, setGarageInitialTab] = useState<GarageTabId>('paint');
+  const [settingsReturnScreen, setSettingsReturnScreen] = useState<'MAIN_MENU' | 'PAUSED'>('MAIN_MENU');
+  const [hudEditorReturnScreen, setHudEditorReturnScreen] = useState<'SETTINGS' | 'PAUSED'>('SETTINGS');
   const [activeAccidentReport, setActiveAccidentReport] = useState<CrashReport | null>(null);
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
@@ -260,6 +288,8 @@ export default function App() {
     speedKmh: 0,
     rpm: 0,
     airPressure: 115,
+    airPressurePrimary: 115,
+    airPressureSecondary: 115,
     fuelPct: 100,
     engineTempC: 84,
     engineRunning: false,
@@ -300,7 +330,8 @@ export default function App() {
     targetWeather: progress.settings.preferredWeather,
     weatherBlend: 1,
     rainIntensity:
-      progress.settings.preferredWeather === 'rain'
+      progress.settings.preferredWeather === 'rain' ||
+      progress.settings.preferredWeather === 'thunderstorm'
         ? 1
         : progress.settings.preferredWeather === 'cloudy'
           ? 0.08
@@ -308,12 +339,18 @@ export default function App() {
     mistIntensity:
       progress.settings.preferredWeather === 'fog'
         ? 1
-        : progress.settings.preferredWeather === 'rain'
-          ? 0.34
-          : progress.settings.preferredWeather === 'cloudy'
-            ? 0.28
-            : 0,
-    roadWetness: progress.settings.preferredWeather === 'rain' ? 1 : 0,
+        : progress.settings.preferredWeather === 'thunderstorm'
+          ? 0.44
+          : progress.settings.preferredWeather === 'rain'
+            ? 0.34
+            : progress.settings.preferredWeather === 'cloudy'
+              ? 0.28
+              : 0,
+    roadWetness:
+      progress.settings.preferredWeather === 'rain' ||
+      progress.settings.preferredWeather === 'thunderstorm'
+        ? 1
+        : 0,
     windshieldOcclusion: 0,
     wiperSweepPhase: 0,
     dynamicWeatherEnabled: progress.settings.dynamicWeatherEnabled ?? true,
@@ -322,12 +359,14 @@ export default function App() {
     gripFactor: 1.0,
     isDrifting: false,
     isBraking: false,
+    steerAngle: 0,
     leftIndicator: false,
     rightIndicator: false,
     hazardLights: false,
     wipersOn: false,
     cruiseSpeed: null,
     headlightsOn: false,
+    parkingLightsOn: false,
     highBeam: false,
     activeHornId: activeLivery.hornDefault,
     livery: activeLivery,
@@ -367,18 +406,63 @@ export default function App() {
     turboBoostBar: 0,
     mirrorPeek: null,
     dayNightCycleSpeed: progress.settings.realism?.dayNightCycleSpeed ?? 'slow',
+    wiperSpeed: 0,
+    odometerKm: 48210.4,
+    tripKm: 0,
+    batteryVolts: 24.4,
+    oilPressureBar: 0,
+    absActive: false,
+    seatbeltOn: false,
+    checkEngine: false,
+    cabinLightOn: false,
+    dashBrightness: 0.9,
+    mirrorYawOffset: 0,
+    mirrorPitchOffset: 0,
+    cockpitVariantLabel: 'TNSTC / Ashok Leyland Classic',
+    highwayCode: 'TN',
+    nextTownName: initialStop.nameEn,
+    nextTownDistanceMeters: 0,
+    upcomingJunctionName: initialStop.nameEn,
+    routeTotalDistanceMeters: 1000,
+    routeRemainingMeters: 1000,
+    routeProgressPct: 0,
     repairCostEstimate: 0,
     vehicleCondition:
       progress.vehicleCondition || createDefaultVehicleCondition(progress.vehicleHealthPct),
     latestCrashReport: null,
+    damageInspectionMode: false,
   });
 
+  const hasUserModifiedProgressRef = useRef(false);
+
   const updateProgress = useCallback((updater: (prev: PlayerProgress) => PlayerProgress) => {
+    hasUserModifiedProgressRef.current = true;
     setProgress((prev) => {
       const next = updater(prev);
       savePlayerProgress(next);
       return next;
     });
+  }, []);
+
+  // Recover career save from IndexedDB / backup mirror if primary localStorage key was evicted
+  useEffect(() => {
+    if (hasStoredPrimaryProgress()) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const fromIdb = await loadProgressFromIndexedDB();
+        const recoveredRaw = fromIdb ?? (await restoreProgressBackup())?.progress ?? null;
+        if (!recoveredRaw || cancelled || hasUserModifiedProgressRef.current) return;
+        const recovered = sanitizeLoadedProgress(recoveredRaw);
+        savePlayerProgress(recovered);
+        setProgress(recovered);
+      } catch {
+        // Ignore IndexedDB unavailability
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleTelemetry = useCallback(
@@ -653,7 +737,8 @@ export default function App() {
     });
   }, [updateProgress]);
 
-  // Track device portrait vs landscape orientation and attempt automatic landscape lock
+  // Track device portrait vs landscape orientation and apply orientation preference
+  const orientationPref = progress.settings.orientationPreference ?? 'auto';
   useEffect(() => {
     const checkOrientation = () => {
       const vw = window.visualViewport?.width ?? window.innerWidth;
@@ -662,10 +747,17 @@ export default function App() {
     };
     const orientationApi = window.screen?.orientation as unknown as {
       lock?: (orientation: string) => Promise<void>;
+      unlock?: () => void;
       addEventListener?: (type: string, cb: () => void) => void;
       removeEventListener?: (type: string, cb: () => void) => void;
     } | undefined;
-    orientationApi?.lock?.('landscape').catch(() => {});
+    if (orientationPref === 'landscape') {
+      orientationApi?.lock?.('landscape').catch(() => {});
+    } else if (orientationPref === 'portrait') {
+      orientationApi?.lock?.('portrait').catch(() => {});
+    } else {
+      orientationApi?.unlock?.();
+    }
     checkOrientation();
     window.addEventListener('resize', checkOrientation);
     window.addEventListener('orientationchange', checkOrientation);
@@ -677,7 +769,7 @@ export default function App() {
       window.visualViewport?.removeEventListener('resize', checkOrientation);
       orientationApi?.removeEventListener?.('change', checkOrientation);
     };
-  }, []);
+  }, [orientationPref]);
 
   // Subscribe to Convoy peer positions
   useEffect(() => {
@@ -703,7 +795,8 @@ export default function App() {
           ROUTES[0].id,
           progress.selectedBusId,
           handleTelemetry,
-          handleRouteFinish
+          handleRouteFinish,
+          progress.settings.advancedGraphics?.antiAliasing ?? true
         );
         setIs2DMode(false);
       } catch (err) {
@@ -802,8 +895,17 @@ export default function App() {
     busAudio.setStandbyPaused(screen !== 'PLAYING');
     if (!engineRef.current) return;
     engineRef.current.setPaused(screen !== 'PLAYING' || activeAccidentReport !== null);
-    engineRef.current.setShowcaseOrbit(screen === 'MAIN_MENU' || screen === 'GARAGE');
-    if (screen !== 'PLAYING' && screen !== 'PAUSED') {
+    engineRef.current.setShowcaseOrbit(
+      screen === 'MAIN_MENU' || screen === 'GARAGE',
+      screen === 'MAIN_MENU'
+    );
+    if (
+      screen !== 'PLAYING' &&
+      screen !== 'PAUSED' &&
+      !(screen === 'SETTINGS' && settingsReturnScreen === 'PAUSED') &&
+      !(screen === 'HUD_EDITOR' && hudEditorReturnScreen === 'PAUSED')
+    ) {
+      engineRef.current.setDamageInspectionMode?.(false);
       engineRef.current.stopReplay();
     }
 
@@ -828,7 +930,7 @@ export default function App() {
         return synced;
       });
     }
-  }, [screen, activeAccidentReport, updateProgress]);
+  }, [screen, activeAccidentReport, settingsReturnScreen, hudEditorReturnScreen, updateProgress]);
 
   // Global Keyboard Navigation (Esc toggles Pause during gameplay or returns from sub-screens)
   useEffect(() => {
@@ -843,13 +945,16 @@ export default function App() {
           }
         } else if (screen === 'PAUSED') {
           setScreen('PLAYING');
+        } else if (screen === 'SETTINGS') {
+          setScreen(settingsReturnScreen);
+        } else if (screen === 'HUD_EDITOR') {
+          setScreen(hudEditorReturnScreen);
         } else if (
           screen === 'MAP_PLANNER' ||
           screen === 'GARAGE' ||
           screen === 'SHOP' ||
           screen === 'BUS_DEPOT' ||
-          screen === 'MULTIPLAYER' ||
-          screen === 'SETTINGS'
+          screen === 'MULTIPLAYER'
         ) {
           setScreen('MAIN_MENU');
         }
@@ -857,7 +962,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [screen, telemetry.isReplaying]);
+  }, [screen, settingsReturnScreen, hudEditorReturnScreen, telemetry.isReplaying]);
 
   const handleToggleMute = () => {
     const nextMute = !isMuted;
@@ -889,6 +994,8 @@ export default function App() {
     const nextTrafficDensity = trafficDensity ?? progress.settings.trafficDensity;
     updateProgress((prev) => ({
       ...prev,
+      lastRouteId: route.id,
+      lastGameMode: effectiveMode,
       settings: {
         ...prev.settings,
         preferredTimeOfDay: timeOfDay,
@@ -927,6 +1034,7 @@ export default function App() {
       lastProcessedCrashIdRef.current = null;
       engineRef.current.setTimeOfDay(timeOfDay);
       engineRef.current.setWeather(weather);
+      engineRef.current.setDamageInspectionMode?.(false);
       engineRef.current.setShowcaseOrbit(false);
       if (engineRef.current.preloadWorldAsync) {
         setIsStreamingRoute(true);
@@ -941,6 +1049,22 @@ export default function App() {
 
     busAudio.startAmbientMusic();
     setScreen('PLAYING');
+  };
+
+  const handleContinueJourney = () => {
+    const resumeRoute = ROUTES.find((r) => r.id === progress.lastRouteId) || ROUTES[0];
+    const resumeMode: GameMode = progress.lastGameMode === 'free' ? 'free' : 'career';
+    void handleLaunchDrive(
+      resumeRoute,
+      progress.settings.preferredTimeOfDay,
+      progress.settings.preferredWeather,
+      progress.settings.trafficDensity,
+      resumeMode
+    );
+  };
+
+  const handleExplicitSave = () => {
+    savePlayerProgress(progress);
   };
 
   const handleSelectBus = (busId: string) => {
@@ -1145,7 +1269,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-neutral-950 font-sans">
+      <main className="fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-[#0b0e14] font-sans">
         {/* Persistent Live 3D / 2D Simulation Viewport */}
         <div
           ref={canvasMountRef}
@@ -1155,38 +1279,56 @@ export default function App() {
         {/* PWA Offline Notice */}
         <OfflineIndicator />
 
-        {/* Fixed Landscape Orientation Guard when device is held vertically */}
-        {isPortrait && (
-          <div className="fixed inset-0 z-[100] bg-neutral-950/96 flex items-center justify-center safe-area-screen p-4 text-white select-none overflow-hidden">
-            <div className="max-w-sm w-full rounded-2xl bg-neutral-900 border border-amber-400/40 p-5 text-center space-y-3.5 shadow-2xl">
+        {/* Optional Landscape Orientation Guard when explicitly locked to Landscape */}
+        {isPortrait && orientationPref === 'landscape' && (
+          <div className="fixed inset-0 z-[100] bg-[#0b0e14]/96 flex items-center justify-center safe-area-screen p-4 text-white select-none overflow-hidden">
+            <div className="max-w-sm w-full rounded-2xl aaa-panel border border-amber-400/40 p-5 text-center space-y-3.5 shadow-2xl">
               <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center mx-auto">
                 <RotateCw className="w-6 h-6 text-amber-400" />
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-black tracking-tight">Rotate Device to Landscape</h2>
-                <p className="text-xs text-neutral-300 mt-1.5 leading-relaxed">
-                  Tamil Nadu Bus Simulator runs on a fixed landscape screen with zero scrolling for full cockpit visibility and touch controls.
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  Landscape lock is enabled in Settings for widescreen cockpit visibility, or switch to Auto for portrait &amp; landscape play.
                 </p>
               </div>
-              <button
-                onClick={handleLockLandscape}
-                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Maximize2 className="w-4 h-4" />
-                Lock Landscape Fullscreen
-              </button>
+              <div className="space-y-2">
+                <button
+                  onClick={handleLockLandscape}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl sim-btn-amber text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                  Lock Landscape Fullscreen
+                </button>
+                <button
+                  onClick={() =>
+                    handleUpdateSettings({
+                      ...progress.settings,
+                      orientationPreference: 'auto',
+                    })
+                  }
+                  className="w-full min-h-[40px] py-2 px-4 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-white text-xs font-bold cursor-pointer"
+                >
+                  Continue in Portrait / Auto
+                </button>
+              </div>
             </div>
           </div>
         )}
 
         {/* Async Chunk Streaming Overlay on Distant Route Launch */}
         {isStreamingRoute && (
-          <div className="fixed inset-0 z-50 bg-neutral-950/94 flex items-center justify-center safe-area-screen p-4 text-white select-none">
-            <div className="px-6 py-4 rounded-2xl bg-neutral-900 border border-emerald-400/40 text-center space-y-1.5 shadow-2xl">
-              <div className="text-xs font-mono uppercase tracking-widest text-emerald-400">
+          <div className="fixed inset-0 z-50 bg-[#101114]/94 flex items-center justify-center safe-area-screen p-4 text-[#F5F3ED] select-none">
+            <div className="px-6 py-5 rounded-2xl aaa-panel border border-[#C8A45B]/40 text-center space-y-2 shadow-2xl max-w-sm w-full">
+              <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#C8A45B]">
                 Streaming Tamil Nadu Corridor Chunks
               </div>
-              <div className="text-sm font-black">Preparing Highway Sector &amp; Traffic...</div>
+              <div className="text-sm font-black text-[#F5F3ED]">
+                {selectedRoute.code} · {selectedRoute.titleEn}
+              </div>
+              <div className="text-xs text-[#A6A6A6]">
+                Preparing Highway Sector &amp; Live AI Traffic...
+              </div>
             </div>
           </div>
         )}
@@ -1216,6 +1358,7 @@ export default function App() {
             isMuted={isMuted}
             onToggleMute={handleToggleMute}
             onSelectMode={handleSelectMode}
+            onContinueJourney={handleContinueJourney}
             onOpenMapPlanner={handleOpenMapPlanner}
             onOpenGarage={() => {
               setGarageInitialTab('paint');
@@ -1224,9 +1367,15 @@ export default function App() {
             onOpenShop={() => setScreen('SHOP')}
             onOpenDepot={() => setScreen('BUS_DEPOT')}
             onOpenMultiplayer={() => setScreen('MULTIPLAYER')}
-            onOpenSettings={() => setScreen('SETTINGS')}
+            onOpenSettings={() => {
+              setSettingsReturnScreen('MAIN_MENU');
+              setScreen('SETTINGS');
+            }}
             onClaimDailyMission={handleClaimDailyMission}
             onClaimDailySweep={handleClaimDailySweep}
+            onChangeAtmosphere={(tod, weather) => {
+              engineRef.current?.setShowcaseAtmosphere?.(tod, weather);
+            }}
             onExitApp={() => setScreen('EXITED')}
           />
         )}
@@ -1295,6 +1444,15 @@ export default function App() {
             onLaunchScheduledRoute={(route, tod, w) => {
               handleLaunchDrive(route, tod, w, undefined, 'career');
             }}
+            onAssignBusRoute={(busId, routeId) => {
+              updateProgress((prev) => ({
+                ...prev,
+                depotAssignments: {
+                  ...(prev.depotAssignments || {}),
+                  [busId]: routeId,
+                },
+              }));
+            }}
             onOpenGarage={() => {
               setGarageInitialTab('workshop');
               setScreen('GARAGE');
@@ -1319,8 +1477,40 @@ export default function App() {
         {screen === 'SETTINGS' && (
           <SettingsScreen
             settings={progress.settings}
+            backLabel={settingsReturnScreen === 'PAUSED' ? 'Pause' : 'Menu'}
             onUpdateSettings={handleUpdateSettings}
-            onBack={() => setScreen('MAIN_MENU')}
+            onOpenHudEditor={() => {
+              setHudEditorReturnScreen('SETTINGS');
+              setScreen('HUD_EDITOR');
+            }}
+            onResetHudLayout={() => updateProgress((prev) => resetHudLayoutOnly(prev))}
+            onBack={() => setScreen(settingsReturnScreen)}
+          />
+        )}
+
+        {/* 9b. Drag-and-Drop HUD Customization Editor */}
+        {screen === 'HUD_EDITOR' && (
+          <HudEditorScreen
+            initialConfig={
+              progress.settings.hudEditor || sanitizeHudEditorConfig(DEFAULT_HUD_EDITOR_CONFIG)
+            }
+            settings={progress.settings}
+            onSave={(nextConfig: HudEditorConfig) => {
+              const sanitized = sanitizeHudEditorConfig(nextConfig);
+              handleUpdateSettings({
+                ...progress.settings,
+                hudEditor: sanitized,
+              });
+              setScreen(hudEditorReturnScreen);
+            }}
+            onCancel={() => setScreen(hudEditorReturnScreen)}
+            onResetHudOnly={() => {
+              const resetState = resetHudLayoutOnly(progress);
+              updateProgress((prev) => resetHudLayoutOnly(prev));
+              return (
+                resetState.settings.hudEditor || sanitizeHudEditorConfig(DEFAULT_HUD_EDITOR_CONFIG)
+              );
+            }}
           />
         )}
 
@@ -1330,7 +1520,24 @@ export default function App() {
             telemetry={telemetry}
             dailyMissionBanner={dailyMissionBanner}
             steeringMode={progress.settings.steeringMode}
+            steeringWheelSize={progress.settings.steeringWheelSize ?? 1.0}
+            steeringWheelOffsetX={progress.settings.steeringWheelOffsetX ?? 0}
+            steeringWheelOffsetY={progress.settings.steeringWheelOffsetY ?? 0}
             hudOpacity={progress.settings.hudOpacity}
+            hudScale={progress.settings.hudScale ?? 1.0}
+            hudLayout={progress.settings.hudLayout ?? 'standard'}
+            hudEditorConfig={progress.settings.hudEditor}
+            cockpitHudMode={progress.settings.cockpitHudMode ?? 'full_cockpit'}
+            onToggleCockpitHudMode={() => {
+              const nextMode: CockpitHudMode =
+                (progress.settings.cockpitHudMode ?? 'full_cockpit') === 'full_cockpit'
+                  ? 'driving_assistance'
+                  : 'full_cockpit';
+              handleUpdateSettings({
+                ...progress.settings,
+                cockpitHudMode: nextMode,
+              });
+            }}
             vibrationEnabled={progress.settings.vibrationEnabled}
             showPerformanceHud={progress.settings.showPerformanceHud ?? false}
             onAirHorn={() => engineRef.current?.playAirHorn()}
@@ -1349,10 +1556,21 @@ export default function App() {
             onRestBreak={() => engineRef.current?.restAtStop()}
             onRepairRoadside={() => engineRef.current?.repairBusRoadside()}
             onWashRoadside={() => engineRef.current?.washBusRoadside()}
-            onInspectBus={() => engineRef.current?.setCameraMode(4)}
+            onInspectBus={() => engineRef.current?.setDamageInspectionMode?.(true, 'front')}
+            onExitInspect={() => engineRef.current?.setDamageInspectionMode?.(false)}
+            onInspectPreset={(preset) => engineRef.current?.setDamageInspectionMode?.(true, preset)}
+            onInspectOrbitDrag={(dx, dy, zoom) => engineRef.current?.adjustInspectionOrbit?.(dx, dy, zoom)}
+            onSelectTerminalBay={(stopId, bay) => engineRef.current?.selectTerminalBay?.(stopId, bay)}
             onAdjustSeat={(deltaY) => engineRef.current?.adjustSeat(deltaY)}
             onToggleMirror={() => engineRef.current?.toggleMirrorView()}
+            onAdjustMirrorAngle={(dy, dp) => engineRef.current?.adjustMirrorAngle?.(dy, dp)}
             onPeekMirror={(side) => engineRef.current?.peekMirrorCamera?.(side)}
+            onCycleWiperSpeed={() => engineRef.current?.cycleWiperSpeed?.()}
+            onToggleSeatbelt={() => engineRef.current?.toggleSeatbelt?.()}
+            onToggleCabinLight={() => engineRef.current?.toggleCabinLight?.()}
+            onCycleDashBrightness={() => engineRef.current?.cycleDashBrightness?.()}
+            onResetTripMeter={() => engineRef.current?.resetTripMeter?.()}
+            onCockpitTap={(x, y) => engineRef.current?.handleCockpitTap?.(x, y) ?? false}
             onAnnounceStop={() => engineRef.current?.announceNextStop()}
             onToggleReplayPause={() => engineRef.current?.toggleReplayPause()}
             onScrubReplay={(pct) => engineRef.current?.scrubReplay(pct)}
@@ -1366,6 +1584,7 @@ export default function App() {
             onSetWeather={(w: WeatherId) => engineRef.current?.setWeather(w)}
             onCycleWeather={() => engineRef.current?.cycleWeather()}
             onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
+            onToggleParkingLights={() => engineRef.current?.toggleParkingLights?.()}
             onToggleHighBeam={() => engineRef.current?.toggleHighBeam()}
             onToggleLeftIndicator={() => engineRef.current?.toggleLeftIndicator()}
             onToggleRightIndicator={() => engineRef.current?.toggleRightIndicator()}
@@ -1399,10 +1618,10 @@ export default function App() {
           onInspectDamage={() => {
             setActiveAccidentReport(null);
             engineRef.current?.clearLatestCrashReport?.();
-            engineRef.current?.setCameraMode(4);
+            engineRef.current?.setDamageInspectionMode?.(true, 'front');
           }}
           onRoadsideQuickFix={() => {
-            const cost = engineRef.current?.repairServiceRoadside?.('quick_repair') ?? 0;
+            const cost = engineRef.current?.repairServiceRoadside?.('quick_repair', false) ?? 0;
             if (cost > 0) {
               updateProgress((prev) => {
                 const curr =
@@ -1455,6 +1674,17 @@ export default function App() {
               trafficSpeed: speed,
             });
           }}
+          cameraMode={telemetry.cameraMode}
+          onSelectCamera={(id: number) => engineRef.current?.setCameraMode(id)}
+          onOpenSettings={() => {
+            setSettingsReturnScreen('PAUSED');
+            setScreen('SETTINGS');
+          }}
+          onOpenHudEditor={() => {
+            setHudEditorReturnScreen('PAUSED');
+            setScreen('HUD_EDITOR');
+          }}
+          onSaveProgress={handleExplicitSave}
         />
 
         {/* 12. Route Completion / Game Over Modal */}
@@ -1482,22 +1712,22 @@ export default function App() {
 
         {/* 13. Exit Standby Confirmation Screen */}
         {screen === 'EXITED' && (
-          <div className="fixed inset-0 z-50 bg-neutral-950/96 flex items-center justify-center safe-area-screen p-4 text-white select-none overflow-hidden">
-            <div className="max-w-md w-full max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl bg-neutral-900 border border-white/15 p-5 lg:p-7 text-center space-y-4 lg:space-y-5 shadow-2xl">
-              <div className="w-12 h-12 lg:w-14 lg:h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center mx-auto">
-                <Power className="w-6 h-6 lg:w-7 lg:h-7 text-amber-400" />
+          <div className="fixed inset-0 z-50 bg-[#101114]/96 flex items-center justify-center safe-area-screen p-4 text-[#F5F3ED] select-none overflow-hidden">
+            <div className="max-w-md w-full max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#C8A45B]/30 p-5 lg:p-7 text-center space-y-4 lg:space-y-5 shadow-2xl">
+              <div className="w-12 h-12 lg:w-14 lg:h-14 rounded-2xl bg-[#C8A45B]/15 border border-[#C8A45B]/40 flex items-center justify-center mx-auto">
+                <Power className="w-6 h-6 lg:w-7 lg:h-7 text-[#C8A45B]" />
               </div>
               <div>
-                <h2 className="text-lg lg:text-xl font-black">Depot Shift Ended</h2>
-                <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                <h2 className="font-heading text-lg lg:text-xl">Depot Shift Ended</h2>
+                <p className="text-xs text-[#A6A6A6] mt-1.5 leading-relaxed">
                   All progress, fleet vehicles, customizations, and earnings for{' '}
-                  <strong className="text-white">{progress.driverName}</strong> have been safely
+                  <strong className="text-[#F5F3ED]">{progress.driverName}</strong> have been safely
                   saved. You may close this tab or resume your Tamil Nadu driving shift below.
                 </p>
               </div>
               <button
                 onClick={() => setScreen('MAIN_MENU')}
-                className="w-full min-h-[44px] py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] py-3 px-5 rounded-xl sim-btn-amber text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
                 Resume Driving Session

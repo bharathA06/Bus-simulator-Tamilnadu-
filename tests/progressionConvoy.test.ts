@@ -57,7 +57,7 @@ test('PlayerProgress load/save clones defaults safely and sanitizes corrupted st
   assert.ok(sanitized.xp >= 0);
   assert.ok(sanitized.settings.masterVolume <= 100);
   assert.ok(sanitized.settings.steeringSensitivity <= 2.0);
-  assert.ok(sanitized.settings.defaultCamera >= 0 && sanitized.settings.defaultCamera <= 6);
+  assert.ok(sanitized.settings.defaultCamera >= 0 && sanitized.settings.defaultCamera <= 7);
 
   // Save and reload roundtrip
   sanitized.money = 3450;

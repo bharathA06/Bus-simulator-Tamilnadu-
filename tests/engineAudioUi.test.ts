@@ -225,6 +225,6 @@ test('Proportional maintenance pricing scales with damage/dirt/fuel and Showroom
   const shopSrc = fs.readFileSync(path.join(rootDir, 'src/components/ShopScreen.tsx'), 'utf8');
   assert.ok(shopSrc.includes('BusCoachArtwork'), 'ShopScreen renders BusCoachArtwork');
   const hudSrc = fs.readFileSync(path.join(rootDir, 'src/components/GameHUD.tsx'), 'utf8');
-  assert.ok(hudSrc.includes('boardingProgress') && hudSrc.includes('rpmStrokeOffset'), 'GameHUD displays progressive boarding and SVG RPM dial');
+  assert.ok(hudSrc.includes('boardingProgress') && (hudSrc.includes('rpmNeedleAngleDeg') || hudSrc.includes('rpmStrokeOffset')), 'GameHUD displays progressive boarding and SVG RPM dial');
 });
 

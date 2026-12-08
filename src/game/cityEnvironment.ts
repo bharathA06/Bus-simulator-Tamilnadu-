@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import {
   BUS_STOPS,
   CURVED_ROADS,
+  HIGHWAY_CORRIDORS,
   HIGHWAY_FACILITIES,
   ROAD_NETWORK,
   TimeOfDayId,
   WeatherId,
+  getCorridorSamples,
+  getDistrictBiomeAt,
   getTerrainHeight,
 } from './constants';
 import {
@@ -17,7 +20,6 @@ import {
   createCommercialShopfront,
   createConstructionZone,
   createInstitutionalBuilding,
-  createMajorBusTerminal,
   createPassengerCharacter,
   createPetrolBunk,
   createPoliceCheckpost,
@@ -25,6 +27,12 @@ import {
   createTeaStall,
   createTollPlaza,
 } from './proceduralModels';
+import {
+  computeTerminalPlacement,
+  createCityTerminalGroup,
+  getCityTerminalSpec,
+  getTerminalBaySlots,
+} from './terminalSystem';
 import {
   BuildingFacadeStyle,
   createAsphaltTextures,
@@ -280,6 +288,17 @@ export function buildCoimbatoreCity(
   colliders: AABBCollider[];
   stopTrackers: StopMeshTracker[];
   getNearbyColliders: (x: number, z: number) => AABBCollider[];
+  checkPedestrianHazard: (
+    busX: number,
+    busZ: number,
+    busHeading: number,
+    speedKmh: number,
+    delta: number
+  ) => { hit: boolean; nearMiss: boolean; x: number; z: number } | null;
+  setGraphicsOptions: (opts: {
+    buildingDetail?: 'low' | 'medium' | 'high';
+    reflectionQuality?: 'off' | 'low' | 'high';
+  }) => void;
   getActiveChunkCount: () => number;
   preloadInitialChunksAsync: (
     busX: number,
@@ -295,6 +314,7 @@ export function buildCoimbatoreCity(
     viewRadius?: number,
     busY?: number
   ) => void;
+  setRenderOrigin: (ox: number, oz: number) => void;
   setAtmosphere: (timeOfDay: TimeOfDayId, weather: WeatherId, isNight: boolean) => void;
   updateWetnessAndMist: (
     roadWetness: number,
@@ -306,6 +326,8 @@ export function buildCoimbatoreCity(
   dispose: () => void;
 } {
   const CHUNK_SIZE = 360;
+  let renderOriginX = 0;
+  let renderOriginZ = 0;
   const loadedChunks = new Map<string, WorldChunk>();
   const activeStopTrackers = new Map<string, StopMeshTracker>();
   const nearbyColliderScratch: AABBCollider[] = [];
@@ -503,6 +525,63 @@ export function buildCoimbatoreCity(
   const guardrailMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65, roughness: 0.4 }));
   const guardrailPostMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.45 }));
 
+  // Pothole patch & storm drainage grate shared materials (instanced at low draw cost)
+  const potholeCanvas = document.createElement('canvas');
+  potholeCanvas.width = 128;
+  potholeCanvas.height = 128;
+  const phCtx = potholeCanvas.getContext('2d')!;
+  phCtx.clearRect(0, 0, 128, 128);
+  const phGrad = phCtx.createRadialGradient(64, 64, 8, 64, 64, 58);
+  phGrad.addColorStop(0, 'rgba(15, 23, 42, 0.88)');
+  phGrad.addColorStop(0.55, 'rgba(30, 41, 59, 0.62)');
+  phGrad.addColorStop(0.85, 'rgba(71, 85, 105, 0.25)');
+  phGrad.addColorStop(1, 'rgba(71, 85, 105, 0)');
+  phCtx.fillStyle = phGrad;
+  phCtx.beginPath();
+  phCtx.arc(64, 64, 58, 0, Math.PI * 2);
+  phCtx.fill();
+  phCtx.strokeStyle = 'rgba(2, 6, 23, 0.75)';
+  phCtx.lineWidth = 2;
+  for (let r = 0; r < 7; r++) {
+    const a = (r / 7) * Math.PI * 2 + 0.3;
+    phCtx.beginPath();
+    phCtx.moveTo(64, 64);
+    phCtx.lineTo(64 + Math.cos(a) * 52, 64 + Math.sin(a) * 52);
+    phCtx.stroke();
+  }
+  const potholeTex = trackSharedTex(new THREE.CanvasTexture(potholeCanvas));
+  const potholeMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      map: potholeTex,
+      transparent: true,
+      roughness: 0.92,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+
+  const grateCanvas = document.createElement('canvas');
+  grateCanvas.width = 64;
+  grateCanvas.height = 64;
+  const grCtx = grateCanvas.getContext('2d')!;
+  grCtx.fillStyle = '#334155';
+  grCtx.fillRect(0, 0, 64, 64);
+  grCtx.fillStyle = '#090d16';
+  for (let gx = 8; gx < 56; gx += 10) {
+    grCtx.fillRect(gx, 8, 5, 48);
+  }
+  const grateTex = trackSharedTex(new THREE.CanvasTexture(grateCanvas));
+  const drainGrateMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      map: grateTex,
+      roughness: 0.7,
+      metalness: 0.5,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+
   // Shared unit & roadside prop geometries
   const unitPlaneGeom = trackSharedGeom(new THREE.PlaneGeometry(1, 1));
   const unitBoxGeom = trackSharedGeom(new THREE.BoxGeometry(1, 1, 1));
@@ -607,7 +686,83 @@ export function buildCoimbatoreCity(
   };
   const speed60Mat = makeSpeedMat('60');
   const speed80Mat = makeSpeedMat('80');
+  const speed100Mat = makeSpeedMat('100');
   const speed45Mat = makeSpeedMat('45');
+
+  // Shared KM milestone & NH shield signage helper cache
+  const nhShieldMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const getNhShieldMaterial = (code: string): THREE.MeshStandardMaterial => {
+    let mat = nhShieldMatCache.get(code);
+    if (!mat) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#065f46';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(10, 10, 236, 76);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, 240, 240);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 42px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('INDIA NH', 128, 62);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 58px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(code, 128, 178);
+      const tex = trackSharedTex(new THREE.CanvasTexture(c));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      mat = trackSharedMat(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          emissive: 0xffffff,
+          emissiveMap: tex,
+          emissiveIntensity: 0.28,
+          roughness: 0.45,
+        })
+      );
+      nhShieldMatCache.set(code, mat);
+    }
+    return mat;
+  };
+  const nhShieldBoardGeom = trackSharedGeom(new THREE.BoxGeometry(2.2, 2.2, 0.1));
+  const kmPostGeom = trackSharedGeom(new THREE.BoxGeometry(0.65, 1.35, 0.26));
+  const kmHeadGeom = trackSharedGeom(new THREE.CylinderGeometry(0.325, 0.325, 0.26, 12, 1, false, 0, Math.PI));
+  const kmStoneMatYellow = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 }));
+  const kmStoneMatWhite = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 }));
+
+  // Shared Coastal Wind Turbine Geometries & Materials (for Tirunelveli-Kanyakumari corridor)
+  const windmillTowerGeom = trackSharedGeom(new THREE.CylinderGeometry(0.55, 1.45, 36, 10));
+  const windmillHubGeom = trackSharedGeom(new THREE.BoxGeometry(1.6, 1.6, 3.6));
+  const windmillBladeGeom = trackSharedGeom(new THREE.BoxGeometry(0.55, 15.5, 0.16));
+  const windmillWhiteMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 }));
+  const rotatingWindTurbines: THREE.Group[] = [];
+
+  // Shared Textile / Industrial Shed Geometry & Material
+  const textileShedGeom = trackSharedGeom(new THREE.BoxGeometry(26, 7.5, 16));
+  const textileRoofGeom = trackSharedGeom(new THREE.CylinderGeometry(8.6, 8.6, 26.2, 10, 1, false, 0, Math.PI));
+  textileRoofGeom.rotateZ(Math.PI / 2);
+  const textileWallMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.85 }));
+  const textileRoofMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.65, metalness: 0.25 }));
+
+  // Precompute bounding boxes for statewide highway corridors so chunk lookups are O(1)
+  const corridorBBoxes = HIGHWAY_CORRIDORS.map((c) => {
+    const samples = getCorridorSamples(c.id);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.z < minZ) minZ = s.z;
+      if (s.z > maxZ) maxZ = s.z;
+    }
+    return { corridor: c, samples, minX, maxX, minZ, maxZ };
+  });
 
   const poleMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.35 }));
   const housingMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 }));
@@ -708,7 +863,7 @@ export function buildCoimbatoreCity(
     curvedRoadSamples.set(cr.id, samples);
   });
 
-  // Static World Blueprint Tables (60x corridor positioning with 1x realistic kerbside offsets)
+  // Static World Blueprint Tables (1:1m Tamil Nadu Statewide Landmarks & Mountains)
   const mountainSpecs = [
     { x: -35800, z: -34800, r: 950, h: 680, far: true },
     { x: -34200, z: -37200, r: 850, h: 590, far: true },
@@ -720,6 +875,14 @@ export function buildCoimbatoreCity(
     { x: -22500, z: -25800, r: 380, h: 250, far: false },
     { x: -34800, z: 21900, r: 390, h: 260, far: false },
     { x: -8100, z: 22500, r: 360, h: 230, far: false },
+    // Extended Nilgiri / Coonoor / Ooty peaks
+    { x: -38000, z: -55000, r: 1200, h: 720, far: true },
+    { x: -46000, z: -69000, r: 1400, h: 820, far: true },
+    { x: -29000, z: -60000, r: 950, h: 580, far: false },
+    // Extended Valparai & Kodaikanal peaks
+    { x: -45000, z: 76000, r: 1100, h: 680, far: true },
+    { x: 65000, z: 98000, r: 1150, h: 690, far: true },
+    { x: 85000, z: 86000, r: 900, h: 540, far: false },
   ];
 
   const gantries = [
@@ -728,6 +891,9 @@ export function buildCoimbatoreCity(
     { x: 28800, z: -22200, title: 'CHENNAI CMBT  ▲  |  RAMESWARAM  ▼', sub: 'சென்னை – ராமேஸ்வரம் நெடுஞ்சாலை', rotY: 0 },
     { x: -16500, z: -15600, title: 'METTUPALAYAM  ⬅  |  OOTY 36-HAIRPIN GHAT ➔', sub: 'நீலகிரி மலைப்பாதை • 40 KM/H MAX', rotY: Math.PI / 2 },
     { x: 14400, z: 13200, title: 'TRICHY  ▲  |  MADURAI MEENAKSHI  ▼', sub: 'மதுரை மாட்டுத்தாவணி • பெரியார் நிலையம்', rotY: 0 },
+    { x: 210000, z: 43200, title: 'NH-83  ▲  THANJAVUR BIG TEMPLE  |  TRICHY  ▼', sub: 'தஞ்சாவூர் – திருச்சி காவிரி டெல்டா நெடுஞ்சாலை', rotY: Math.PI / 2 },
+    { x: -66000, z: -98000, title: 'NH-766  ▲  MUDUMALAI / MYSORE  |  OOTY  ▼', sub: 'கூடலூர் – பந்திப்பூர் வனச்சாலை • NO OVERTAKE', rotY: 0 },
+    { x: -18500, z: 22600, title: 'BYP-544  ▲  EACHANARI / SALEM BYPASS  |  WALAYAR  ▼', sub: 'கோவை எல் & டி வெளிவட்டச் சாலை • 90 KM/H', rotY: Math.PI / 2 },
   ];
 
   const speedSigns = [
@@ -875,18 +1041,7 @@ export function buildCoimbatoreCity(
     { x: 14384, z: 18400, rotY: -Math.PI / 3, head: 'மதுரை மல்லி · MEENAKSHI', sub: 'WELCOME TO TEMPLE CITY MADURAI', bg: '#831843', acc: '#fbcfe8' },
   ];
 
-  const MAJOR_TERMINAL_IDS = new Set([
-    'stop_cbt_gandhipuram',
-    'stop_cbt_ukkadam',
-    'stop_cbt_singanallur',
-    'stop_cbt_mtp',
-    'stop_pollachi',
-    'stop_erode',
-    'stop_salem',
-    'stop_trichy',
-    'stop_madurai_mat',
-    'stop_chennai_cmbt',
-  ]);
+  const terminalDetailGroups: Array<{ group: THREE.Group; wx: number; wz: number }> = [];
 
   const speedBreakerCoords: Array<{ x: number; z: number; rotY: number }> = [
     { x: -14400, z: -9750, rotY: 0 },
@@ -897,8 +1052,13 @@ export function buildCoimbatoreCity(
   ];
 
   const dummy = new THREE.Object3D();
-  const colPlain = new THREE.Color(0xcbd5b1);
-  const colGhat = new THREE.Color(0x6b9e78);
+  const colPlain = new THREE.Color(0xc7b89c);
+  const colTextile = new THREE.Color(0xd4c8a8);
+  const colDelta = new THREE.Color(0x82b366);
+  const colGhat = new THREE.Color(0x4c9150);
+  const colTea = new THREE.Color(0x3a7d44);
+  const colCoconut = new THREE.Color(0x6ca358);
+  const colTemple = new THREE.Color(0xd6bf99);
   const colCoast = new THREE.Color(0xe7d8b1);
   const colTemp = new THREE.Color();
   const dryRoadColor = new THREE.Color(0xffffff);
@@ -916,7 +1076,7 @@ export function buildCoimbatoreCity(
     const centerZ = minZ + CHUNK_SIZE * 0.5;
 
     const group = new THREE.Group();
-    group.position.set(centerX, 0, centerZ);
+    group.position.set(centerX - renderOriginX, 0, centerZ - renderOriginZ);
 
     const chunkColliders: AABBCollider[] = [];
     const chunkSignals: TrafficSignalUnit[] = [];
@@ -962,7 +1122,7 @@ export function buildCoimbatoreCity(
       group.add(im);
     };
 
-    // A. Displaced Biome Terrain Tile (18x18 segments = seamless chunk borders)
+    // A. Displaced Multi-Biome Terrain Tile (18x18 segments = seamless chunk borders)
     const terrainGeom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 18, 18);
     ownedGeometries.push(terrainGeom);
     const tPos = terrainGeom.attributes.position as THREE.BufferAttribute;
@@ -973,9 +1133,26 @@ export function buildCoimbatoreCity(
       const h = getTerrainHeight(wx, wz);
       tPos.setZ(i, h - 0.08);
 
-      const hillBlend = Math.min(1, h / 65.0);
-      const coastBlend = Math.max(0, Math.min(1, Math.max((wx - 25800) / 10200, (wz - 28200) / 10200)));
-      colTemp.copy(colPlain).lerp(colGhat, hillBlend).lerp(colCoast, coastBlend * 0.72);
+      const biome = getDistrictBiomeAt(wx, wz);
+      const baseBiomeCol =
+        biome === 'tea_estates'
+          ? colTea
+          : biome === 'forest_ghat'
+            ? colGhat
+            : biome === 'farmland_delta'
+              ? colDelta
+              : biome === 'coconut_grove'
+                ? colCoconut
+                : biome === 'textile_kongu'
+                  ? colTextile
+                  : biome === 'temple_commercial'
+                    ? colTemple
+                    : biome === 'coastal_windmills'
+                      ? colCoast
+                      : colPlain;
+
+      const hillBlend = Math.min(1, h / 72.0);
+      colTemp.copy(baseBiomeCol).lerp(colGhat, hillBlend * 0.55);
       colors[i * 3 + 0] = colTemp.r;
       colors[i * 3 + 1] = colTemp.g;
       colors[i * 3 + 2] = colTemp.b;
@@ -987,24 +1164,26 @@ export function buildCoimbatoreCity(
     terrainMesh.receiveShadow = true;
     group.add(terrainMesh);
 
-    // B. Coastal Bay of Bengal / Indian Ocean / Pamban & Cauvery Water Planes
-    if (maxX > 29400 || maxZ > 31600) {
+    // B. Coastal Bay of Bengal / Indian Ocean / Pamban Strait & Cauvery River Planes
+    const isOceanZone =
+      maxX > 322000 || // Chennai Bay of Bengal coast
+      maxZ > 368200 || // Kanyakumari Indian Ocean tip
+      (maxX > 224000 && minX < 258000 && maxZ > 152000 && minZ < 178000); // Pamban Strait / Rameswaram Island
+    const isRiverCrossing =
+      (maxX > 240000 && minX < 248000 && maxZ > 43000 && minZ < 48000) || // Thanjavur Vennar Cauvery Bridge
+      (maxX > -58000 && minX < -52000 && maxZ > -172000 && minZ < -166000) || // Nanjangud Kabini River Bridge
+      (maxX > 205000 && minX < 211000 && maxZ > 12000 && minZ < 16500) || // Cauvery Grand Viaduct near Trichy
+      (maxX > 138000 && minX < 144000 && maxZ > 12000 && minZ < 16000) || // Cauvery Velur Bridge
+      (maxX > 92000 && minX < 100000 && maxZ > -36000 && minZ < -30000) || // Erode Cauvery Bhavani
+      (maxX > -4000 && minX < 18000 && maxZ > 2200 && minZ < 2900); // Inner Noyyal/Cauvery channel
+
+    if (isOceanZone || isRiverCrossing) {
       const waterGeom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
       ownedGeometries.push(waterGeom);
       const waterMesh = new THREE.Mesh(waterGeom, waterMat);
       waterMesh.rotation.x = -Math.PI / 2;
-      waterMesh.position.set(0, -0.04, 0);
+      waterMesh.position.set(0, isOceanZone ? -0.04 : -0.02, 0);
       group.add(waterMesh);
-    } else if (
-      (maxX > 27600 && minX < 31200 && maxZ > 7200 && minZ < 8400) ||
-      (maxX > -4000 && minX < 18000 && maxZ > 2200 && minZ < 2900)
-    ) {
-      const channelGeom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
-      ownedGeometries.push(channelGeom);
-      const channelMesh = new THREE.Mesh(channelGeom, waterMat);
-      channelMesh.rotation.x = -Math.PI / 2;
-      channelMesh.position.set(0, -0.02, 0);
-      group.add(channelMesh);
     }
 
     // C. Mountain Ridges overlapping this chunk
@@ -1021,6 +1200,7 @@ export function buildCoimbatoreCity(
     }
 
     const dashMatrices: THREE.Matrix4[] = [];
+    const yellowLineMatrices: THREE.Matrix4[] = [];
     const curbMatrices: THREE.Matrix4[] = [];
     const sidewalkMatrices: THREE.Matrix4[] = [];
     const medianMatrices: THREE.Matrix4[] = [];
@@ -1033,6 +1213,10 @@ export function buildCoimbatoreCity(
     const lampPoolMatrices: THREE.Matrix4[] = [];
     const ebPoleMatrices: THREE.Matrix4[] = [];
     const ebCrossMatrices: THREE.Matrix4[] = [];
+    const potholeMatrices: THREE.Matrix4[] = [];
+    const drainGrateMatrices: THREE.Matrix4[] = [];
+    const ghatPostMatrices: THREE.Matrix4[] = [];
+    const ghatRailMatrices: THREE.Matrix4[] = [];
     const treeTrunkMatrices: THREE.Matrix4[] = [];
     const treeGreenMatrices: THREE.Matrix4[] = [];
     const treeFlameMatrices: THREE.Matrix4[] = [];
@@ -1051,11 +1235,11 @@ export function buildCoimbatoreCity(
 
     const populateRoadFurniture = (centerAxisCoord: number, isVertical: boolean) => {
       const startAlong = Math.max(
-        isVertical ? ROAD_NETWORK.minZ : ROAD_NETWORK.minX,
+        isVertical ? ROAD_NETWORK.gridMinZ : ROAD_NETWORK.gridMinX,
         isVertical ? minZ : minX
       );
       const endAlong = Math.min(
-        isVertical ? ROAD_NETWORK.maxZ : ROAD_NETWORK.maxX,
+        isVertical ? ROAD_NETWORK.gridMaxZ : ROAD_NETWORK.gridMaxX,
         isVertical ? maxZ : maxX
       );
       if (endAlong <= startAlong) return;
@@ -1157,6 +1341,45 @@ export function buildCoimbatoreCity(
           );
         }
 
+        // Deterministic asphalt pothole patches & roadside storm drainage grates (low instanced draw cost)
+        const cellHash = Math.abs((Math.round(pos) * 31 + Math.round(centerAxisCoord) * 17) | 0);
+        if (cellHash % 7 === 0) {
+          const lateralJitter = ((cellHash % 5) - 2) * 2.2;
+          pushLocalBoxMatrix(
+            potholeMatrices,
+            isVertical ? centerAxisCoord + lateralJitter : pos,
+            gy + 0.037,
+            isVertical ? pos : centerAxisCoord + lateralJitter,
+            2.1,
+            1.7,
+            1,
+            -Math.PI / 2,
+            (cellHash % 4) * 0.8
+          );
+        }
+        if (cellHash % 4 === 0) {
+          pushLocalBoxMatrix(
+            drainGrateMatrices,
+            isVertical ? centerAxisCoord - halfRoad + 0.45 : pos,
+            gy + 0.038,
+            isVertical ? pos : centerAxisCoord - halfRoad + 0.45,
+            isVertical ? 0.65 : 1.15,
+            isVertical ? 1.15 : 0.65,
+            1,
+            -Math.PI / 2
+          );
+          pushLocalBoxMatrix(
+            drainGrateMatrices,
+            isVertical ? centerAxisCoord + halfRoad - 0.45 : pos,
+            gy + 0.038,
+            isVertical ? pos : centerAxisCoord + halfRoad - 0.45,
+            isVertical ? 0.65 : 1.15,
+            isVertical ? 1.15 : 0.65,
+            1,
+            -Math.PI / 2
+          );
+        }
+
         if (!isMedianGap(checkX, checkZ)) {
           const nearToll = HIGHWAY_FACILITIES.some(
             (f) => f.type === 'toll' && Math.abs(checkX - f.x) < 12 && Math.abs(checkZ - f.z) < 12
@@ -1236,15 +1459,505 @@ export function buildCoimbatoreCity(
       }
     };
 
-    // D. Trunk Highways overlapping this chunk
-    for (const vx of ROAD_NETWORK.verticalX) {
-      if (vx >= minX - 15 && vx <= maxX + 15) {
-        populateRoadFurniture(vx, true);
+    // D. Inner Kongu Trunk Grid Highways overlapping this chunk (bounded to inner Coimbatore hub)
+    if (maxZ >= ROAD_NETWORK.gridMinZ && minZ <= ROAD_NETWORK.gridMaxZ) {
+      for (const vx of ROAD_NETWORK.verticalX) {
+        if (vx >= minX - 15 && vx <= maxX + 15) {
+          populateRoadFurniture(vx, true);
+        }
       }
     }
-    for (const hz of ROAD_NETWORK.horizontalZ) {
-      if (hz >= minZ - 15 && hz <= maxZ + 15) {
-        populateRoadFurniture(hz, false);
+    if (maxX >= ROAD_NETWORK.gridMinX && minX <= ROAD_NETWORK.gridMaxX) {
+      for (const hz of ROAD_NETWORK.horizontalZ) {
+        if (hz >= minZ - 15 && hz <= maxZ + 15) {
+          populateRoadFurniture(hz, false);
+        }
+      }
+    }
+
+    // D2. Statewide Intercity Highway Corridors (NH-544, NH-44, NH-45, NH-181, NH-83, NH-381, SH-21)
+    for (let cbIdx = 0; cbIdx < corridorBBoxes.length; cbIdx++) {
+      const cb = corridorBBoxes[cbIdx];
+      const corr = cb.corridor;
+      const halfW = corr.width * 0.5;
+      const hitPad = halfW + 45;
+      if (
+        cb.maxX < minX - hitPad ||
+        cb.minX > maxX + hitPad ||
+        cb.maxZ < minZ - hitPad ||
+        cb.minZ > maxZ + hitPad
+      ) {
+        continue;
+      }
+
+      const samples = cb.samples;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let vCursor = 0;
+
+      for (let i = 0; i < samples.length - 1; i++) {
+        const s0 = samples[i];
+        const s1 = samples[i + 1];
+        const segMinX = Math.min(s0.x, s1.x) - hitPad;
+        const segMaxX = Math.max(s0.x, s1.x) + hitPad;
+        const segMinZ = Math.min(s0.z, s1.z) - hitPad;
+        const segMaxZ = Math.max(s0.z, s1.z) + hitPad;
+        if (segMaxX < minX || segMinX > maxX || segMaxZ < minZ || segMinZ > maxZ) {
+          continue;
+        }
+
+        const segLen = Math.hypot(s1.x - s0.x, s1.z - s0.z);
+        if (segLen < 0.5) continue;
+        const subSteps = Math.max(1, Math.ceil(segLen / 36));
+        let prevBase = -1;
+
+        for (let st = 0; st <= subSteps; st++) {
+          const t = st / subSteps;
+          const mx = s0.x + (s1.x - s0.x) * t;
+          const mz = s0.z + (s1.z - s0.z) * t;
+          const flyY = s0.flyoverY + (s1.flyoverY - s0.flyoverY) * t;
+          const tx = (s1.x - s0.x) / segLen;
+          const tz = (s1.z - s0.z) / segLen;
+          // LHT kerb vector (right-hand side facing direction of travel is (tz, -tx))
+          const rxDir = tz;
+          const rzDir = -tx;
+          const lx = mx - rxDir * halfW;
+          const lz = mz - rzDir * halfW;
+          const rx = mx + rxDir * halfW;
+          const rz = mz + rzDir * halfW;
+
+          const baseCenterY = getTerrainHeight(mx, mz);
+          const ly = flyY > 0.2 ? baseCenterY + 0.032 : getTerrainHeight(lx, lz) + 0.032;
+          const ry = flyY > 0.2 ? baseCenterY + 0.032 : getTerrainHeight(rx, rz) + 0.032;
+          const my = baseCenterY + 0.036;
+          const distNow = s0.distFromStart + segLen * t;
+          const yaw = Math.atan2(tx, tz);
+
+          positions.push(lx - centerX, ly, lz - centerZ, rx - centerX, ry, rz - centerZ);
+          uvs.push(0, distNow / 14, 1, distNow / 14);
+          const curBase = vCursor;
+          vCursor += 2;
+
+          if (prevBase >= 0) {
+            indices.push(prevBase, curBase, prevBase + 1, prevBase + 1, curBase, curBase + 1);
+          }
+          prevBase = curBase;
+
+          // Furniture placement only inside this chunk's bounds and once per sub-step
+          if (st < subSteps && mx >= minX && mx < maxX && mz >= minZ && mz < maxZ) {
+            const nearHub =
+              (mx >= ROAD_NETWORK.gridMinX &&
+                mx <= ROAD_NETWORK.gridMaxX &&
+                mz >= ROAD_NETWORK.gridMinZ &&
+                mz <= ROAD_NETWORK.gridMaxZ &&
+                (ROAD_NETWORK.verticalX.some((vx) => Math.abs(mx - vx) < 22) &&
+                  ROAD_NETWORK.horizontalZ.some((hz) => Math.abs(mz - hz) < 22)));
+            if (!nearHub) {
+              // Road-category lane markings: double solid yellow for Ghat no-overtaking, dashed lanes elsewhere, plus shoulder edge lines on expressways/bypasses
+              const isNoOvertakeGhat = corr.roadCategory === 'ghat_mountain' || corr.noOvertaking || corr.zone === 'hill';
+              if (isNoOvertakeGhat) {
+                const segStepLen = Math.min(24, (segLen / subSteps) * 0.96);
+                for (const yOff of [-0.24, 0.24]) {
+                  pushLocalBoxMatrix(
+                    yellowLineMatrices,
+                    mx + rxDir * yOff,
+                    my + 0.012,
+                    mz + rzDir * yOff,
+                    0.18,
+                    segStepLen,
+                    1,
+                    -Math.PI / 2,
+                    -yaw
+                  );
+                  // Rural Village Houses & Roadside Tea Stalls along Village/Rural Roads
+                if (corr.roadCategory === 'village' && i % 5 === 0 && st === 1) {
+                  const side = i % 10 === 0 ? 1 : -1;
+                  const vx = mx + rxDir * side * (halfW + 16);
+                  const vz = mz + rzDir * side * (halfW + 16);
+                  const vgy = getTerrainHeight(vx, vz);
+                  const vHouse = createInstitutionalBuilding('village_house', 'KONGU VILLAGE', 'கிராம இல்லம்');
+                  vHouse.position.set(vx - centerX, vgy, vz - centerZ);
+                  vHouse.rotation.y = yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+                  group.add(vHouse);
+                  chunkColliders.push({
+                    minX: vx - 5.5,
+                    maxX: vx + 5.5,
+                    minZ: vz - 5.5,
+                    maxZ: vz + 5.5,
+                    kind: 'building',
+                  });
+
+                  const stallX = mx - rxDir * side * (halfW + 7.5);
+                  const stallZ = mz - rzDir * side * (halfW + 7.5);
+                  const stall = createTeaStall();
+                  stall.position.set(stallX - centerX, getTerrainHeight(stallX, stallZ), stallZ - centerZ);
+                  stall.rotation.y = yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+                  group.add(stall);
+                }
+              }
+              } else {
+                const dashOffsets =
+                  corr.lanes === 6
+                    ? [-8.2, -4.1, 4.1, 8.2]
+                    : corr.lanes === 4
+                      ? [-4.8, 4.8]
+                      : [0];
+                for (let dIdx = 0; dIdx < dashOffsets.length; dIdx++) {
+                  const lo = dashOffsets[dIdx];
+                  pushLocalBoxMatrix(
+                    dashMatrices,
+                    mx + rxDir * lo,
+                    my + 0.01,
+                    mz + rzDir * lo,
+                    0.22,
+                    Math.min(12, segLen / subSteps * 0.48),
+                    1,
+                    -Math.PI / 2,
+                    -yaw
+                  );
+                }
+                if (corr.roadCategory === 'nh_expressway' || corr.roadCategory === 'bypass') {
+                  const edgeStepLen = Math.min(24, (segLen / subSteps) * 0.96);
+                  for (const eSide of [-1, 1]) {
+                    const eo = eSide * (halfW - 0.55);
+                    pushLocalBoxMatrix(
+                      yellowLineMatrices,
+                      mx + rxDir * eo,
+                      my + 0.011,
+                      mz + rzDir * eo,
+                      0.18,
+                      edgeStepLen,
+                      1,
+                      -Math.PI / 2,
+                      -yaw
+                    );
+                  }
+                }
+              }
+
+              // Divided NH median barriers & shrubs (skip near roundabouts or toll plazas)
+              const nearRoundabout = corr.points.some(
+                (pt) => pt.isRoundabout && Math.hypot(mx - pt.x, mz - pt.z) < (pt.roundaboutRadius ?? 32) + 18
+              );
+              const nearToll = HIGHWAY_FACILITIES.some(
+                (f) => f.type === 'toll' && Math.hypot(mx - f.x, mz - f.z) < 26
+              );
+
+              if (corr.divided && flyY < 0.8 && !nearRoundabout && !nearToll) {
+                pushLocalBoxMatrix(
+                  medianMatrices,
+                  mx,
+                  my + 0.14,
+                  mz,
+                  1.05,
+                  0.28,
+                  Math.min(28, segLen / subSteps),
+                  0,
+                  yaw
+                );
+                if (st % 2 === 0) {
+                  pushLocalBoxMatrix(shrubMatrices, mx, my + 0.45, mz, 0.95, 0.72, 0.95);
+                } else {
+                  pushLocalBoxMatrix(bollardMatrices, mx, my + 0.48, mz, 1, 1, 1);
+                }
+                // Compact barrier collider aligned with corridor centerline
+                chunkColliders.push({
+                  minX: mx - 0.55,
+                  maxX: mx + 0.55,
+                  minZ: mz - 0.55,
+                  maxZ: mz + 0.55,
+                  kind: 'barrier',
+                });
+              }
+
+              // Guardrails & flyover viaduct piers
+              if (corr.zone === 'hill' || flyY > 0.8) {
+                for (const side of [-1, 1]) {
+                  const gx = mx + rxDir * side * (halfW - 0.3);
+                  const gz = mz + rzDir * side * (halfW - 0.3);
+                  const gy = flyY > 0.2 ? baseCenterY : getTerrainHeight(gx, gz);
+                  pushLocalBoxMatrix(ghatPostMatrices, gx, gy + 0.36, gz, 0.18, 0.72, 0.18);
+                  pushLocalBoxMatrix(ghatRailMatrices, gx, gy + 0.58, gz, 0.14, 0.24, Math.min(18, segLen / subSteps), 0, yaw);
+                }
+              }
+              if (flyY > 1.4 && st % 2 === 0) {
+                const pierH = flyY + 2.5;
+                const pG = new THREE.CylinderGeometry(0.85, 1.05, pierH, 8);
+                ownedGeometries.push(pG);
+                const pier = new THREE.Mesh(pG, bridgeConcreteMat);
+                pier.position.set(mx - centerX, baseCenterY - pierH * 0.5, mz - centerZ);
+                group.add(pier);
+              }
+
+              // Highway Streetlights every ~72m on 4/6-lane NH corridors
+              if (corr.lanes >= 4 && st % 2 === 0) {
+                const lxPos = mx + rxDir * (halfW + 1.4);
+                const lzPos = mz + rzDir * (halfW + 1.4);
+                const lgy = flyY > 0.2 ? baseCenterY : getTerrainHeight(lxPos, lzPos);
+                pushLocalBoxMatrix(lampPoleMatrices, lxPos, lgy + 3.2, lzPos, 1, 1, 1);
+                pushLocalBoxMatrix(lampArmMatrices, lxPos - rxDir * 1.1, lgy + 6.3, lzPos - rzDir * 1.1, 1, 1, 1, 0, yaw - Math.PI / 2);
+                pushLocalBoxMatrix(lampHeadMatrices, lxPos - rxDir * 2.0, lgy + 6.22, lzPos - rzDir * 2.0, 1, 1, 1, 0, yaw);
+                pushLocalBoxMatrix(lampPoolMatrices, lxPos - rxDir * 2.6, lgy + 0.05, lzPos - rzDir * 2.6, 1, 1, 1, -Math.PI / 2);
+              }
+
+              // Roadside Avenue Trees, Palms, or Windmills by Biome
+              if (st % 2 === 1 && flyY < 0.8) {
+                const txPos = mx - rxDir * (halfW + 4.8);
+                const tzPos = mz - rzDir * (halfW + 4.8);
+                const tgy = getTerrainHeight(txPos, tzPos);
+                pushLocalBoxMatrix(treeTrunkMatrices, txPos, tgy + 2.4, tzPos, 0.9, 1.0, 0.9);
+                if (corr.biome === 'coconut_grove' || corr.biome === 'farmland_delta') {
+                  pushLocalBoxMatrix(palmCrownMatrices, txPos, tgy + 5.1, tzPos, 1.2, 1.15, 1.2);
+                } else if (st % 3 === 0) {
+                  pushLocalBoxMatrix(treeFlameMatrices, txPos, tgy + 5.2, tzPos, 1.25, 0.8, 1.25);
+                } else {
+                  pushLocalBoxMatrix(treeGreenMatrices, txPos, tgy + 5.1, tzPos, 1.3, 0.85, 1.3);
+                }
+
+                // Textile mill / depot sheds along NH-544 & NH-381 textile belt
+                if (corr.biome === 'textile_kongu' && i % 6 === 0 && st === 1) {
+                  const sx = mx + rxDir * (halfW + 22);
+                  const sz = mz + rzDir * (halfW + 22);
+                  const sgy = getTerrainHeight(sx, sz);
+                  const shed = new THREE.Group();
+                  shed.position.set(sx - centerX, sgy, sz - centerZ);
+                  shed.rotation.y = yaw;
+                  const wall = new THREE.Mesh(textileShedGeom, textileWallMat);
+                  wall.position.y = 3.75;
+                  const roof = new THREE.Mesh(textileRoofGeom, textileRoofMat);
+                  roof.position.y = 7.5;
+                  shed.add(wall, roof);
+                  group.add(shed);
+                  chunkColliders.push({
+                    minX: sx - 13,
+                    maxX: sx + 13,
+                    minZ: sz - 10,
+                    maxZ: sz + 10,
+                    kind: 'building',
+                  });
+                }
+
+                // Coastal wind turbines in southern wind corridor
+                if (corr.biome === 'coastal_windmills' && i % 2 === 0 && st === 1) {
+                  const wxT = mx + rxDir * (halfW + 34);
+                  const wzT = mz + rzDir * (halfW + 34);
+                  const wgy = getTerrainHeight(wxT, wzT);
+                  const turb = new THREE.Group();
+                  turb.position.set(wxT - centerX, wgy, wzT - centerZ);
+                  const tw = new THREE.Mesh(windmillTowerGeom, windmillWhiteMat);
+                  tw.position.y = 18;
+                  const hb = new THREE.Mesh(windmillHubGeom, windmillWhiteMat);
+                  hb.position.set(0, 36.2, 0.8);
+                  const rotor = new THREE.Group();
+                  rotor.position.set(0, 36.2, 2.5);
+                  for (let bIdx = 0; bIdx < 3; bIdx++) {
+                    const bladePivot = new THREE.Group();
+                    bladePivot.rotation.z = (bIdx * Math.PI * 2) / 3;
+                    const blade = new THREE.Mesh(windmillBladeGeom, windmillWhiteMat);
+                    blade.position.y = 7.75;
+                    bladePivot.add(blade);
+                    rotor.add(bladePivot);
+                  }
+                  turb.add(tw, hb, rotor);
+                  group.add(turb);
+                  rotatingWindTurbines.push(rotor);
+                }
+
+                // Rural Village Houses & Roadside Tea Stalls along Village/Rural Roads
+                if (corr.roadCategory === 'village' && i % 5 === 0 && st === 1) {
+                  const side = i % 10 === 0 ? 1 : -1;
+                  const vx = mx + rxDir * side * (halfW + 16);
+                  const vz = mz + rzDir * side * (halfW + 16);
+                  const vgy = getTerrainHeight(vx, vz);
+                  const vHouse = createInstitutionalBuilding('village_house', 'KONGU VILLAGE', 'கிராம இல்லம்');
+                  vHouse.position.set(vx - centerX, vgy, vz - centerZ);
+                  vHouse.rotation.y = yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+                  group.add(vHouse);
+                  chunkColliders.push({
+                    minX: vx - 5.5,
+                    maxX: vx + 5.5,
+                    minZ: vz - 5.5,
+                    maxZ: vz + 5.5,
+                    kind: 'building',
+                  });
+
+                  const stallX = mx - rxDir * side * (halfW + 7.5);
+                  const stallZ = mz - rzDir * side * (halfW + 7.5);
+                  const stall = createTeaStall();
+                  stall.position.set(stallX - centerX, getTerrainHeight(stallX, stallZ), stallZ - centerZ);
+                  stall.rotation.y = yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+                  group.add(stall);
+                }
+              }
+
+              // KM Milestone stone every ~5 km (once per 5km bucket) + periodic NH Shield + Speed limit
+              const kmMark = Math.floor(distNow / 5000);
+              const prevKmMark = Math.floor(Math.max(0, distNow - segLen / subSteps) / 5000);
+              if (kmMark > 0 && kmMark > prevKmMark) {
+                const kx = mx + rxDir * (halfW + 1.9);
+                const kz = mz + rzDir * (halfW + 1.9);
+                const kgy = getTerrainHeight(kx, kz);
+                const stoneGroup = new THREE.Group();
+                stoneGroup.position.set(kx - centerX, kgy, kz - centerZ);
+                stoneGroup.rotation.y = yaw;
+                const base = new THREE.Mesh(kmPostGeom, kmStoneMatWhite);
+                base.position.y = 0.68;
+                const cap = new THREE.Mesh(kmHeadGeom, kmStoneMatYellow);
+                cap.rotation.x = Math.PI / 2;
+                cap.position.y = 1.35;
+                stoneGroup.add(base, cap);
+                group.add(stoneGroup);
+
+                if (kmMark % 2 === 0) {
+                  const shieldPost = new THREE.Mesh(signPostGeom, poleMat);
+                  shieldPost.position.set(kx - centerX, kgy + 1.4, kz - centerZ + 4);
+                  const shieldBoard = new THREE.Mesh(nhShieldBoardGeom, getNhShieldMaterial(corr.highwayCode));
+                  shieldBoard.position.set(kx - centerX, kgy + 3.1, kz - centerZ + 4);
+                  shieldBoard.rotation.y = yaw;
+                  group.add(shieldPost, shieldBoard);
+                } else {
+                  const sMat = corr.speedLimitKmh >= 95 ? speed100Mat : corr.speedLimitKmh >= 75 ? speed80Mat : corr.speedLimitKmh <= 50 ? speed45Mat : speed60Mat;
+                  const sPost = new THREE.Mesh(speedSignPostGeom, poleMat);
+                  sPost.position.set(kx - centerX, kgy + 1.6, kz - centerZ + 4);
+                  const sBoard = new THREE.Mesh(speedSignBoardGeom, sMat);
+                  sBoard.rotation.x = Math.PI / 2;
+                  sBoard.rotation.z = yaw;
+                  sBoard.position.set(kx - centerX, kgy + 3.1, kz - centerZ + 4);
+                  group.add(sPost, sBoard);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (indices.length > 0) {
+        const ribbonGeom = new THREE.BufferGeometry();
+        ribbonGeom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        ribbonGeom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        ribbonGeom.setIndex(indices);
+        ribbonGeom.computeVertexNormals();
+        ownedGeometries.push(ribbonGeom);
+
+        const corrMesh = new THREE.Mesh(ribbonGeom, ghatRoadMat);
+        corrMesh.receiveShadow = true;
+        group.add(corrMesh);
+      }
+
+      // Render highway roundabouts & town welcome gantries defined on this corridor
+      for (let pIdx = 0; pIdx < corr.points.length; pIdx++) {
+        const pt = corr.points[pIdx];
+        if (pt.x < minX - 45 || pt.x > maxX + 45 || pt.z < minZ - 45 || pt.z > maxZ + 45) continue;
+        const gy = getTerrainHeight(pt.x, pt.z);
+        const lx = pt.x - centerX;
+        const lz = pt.z - centerZ;
+
+        if (pt.isRoundabout) {
+          const rOut = pt.roundaboutRadius ?? 32;
+          const rIn = rOut * 0.42;
+          const apronGeom = new THREE.RingGeometry(rIn, rOut, 28);
+          const islandGeom = new THREE.CylinderGeometry(rIn, rIn + 0.5, 0.5, 24);
+          ownedGeometries.push(apronGeom, islandGeom);
+          const apron = new THREE.Mesh(apronGeom, ghatRoadMat);
+          apron.rotation.x = -Math.PI / 2;
+          apron.position.set(lx, gy + 0.04, lz);
+          apron.receiveShadow = true;
+          const island = new THREE.Mesh(islandGeom, medianBushMat);
+          island.position.set(lx, gy + 0.25, lz);
+          group.add(apron, island);
+          chunkColliders.push({
+            minX: pt.x - rIn * 0.72,
+            maxX: pt.x + rIn * 0.72,
+            minZ: pt.z - rIn * 0.72,
+            maxZ: pt.z + rIn * 0.72,
+            kind: 'barrier',
+          });
+        }
+
+        if (pt.townName && pt.x >= minX && pt.x < maxX && pt.z >= minZ && pt.z < maxZ) {
+          const nextPt = corr.points[Math.min(corr.points.length - 1, pIdx + 1)];
+          const prevPt = corr.points[Math.max(0, pIdx - 1)];
+          const yaw = Math.atan2(nextPt.x - prevPt.x, nextPt.z - prevPt.z);
+
+          const boardCanvas = document.createElement('canvas');
+          boardCanvas.width = 768;
+          boardCanvas.height = 192;
+          const bctx = boardCanvas.getContext('2d')!;
+          bctx.fillStyle = '#065f46';
+          bctx.fillRect(0, 0, 768, 192);
+          bctx.strokeStyle = '#ffffff';
+          bctx.lineWidth = 8;
+          bctx.strokeRect(8, 8, 752, 176);
+          bctx.fillStyle = '#facc15';
+          bctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+          bctx.textAlign = 'center';
+          bctx.fillText(`${corr.highwayCode}  •  ${pt.townName.toUpperCase()}`, 384, 78);
+          bctx.fillStyle = '#ffffff';
+          bctx.font = 'bold 26px "Plus Jakarta Sans", sans-serif';
+          bctx.fillText(pt.junctionName || corr.name, 384, 134);
+          const signTex = new THREE.CanvasTexture(boardCanvas);
+          signTex.colorSpace = THREE.SRGBColorSpace;
+          const signMat = new THREE.MeshStandardMaterial({
+            map: signTex,
+            emissive: 0xffffff,
+            emissiveMap: signTex,
+            emissiveIntensity: 0.25,
+          });
+          const pG = new THREE.CylinderGeometry(0.14, 0.16, 6.2, 8);
+          const bG = new THREE.BoxGeometry(10.5, 2.3, 0.2);
+          ownedTextures.push(signTex);
+          ownedMaterials.push(signMat);
+          ownedGeometries.push(pG, bG);
+
+          const arch = new THREE.Group();
+          arch.position.set(lx, gy, lz);
+          arch.rotation.y = yaw;
+          const lp = new THREE.Mesh(pG, poleMat);
+          lp.position.set(-halfW - 0.8, 3.1, 0);
+          const rp = new THREE.Mesh(pG, poleMat);
+          rp.position.set(halfW + 0.8, 3.1, 0);
+          const bd = new THREE.Mesh(bG, signMat);
+          bd.position.set(0, 6.1, 0);
+          arch.add(lp, rp, bd);
+          group.add(arch);
+        }
+
+        // Grade-separated Underpass / Cross-Overbridge Deck & Abutments
+        if (pt.underpassHeightM && pt.underpassHeightM > 3.5 && pt.x >= minX && pt.x < maxX && pt.z >= minZ && pt.z < maxZ) {
+          const nextPt = corr.points[Math.min(corr.points.length - 1, pIdx + 1)];
+          const prevPt = corr.points[Math.max(0, pIdx - 1)];
+          const yaw = Math.atan2(nextPt.x - prevPt.x, nextPt.z - prevPt.z);
+          const clearH = pt.underpassHeightM;
+          const spanW = corr.width + 7.5;
+
+          const bridgeGroup = new THREE.Group();
+          bridgeGroup.position.set(lx, gy, lz);
+          bridgeGroup.rotation.y = yaw;
+
+          const deckG = new THREE.BoxGeometry(spanW, 1.35, 11.5);
+          const parapetG = new THREE.BoxGeometry(spanW, 0.9, 0.45);
+          const abutG = new THREE.BoxGeometry(2.2, clearH + 1.2, 11.8);
+          ownedGeometries.push(deckG, parapetG, abutG);
+
+          const deck = new THREE.Mesh(deckG, bridgeConcreteMat);
+          deck.position.set(0, clearH + 0.68, 0);
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+
+          const pFront = new THREE.Mesh(parapetG, guardrailMat);
+          pFront.position.set(0, clearH + 1.75, 5.5);
+          const pBack = new THREE.Mesh(parapetG, guardrailMat);
+          pBack.position.set(0, clearH + 1.75, -5.5);
+
+          const leftAbut = new THREE.Mesh(abutG, bridgeConcreteMat);
+          leftAbut.position.set(-halfW - 2.2, clearH * 0.5, 0);
+          const rightAbut = new THREE.Mesh(abutG, bridgeConcreteMat);
+          rightAbut.position.set(halfW + 2.2, clearH * 0.5, 0);
+
+          bridgeGroup.add(deck, pFront, pBack, leftAbut, rightAbut);
+          group.add(bridgeGroup);
+        }
       }
     }
 
@@ -1457,6 +2170,7 @@ export function buildCoimbatoreCity(
 
     // Commit chunk-batched InstancedMeshes (low draw calls per chunk!)
     addInstancedBatch(unitPlaneGeom, lineMat, dashMatrices);
+    addInstancedBatch(unitPlaneGeom, ghatEdgeLineMat, yellowLineMatrices);
     addInstancedBatch(unitBoxGeom, sharedCurbMat, curbMatrices);
     addInstancedBatch(unitBoxGeom, sharedSidewalkMat, sidewalkMatrices, false, true);
     addInstancedBatch(unitBoxGeom, medianBodyMat, medianMatrices, false, true);
@@ -1475,6 +2189,10 @@ export function buildCoimbatoreCity(
     addInstancedBatch(lampPoolGeom, poolMat, lampPoolMatrices);
     addInstancedBatch(ebPoleGeom, ebPoleMat, ebPoleMatrices);
     addInstancedBatch(ebCrossArmGeom, ebPoleMat, ebCrossMatrices);
+    addInstancedBatch(unitPlaneGeom, potholeMat, potholeMatrices);
+    addInstancedBatch(unitPlaneGeom, drainGrateMat, drainGrateMatrices);
+    addInstancedBatch(ghatPostGeom, guardrailPostMat, ghatPostMatrices);
+    addInstancedBatch(ghatRailGeom, guardrailMat, ghatRailMatrices);
 
     // I. Highway Directional Gantries overlapping this chunk
     for (const gt of gantries) {
@@ -1562,14 +2280,39 @@ export function buildCoimbatoreCity(
           if (fac.axis === 'vertical') rail.rotation.y = Math.PI / 2;
           group.add(rail);
         } else if (fac.type === 'bridge') {
-          const wallGeom = new THREE.BoxGeometry(0.65, 1.35, 42);
-          ownedGeometries.push(wallGeom);
+          const bridgeG = new THREE.Group();
+          bridgeG.position.set(lx, gy, lz);
+          if (fac.axis === 'horizontal') bridgeG.rotation.y = Math.PI / 2;
+
+          const wallGeom = new THREE.BoxGeometry(0.75, 1.42, 46);
+          const steelRailGeom = new THREE.BoxGeometry(0.26, 0.22, 46.2);
+          const girderGeom = new THREE.BoxGeometry(0.95, 1.85, 46);
+          const pierGeom = new THREE.CylinderGeometry(0.9, 1.05, 6.5, 10);
+          const expJointGeom = new THREE.BoxGeometry(20.6, 0.06, 0.42);
+          ownedGeometries.push(wallGeom, steelRailGeom, girderGeom, pierGeom, expJointGeom);
+
           for (const offset of [-10.6, 10.6]) {
             const wall = new THREE.Mesh(wallGeom, bridgeConcreteMat);
-            wall.position.set(lx + offset, gy + 0.67, lz);
+            wall.position.set(offset, 0.71, 0);
             wall.castShadow = true;
-            group.add(wall);
+            const topRail = new THREE.Mesh(steelRailGeom, guardrailMat);
+            topRail.position.set(offset, 1.54, 0);
+            const girder = new THREE.Mesh(girderGeom, ebPoleMat);
+            girder.position.set(offset + Math.sign(offset) * 0.28, -0.82, 0);
+            bridgeG.add(wall, topRail, girder);
+
+            for (const pz of [-15, 0, 15]) {
+              const pier = new THREE.Mesh(pierGeom, bridgeConcreteMat);
+              pier.position.set(offset, -3.55, pz);
+              bridgeG.add(pier);
+            }
           }
+          for (const jz of [-22.6, 22.6]) {
+            const joint = new THREE.Mesh(expJointGeom, guardrailPostMat);
+            joint.position.set(0, 0.045, jz);
+            bridgeG.add(joint);
+          }
+          group.add(bridgeG);
         } else if (fac.type === 'rest_stop') {
           const tea = createTeaStall();
           tea.position.set(lx, gy, lz - 6.5);
@@ -1656,31 +2399,40 @@ export function buildCoimbatoreCity(
           bCanvas.width = 512;
           bCanvas.height = 128;
           const bctx = bCanvas.getContext('2d')!;
-          bctx.fillStyle = '#0f172a';
+          const signGrad = bctx.createLinearGradient(0, 0, 512, 128);
+          signGrad.addColorStop(0, '#090d16');
+          signGrad.addColorStop(1, '#1e293b');
+          bctx.fillStyle = signGrad;
           bctx.fillRect(0, 0, 512, 128);
           bctx.strokeStyle = '#facc15';
           bctx.lineWidth = 6;
           bctx.strokeRect(4, 4, 504, 120);
           bctx.fillStyle = '#fef08a';
-          bctx.font = 'bold 23px "Noto Sans Tamil", sans-serif';
+          bctx.font = 'bold 24px "Noto Sans Tamil", "Plus Jakarta Sans", sans-serif';
           bctx.textAlign = 'center';
-          bctx.fillText(shopNames[b.nameIdx % shopNames.length], 256, 72);
+          bctx.fillText(shopNames[b.nameIdx % shopNames.length], 256, 62);
+          bctx.fillStyle = '#34d399';
+          bctx.font = 'bold 16px "Plus Jakarta Sans", sans-serif';
+          bctx.fillText('OPEN 24x7  •  TAMIL NADU BAZAAR', 256, 98);
 
           const bTex = new THREE.CanvasTexture(bCanvas);
           bTex.colorSpace = THREE.SRGBColorSpace;
-          const boardGeom = new THREE.BoxGeometry(b.w * 0.74, 2.35, 0.24);
+          const boardGeom = new THREE.BoxGeometry(b.w * 0.78, 2.45, 0.26);
           const boardMat = new THREE.MeshStandardMaterial({
             map: bTex,
             emissive: 0xffffff,
             emissiveMap: bTex,
-            emissiveIntensity: 0.48,
+            emissiveIntensity: 0.56,
           });
+          const neonStripGeom = new THREE.BoxGeometry(b.w * 0.84, 0.14, 0.18);
           ownedTextures.push(bTex);
-          ownedGeometries.push(boardGeom);
+          ownedGeometries.push(boardGeom, neonStripGeom);
           ownedMaterials.push(boardMat);
           const board = new THREE.Mesh(boardGeom, boardMat);
-          board.position.set(lx, gy + 4.95, lz + b.d / 2 + 0.65);
-          group.add(board);
+          board.position.set(lx, gy + 5.05, lz + b.d / 2 + 0.68);
+          const neonTube = new THREE.Mesh(neonStripGeom, sharedLampBulbMat);
+          neonTube.position.set(lx, gy + 4.18, lz + b.d / 2 + 0.72);
+          group.add(board, neonTube);
         }
       }
     }
@@ -1693,10 +2445,10 @@ export function buildCoimbatoreCity(
       chunkColliders.push({ minX: -14371, maxX: -14361, minZ: -2705, maxZ: -2695, kind: 'building' });
     }
 
-    // Madurai Meenakshi Temple Gopuram (14445, 20100) — Multi-Tier Dravidian Architecture
-    if (14445 >= minX && 14445 < maxX && 20100 >= minZ && 20100 < maxZ) {
+    // Madurai Meenakshi Temple Gopuram (122048, 140000) — Multi-Tier Dravidian Architecture
+    if (122048 >= minX && 122048 < maxX && 140000 >= minZ && 140000 < maxZ) {
       const gopuram = new THREE.Group();
-      gopuram.position.set(14445 - centerX, getTerrainHeight(14445, 20100), 20100 - centerZ);
+      gopuram.position.set(122048 - centerX, getTerrainHeight(122048, 140000), 140000 - centerZ);
       const mandapBaseGeom = new THREE.BoxGeometry(14.5, 4.2, 8.8);
       const mandapBaseMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.85 });
       const archVoidGeom = new THREE.BoxGeometry(3.4, 3.2, 9.0);
@@ -1743,13 +2495,35 @@ export function buildCoimbatoreCity(
       }
 
       group.add(gopuram);
-      chunkColliders.push({ minX: 14437, maxX: 14453, minZ: 20094, maxZ: 20106, kind: 'building' });
+      chunkColliders.push({ minX: 122040, maxX: 122056, minZ: 139994, maxZ: 140006, kind: 'building' });
     }
 
-    // Kanyakumari Vivekananda Rock Memorial (9900, 31325) — Island Granite & Colonnade
-    if (9900 >= minX && 9900 < maxX && 31325 >= minZ && 31325 < maxZ) {
+    // Trichy Rockfort Ucchi Pillayar Hilltop Shrine (194070, 42000)
+    if (194070 >= minX && 194070 < maxX && 42000 >= minZ && 42000 < maxZ) {
+      const rockfort = new THREE.Group();
+      rockfort.position.set(194070 - centerX, getTerrainHeight(194070, 42000), 42000 - centerZ);
+      const cragG = new THREE.CylinderGeometry(18, 28, 32, 8);
+      const cragM = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.94 });
+      const shrineG = new THREE.BoxGeometry(8, 5, 8);
+      const towerG = new THREE.ConeGeometry(4.5, 7.5, 4);
+      ownedGeometries.push(cragG, shrineG, towerG);
+      ownedMaterials.push(cragM);
+      const crag = new THREE.Mesh(cragG, cragM);
+      crag.position.y = 16;
+      const shrine = new THREE.Mesh(shrineG, chajjaMat);
+      shrine.position.y = 34.5;
+      const spire = new THREE.Mesh(towerG, goldKalasamMat);
+      spire.rotation.y = Math.PI / 4;
+      spire.position.y = 40.5;
+      rockfort.add(crag, shrine, spire);
+      group.add(rockfort);
+      chunkColliders.push({ minX: 194048, maxX: 194092, minZ: 41978, maxZ: 42022, kind: 'building' });
+    }
+
+    // Kanyakumari Vivekananda Rock Memorial (82000, 368360) — Offshore Island Granite & Colonnade
+    if (82000 >= minX && 82000 < maxX && 368360 >= minZ && 368360 < maxZ) {
       const rockMemorial = new THREE.Group();
-      rockMemorial.position.set(9900 - centerX, 0, 31325 - centerZ);
+      rockMemorial.position.set(82000 - centerX, 0, 368360 - centerZ);
       const g1 = new THREE.CylinderGeometry(17, 23, 5.2, 9);
       const m1 = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.92 });
       const platG = new THREE.BoxGeometry(13.5, 1.2, 13.5);
@@ -1797,10 +2571,7 @@ export function buildCoimbatoreCity(
         shelter.rotation.y = stop.shelterRotY;
         group.add(shelter);
 
-        const bayGeom =
-          stop.roadAxis === 'vertical'
-            ? new THREE.PlaneGeometry(3.8, 14)
-            : new THREE.PlaneGeometry(14, 3.8);
+        const bayGeom = new THREE.PlaneGeometry(3.8, 14);
         const bayMat = new THREE.MeshBasicMaterial({
           color: 0xfacc15,
           transparent: true,
@@ -1810,7 +2581,9 @@ export function buildCoimbatoreCity(
         ownedGeometries.push(bayGeom);
         ownedMaterials.push(bayMat);
         const bayBox = new THREE.Mesh(bayGeom, bayMat);
+        bayBox.rotation.order = 'YXZ';
         bayBox.rotation.x = -Math.PI / 2;
+        bayBox.rotation.y = stop.idealHeading;
         bayBox.position.set(stop.x - centerX, gy + 0.042, stop.z - centerZ);
         group.add(bayBox);
 
@@ -1828,27 +2601,59 @@ export function buildCoimbatoreCity(
         ringMesh.position.set(stop.x - centerX, gy + 0.055, stop.z - centerZ);
         group.add(ringMesh);
 
-        // Major Integrated City Terminals placed behind the kerbside shelter with clear roadway clearance
-        if (MAJOR_TERMINAL_IDS.has(stop.id)) {
-          const termSignX = Math.sign(stop.shelterOffsetX);
-          const termSignZ = Math.sign(stop.shelterOffsetZ);
-          const tx = stop.x + stop.shelterOffsetX + termSignX * 13.5;
-          const tz = stop.z + stop.shelterOffsetZ + termSignZ * 13.5;
-          const terminal = createMajorBusTerminal(stop.nameTa, stop.nameEn, 4);
-          terminal.position.set(tx - centerX, getTerrainHeight(tx, tz), tz - centerZ);
-          terminal.rotation.y = stop.shelterRotY;
-          group.add(terminal);
+        // City-specific 3D Bus Terminal Architecture (unique per city, collider-safe concourse behind apron)
+        const termSpec = getCityTerminalSpec(stop.id);
+        const placement = computeTerminalPlacement(stop, termSpec);
+        const builtTerminal = createCityTerminalGroup(
+          termSpec,
+          placement.worldX - centerX,
+          getTerrainHeight(placement.worldX, placement.worldZ),
+          placement.worldZ - centerZ,
+          placement.rotY,
+          'high'
+        );
+        group.add(builtTerminal.group);
+        for (const g of builtTerminal.geometries) ownedGeometries.push(g);
+        for (const m of builtTerminal.materials) ownedMaterials.push(m);
+        for (const t of builtTerminal.textures) ownedTextures.push(t);
+        terminalDetailGroups.push({
+          group: builtTerminal.detailGroup,
+          wx: placement.worldX,
+          wz: placement.worldZ,
+        });
 
-          const isVertRoad = stop.roadAxis === 'vertical';
-          const colW = isVertRoad ? 8.2 : 13.2;
-          const colD = isVertRoad ? 13.2 : 8.2;
-          chunkColliders.push({
-            minX: tx - colW,
-            maxX: tx + colW,
-            minZ: tz - colD,
-            maxZ: tz + colD,
-            kind: 'terminal',
-          });
+        const rotCos = Math.abs(Math.cos(placement.rotY));
+        const rotSin = Math.abs(Math.sin(placement.rotY));
+        const halfW = termSpec.widthM * 0.48;
+        const halfD = termSpec.depthM * 0.44;
+        const colHalfX = halfW * rotCos + halfD * rotSin;
+        const colHalfZ = halfW * rotSin + halfD * rotCos;
+        chunkColliders.push({
+          minX: placement.worldX - colHalfX,
+          maxX: placement.worldX + colHalfX,
+          minZ: placement.worldZ - colHalfZ,
+          maxZ: placement.worldZ + colHalfZ,
+          kind: 'terminal',
+        });
+
+        // Numbered Platform Bay ground markers along stop bay apron
+        const bays = getTerminalBaySlots(stop, termSpec);
+        const bayLineGeom = new THREE.PlaneGeometry(2.6, 0.25);
+        const bayLineMat = new THREE.MeshBasicMaterial({
+          color: 0xfacc15,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.72,
+        });
+        ownedGeometries.push(bayLineGeom);
+        ownedMaterials.push(bayLineMat);
+        for (let bi = 0; bi < Math.min(4, bays.length); bi++) {
+          const bSlot = bays[bi];
+          const bMesh = new THREE.Mesh(bayLineGeom, bayLineMat);
+          bMesh.rotation.x = -Math.PI / 2;
+          bMesh.rotation.z = -bSlot.heading;
+          bMesh.position.set(bSlot.worldX - centerX, gy + 0.048, bSlot.worldZ - centerZ);
+          group.add(bMesh);
         }
 
         const passengerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899];
@@ -2265,6 +3070,13 @@ export function buildCoimbatoreCity(
         }
       });
     },
+    setRenderOrigin: (ox: number, oz: number) => {
+      renderOriginX = ox;
+      renderOriginZ = oz;
+      loadedChunks.forEach((chunk) => {
+        chunk.group.position.set(chunk.centerX - renderOriginX, 0, chunk.centerZ - renderOriginZ);
+      });
+    },
     updateEnvironment: (
       timeSec: number,
       busX: number = -14394.8,
@@ -2272,8 +3084,11 @@ export function buildCoimbatoreCity(
       viewRadius: number = 420,
       busY: number = 0
     ) => {
-      skyDome.position.set(busX, busY, busZ);
-      cloudInst.position.set(busX, busY, busZ);
+      skyDome.position.set(busX - renderOriginX, busY, busZ - renderOriginZ);
+      cloudInst.position.set(busX - renderOriginX, busY, busZ - renderOriginZ);
+      for (let i = 0; i < rotatingWindTurbines.length; i++) {
+        rotatingWindTurbines[i].rotation.z = timeSec * 1.45 + i * 0.7;
+      }
       for (let i = 0; i < cloudSpecs.length; i++) {
         const cs = cloudSpecs[i];
         const drift = ((cs.ox + timeSec * cs.speed + 950) % 1900) - 950;
@@ -2283,6 +3098,14 @@ export function buildCoimbatoreCity(
         cloudInst.setMatrixAt(i, cloudDummy.matrix);
       }
       cloudInst.instanceMatrix.needsUpdate = true;
+
+      // LOD distance culling on terminal interior benches/kiosks/signage (> 210m hides detailGroup)
+      for (let i = 0; i < terminalDetailGroups.length; i++) {
+        const td = terminalDetailGroups[i];
+        const dx = td.wx - busX;
+        const dz = td.wz - busZ;
+        td.group.visible = dx * dx + dz * dz <= 210 * 210;
+      }
 
       const loadRadius = Math.max(420, Math.min(820, viewRadius + 160));
       const movedFarEnough =
@@ -2343,12 +3166,13 @@ export function buildCoimbatoreCity(
       skyDomeMat.needsUpdate = true;
       if (oldTex) oldTex.dispose();
 
-      const isRain = weather === 'rain';
+      const isRain = weather === 'rain' || weather === 'thunderstorm';
+      const isStorm = weather === 'thunderstorm';
       const isFog = weather === 'fog';
       const isCloudy = weather === 'cloudy';
-      const targetRoughness = isRain ? 0.16 : isFog ? 0.55 : isCloudy ? 0.65 : 0.84;
-      const targetEnv = isRain ? 1.85 : isFog ? 1.05 : isCloudy ? 0.9 : 0.65;
-      const roadTint = isRain ? 0x181a1f : isFog ? 0x334155 : isCloudy ? 0x94a3b8 : 0xffffff;
+      const targetRoughness = isRain ? 0.14 : isFog ? 0.55 : isCloudy ? 0.65 : 0.84;
+      const targetEnv = isStorm ? 2.05 : isRain ? 1.85 : isFog ? 1.05 : isCloudy ? 0.9 : 0.65;
+      const roadTint = isStorm ? 0x0f141c : isRain ? 0x181a1f : isFog ? 0x334155 : isCloudy ? 0x94a3b8 : 0xffffff;
       roadMaterials.forEach((rm) => {
         rm.roughness = targetRoughness;
         rm.envMapIntensity = targetEnv;
@@ -2365,7 +3189,7 @@ export function buildCoimbatoreCity(
           : timeOfDay === 'sunrise'
             ? 0.35
             : isRain || isFog
-              ? 0.45
+              ? 0.52
               : 0.05;
       buildingMaterials.forEach((bm) => {
         bm.emissiveIntensity = currentWindowGlow;
@@ -2373,7 +3197,7 @@ export function buildCoimbatoreCity(
 
       const lampOn = isNight || isRain || isFog || isTwilight;
       sharedLampBulbMat.emissiveIntensity = lampOn ? (timeOfDay === 'sunrise' ? 1.45 : 2.4) : 0.15;
-      poolMat.opacity = isNight ? 0.55 : isRain ? 0.3 : timeOfDay === 'sunset' ? 0.22 : 0.0;
+      poolMat.opacity = isNight ? 0.55 : isRain ? 0.34 : timeOfDay === 'sunset' ? 0.22 : 0.0;
     },
     updateWetnessAndMist: (
       roadWetness: number,

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Disc,
   Eye,
+  Lightbulb,
   Lock,
   Palette,
   RotateCw,
@@ -20,7 +21,11 @@ import {
 } from 'lucide-react';
 import {
   BUS_LIVERIES,
+  DASH_ACCESSORIES,
+  HEADLIGHT_STYLES,
+  MIRROR_STYLES,
   PAINT_PALETTE,
+  TYRE_STYLES,
   UPHOLSTERY_STYLES,
   WHEEL_STYLES,
 } from '../game/constants';
@@ -55,7 +60,9 @@ interface GarageScreenProps {
   onOpenShop: () => void;
   onShowcaseOrbitDrag?: (dxNorm: number, dyNorm: number, zoomDelta?: number) => void;
   onShowcaseViewModeChange?: (mode: 'exterior' | 'interior') => void;
-  onShowcasePreset?: (preset: 'front' | 'rear' | 'left' | 'right' | 'interior') => void;
+  onShowcasePreset?: (
+    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+  ) => void;
 }
 
 export function GarageScreen({
@@ -77,6 +84,7 @@ export function GarageScreen({
   const [viewMode, setViewMode] = useState<'exterior' | 'interior'>('exterior');
   const [fleetPage, setFleetPage] = useState(0);
   const [partsPage, setPartsPage] = useState(0);
+  const [serviceBanner, setServiceBanner] = useState<string | null>(null);
   const [pendingService, setPendingService] = useState<{
     def: RepairServiceDef;
     cost: number;
@@ -85,6 +93,12 @@ export function GarageScreen({
   useEffect(() => {
     setRightTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!serviceBanner) return;
+    const timer = window.setTimeout(() => setServiceBanner(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [serviceBanner]);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ active: boolean; x: number; y: number }>({
@@ -115,12 +129,15 @@ export function GarageScreen({
     onShowcaseViewModeChange?.(mode);
   };
 
-  const handlePresetAngle = (preset: 'front' | 'rear' | 'left' | 'right' | 'interior') => {
-    setViewMode(preset === 'interior' ? 'interior' : 'exterior');
+  const handlePresetAngle = (
+    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+  ) => {
+    const isInt = preset === 'interior' || preset === 'cockpit';
+    setViewMode(isInt ? 'interior' : 'exterior');
     if (onShowcasePreset) {
       onShowcasePreset(preset);
     } else {
-      onShowcaseViewModeChange?.(preset === 'interior' ? 'interior' : 'exterior');
+      onShowcaseViewModeChange?.(isInt ? 'interior' : 'exterior');
     }
   };
 
@@ -187,13 +204,19 @@ export function GarageScreen({
   if (vehicleCondition.zones.leftTaillightBroken || vehicleCondition.zones.rightTaillightBroken) {
     activeZoneAlerts.push('Taillamps');
   }
-  if (vehicleCondition.zones.windshieldCracks > 0) {
-    activeZoneAlerts.push(`Glass Lv${vehicleCondition.zones.windshieldCracks}`);
+  if (vehicleCondition.zones.leftIndicatorBroken || vehicleCondition.zones.rightIndicatorBroken) {
+    activeZoneAlerts.push('Indicators');
   }
+  if (vehicleCondition.zones.windshieldCracks > 0) {
+    activeZoneAlerts.push(`Windshield Lv${vehicleCondition.zones.windshieldCracks}`);
+  }
+  if (vehicleCondition.zones.leftWindowCracked) activeZoneAlerts.push('L-Side Glass');
+  if (vehicleCondition.zones.rightWindowCracked) activeZoneAlerts.push('R-Side Glass');
   if (vehicleCondition.zones.leftMirrorDamaged || vehicleCondition.zones.rightMirrorDamaged) {
     activeZoneAlerts.push('Side Mirrors');
   }
   if (vehicleCondition.zones.doorJammed) activeZoneAlerts.push('Door Jammed');
+  if (vehicleCondition.zones.wheelDamage > 0.25) activeZoneAlerts.push('Wheel/Rim');
   if (vehicleCondition.zones.bumperFrontDent > 0.25) activeZoneAlerts.push('Front Bumper');
   if (vehicleCondition.zones.bumperRearDent > 0.25) activeZoneAlerts.push('Rear Bumper');
 
@@ -209,36 +232,37 @@ export function GarageScreen({
     } else {
       onRepairBus();
     }
+    setServiceBanner(`Completed: ${pendingService.def.name}`);
     setPendingService(null);
   };
 
   return (
     <div className="fixed inset-0 h-[100dvh] z-20 flex flex-col justify-between safe-area-screen lg:p-4 overflow-hidden pointer-events-none select-none">
       {/* Top Bar */}
-      <header className="flex items-center justify-between gap-2 pointer-events-auto bg-neutral-900/92 border border-white/10 rounded-xl lg:rounded-2xl px-2.5 lg:px-3 py-1.5 lg:py-2 shadow-xl shrink-0">
+      <header className="flex items-center justify-between gap-2 pointer-events-auto aaa-panel rounded-xl lg:rounded-2xl px-2.5 lg:px-3.5 py-1.5 lg:py-2 shrink-0 border-[#C8A45B]/25">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-xl bg-[#222329] hover:bg-[#2a2c34] border border-[#C8A45B]/25 text-xs font-bold text-[#F5F3ED] transition-colors cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4 text-[#C8A45B]" />
             Menu
           </button>
           <div className="min-w-0">
-            <h1 className="font-heading text-base lg:text-xl tracking-wide text-white flex items-center gap-1.5 truncate leading-none">
-              <Wrench className="w-4 h-4 text-sky-400 shrink-0" />
+            <h1 className="font-heading text-base lg:text-xl tracking-wide text-[#F5F3ED] flex items-center gap-1.5 truncate leading-none">
+              <Wrench className="w-4 h-4 text-[#C8A45B] shrink-0" />
               Depot Garage, Workshop &amp; 3D Customization
             </h1>
-            <p className="hidden lg:block text-[11px] text-neutral-400 truncate mt-0.5">
-              {selectedLivery.name} · {selectedSpec.chassisModel} · {selectedSpec.engineHp} HP ·{' '}
-              {selectedSpec.lengthMeters}m · {(selectedSpec.weightKg / 1000).toFixed(1)}T
+            <p className="hidden lg:block text-[11px] text-[#A6A6A6] truncate mt-0.5">
+              {selectedLivery.name} · {selectedLivery.busClass} · {selectedSpec.chassisModel} ·{' '}
+              {progress.settings.manualGearbox ? 'Manual 6-Speed' : 'Automated 6-Speed'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           <div
-            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-neutral-950 border text-[11px] font-mono font-bold tabular-nums ${
+            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl sim-card text-[11px] font-mono font-bold tabular-nums ${
               vehicleCondition.overall < 50
                 ? 'border-red-500/40 text-red-300'
                 : vehicleCondition.overall < 85
@@ -248,12 +272,12 @@ export function GarageScreen({
           >
             <span>Cond {vehicleCondition.overall}%</span>
           </div>
-          <div className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl bg-neutral-950 border border-emerald-500/30 text-xs font-mono font-bold text-emerald-400 tabular-nums">
+          <div className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl sim-card border-emerald-500/30 text-xs font-mono font-bold text-emerald-400 tabular-nums">
             ₹{progress.money.toLocaleString('en-IN')}
           </div>
           <button
             onClick={onOpenShop}
-            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-black transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 lg:px-3.5 py-1 rounded-xl sim-btn-amber text-xs font-black transition-colors cursor-pointer whitespace-nowrap"
           >
             <ShoppingBag className="w-4 h-4" />
             Shop
@@ -261,12 +285,12 @@ export function GarageScreen({
         </div>
       </header>
 
-      {/* Horizontal Split with Interactive Open Center for Live 3D Bus */}
+      {/* Horizontal Split with Unobstructed Live 3D Bus Stage */}
       <div className="flex-1 flex flex-row items-stretch justify-between gap-2 lg:gap-3 my-1.5 lg:my-2 min-h-0 overflow-hidden">
         {/* Left Sidebar: Paginated Fleet Bays */}
-        <aside className="w-40 md:w-48 lg:w-60 bg-neutral-900/92 border border-white/10 rounded-2xl p-2 lg:p-3 pointer-events-auto flex flex-col justify-between overflow-hidden shadow-xl shrink-0">
+        <aside className="w-40 md:w-48 lg:w-60 aaa-panel rounded-2xl p-2 lg:p-3 pointer-events-auto flex flex-col justify-between overflow-hidden shrink-0">
           <div className="flex items-center justify-between gap-1 px-1 mb-1.5 shrink-0">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-neutral-400 truncate">
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">
               Fleet ({progress.ownedBusIds.length}/{BUS_LIVERIES.length})
             </span>
             <div className="flex items-center gap-1">
@@ -277,7 +301,7 @@ export function GarageScreen({
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="text-[10px] font-mono text-neutral-400 tabular-nums">
+              <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                 {safeFleetPage + 1}/{totalFleetPages}
               </span>
               <button
@@ -301,13 +325,13 @@ export function GarageScreen({
                   onClick={() => owned && onSelectBus(bus.id)}
                   className={`w-full p-1.5 lg:p-2 rounded-xl border text-left transition-all flex items-center gap-1.5 lg:gap-2 ${
                     active
-                      ? 'bg-emerald-600/25 border-emerald-400 text-white'
+                      ? 'bg-[#222329] border-[#C8A45B] text-[#F5F3ED] shadow-md'
                       : owned
-                        ? 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200 cursor-pointer'
-                        : 'bg-neutral-950/60 border-white/5 text-neutral-500 cursor-not-allowed'
+                        ? 'sim-card hover:border-[#C8A45B]/45 text-[#F5F3ED]/90 cursor-pointer'
+                        : 'bg-[#101114]/75 border-white/5 text-[#A6A6A6]/60 cursor-not-allowed'
                   }`}
                 >
-                  <div className="w-10 lg:w-13 rounded-lg bg-neutral-950/90 p-0.5 border border-white/10 shrink-0 relative">
+                  <div className="w-10 lg:w-13 rounded-lg bg-[#0b0e14] p-0.5 border border-white/10 shrink-0 relative">
                     <BusCoachArtwork livery={bus} compact className={owned ? '' : 'opacity-45 grayscale'} />
                     {!owned && (
                       <Lock className="w-3 h-3 text-amber-300 absolute right-0.5 top-0.5" />
@@ -315,9 +339,9 @@ export function GarageScreen({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-[10px] lg:text-xs font-bold truncate">{bus.name}</div>
-                    <div className="text-[9px] lg:text-[10px] text-neutral-400 truncate">{bus.busClass}</div>
+                    <div className="text-[9px] lg:text-[10px] text-slate-400 truncate">{bus.busClass}</div>
                   </div>
-                  {active && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                  {active && <Check className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
                 </button>
               );
             })}
@@ -335,13 +359,13 @@ export function GarageScreen({
           className="flex-1 min-w-0 h-full relative pointer-events-auto cursor-grab active:cursor-grabbing touch-none flex flex-col justify-between items-center py-1"
         >
           {/* Top Camera Switcher Bar */}
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-neutral-900/90 border border-white/10 shadow-lg">
+          <div className="flex items-center gap-1.5 p-1 rounded-xl hud-panel shadow-lg">
             <button
               onClick={() => handleViewModeToggle('exterior')}
               className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[10px] lg:text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                 viewMode === 'exterior'
-                  ? 'bg-amber-500 text-neutral-950'
-                  : 'text-neutral-300 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-[#0b0e14] font-black'
+                  : 'text-slate-300 hover:bg-white/10'
               }`}
             >
               <RotateCw className="w-3 h-3" />
@@ -351,8 +375,8 @@ export function GarageScreen({
               onClick={() => handleViewModeToggle('interior')}
               className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[10px] lg:text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                 viewMode === 'interior'
-                  ? 'bg-sky-500 text-white'
-                  : 'text-neutral-300 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-[#0b0e14] font-black'
+                  : 'text-slate-300 hover:bg-white/10'
               }`}
             >
               <Eye className="w-3 h-3" />
@@ -380,33 +404,35 @@ export function GarageScreen({
 
           {/* Bottom Quick Angle Presets */}
           <div className="flex flex-col items-center gap-1">
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-900/90 border border-white/10 shadow-lg">
+            <div className="flex items-center gap-1 p-1 rounded-xl hud-panel shadow-lg border-[#C8A45B]/25">
               {(
                 [
+                  { id: 'showroom_hero', label: 'Showroom' },
                   { id: 'front', label: 'Front' },
                   { id: 'left', label: 'Door Side' },
                   { id: 'right', label: 'Driver Side' },
                   { id: 'rear', label: 'Rear' },
+                  { id: 'cockpit', label: 'Cockpit' },
                   { id: 'interior', label: 'Cabin' },
                 ] as const
               ).map((preset) => (
                 <button
                   key={preset.id}
                   onClick={() => handlePresetAngle(preset.id)}
-                  className="min-h-[26px] px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/15 text-[9px] lg:text-[10px] font-bold text-neutral-200 cursor-pointer whitespace-nowrap"
+                  className="min-h-[26px] px-2 py-0.5 rounded-lg bg-[#222329] hover:bg-[#C8A45B]/20 hover:text-[#C8A45B] text-[9px] lg:text-[10px] font-bold text-[#F5F3ED] cursor-pointer whitespace-nowrap transition-colors"
                 >
                   {preset.label}
                 </button>
               ))}
             </div>
-            <div className="px-3 py-0.5 rounded-lg bg-neutral-900/75 border border-white/10 text-[9px] lg:text-[10px] text-neutral-300 pointer-events-none">
-              Drag to orbit 3D coach · {selectedSpec.lengthMeters}m · {(selectedSpec.weightKg / 1000).toFixed(1)}T
+            <div className="px-3 py-0.5 rounded-lg hud-panel text-[9px] lg:text-[10px] text-[#A6A6A6] pointer-events-none">
+              Drag to orbit 3D coach · {selectedSpec.lengthMeters}m · {(selectedSpec.weightKg / 1000).toFixed(1)}T · {selectedSpec.seats} Seats
             </div>
           </div>
         </div>
 
         {/* Right Sidebar: Tabbed Live Customization, Upgrades & Damage Workshop */}
-        <aside className="w-60 md:w-72 lg:w-96 bg-neutral-900/92 border border-white/10 rounded-2xl p-2 lg:p-3.5 pointer-events-auto flex flex-col justify-between overflow-hidden shadow-xl shrink-0">
+        <aside className="w-60 md:w-72 lg:w-96 aaa-panel rounded-2xl p-2 lg:p-3.5 pointer-events-auto flex flex-col justify-between overflow-hidden shrink-0">
           {/* Active Coach Compact Summary + Live SVG Livery Preview */}
           {rightTab !== 'workshop' ? (
             <div className="pb-1.5 lg:pb-2 border-b border-white/10 shrink-0">
@@ -416,29 +442,40 @@ export function GarageScreen({
                   {currentCustom.registrationNumber}
                 </span>
               </div>
-              <div className="my-1 rounded-xl bg-neutral-950/85 border border-white/8 px-2 py-1 flex items-center justify-center">
+              <div className="my-1 rounded-xl sim-card px-2 py-1 flex items-center justify-center">
                 <BusCoachArtwork
                   livery={selectedLivery}
                   bodyColorHex={currentCustom.bodyColorHex}
                   stripeColorHex={currentCustom.stripeColorHex}
                   registrationNumber={currentCustom.registrationNumber}
                   wheelStyleId={currentCustom.wheelStyleId}
+                  headlightStyleId={currentCustom.headlightStyleId}
                   compact
                   className="max-w-[155px] lg:max-w-[185px]"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-1 lg:gap-1.5 text-[9px] lg:text-[10px] font-mono tabular-nums text-center">
-                <div className="bg-white/5 rounded-lg py-0.5 lg:py-1">
-                  <span className="text-neutral-400">HP </span>
+              <div className="grid grid-cols-5 gap-1 text-[8px] lg:text-[9px] font-mono tabular-nums text-center">
+                <div className="sim-card rounded-lg py-0.5 lg:py-1">
+                  <span className="text-slate-400 block">HP</span>
                   <span className="font-bold text-white">{selectedSpec.engineHp}</span>
                 </div>
-                <div className="bg-white/5 rounded-lg py-0.5 lg:py-1">
-                  <span className="text-neutral-400">Max </span>
+                <div className="sim-card rounded-lg py-0.5 lg:py-1">
+                  <span className="text-slate-400 block">Nm</span>
+                  <span className="font-bold text-amber-300">{selectedSpec.torqueNm}</span>
+                </div>
+                <div className="sim-card rounded-lg py-0.5 lg:py-1">
+                  <span className="text-slate-400 block">Tank</span>
+                  <span className="font-bold text-sky-300">{selectedSpec.fuelCapacityLiters}L</span>
+                </div>
+                <div className="sim-card rounded-lg py-0.5 lg:py-1">
+                  <span className="text-slate-400 block">Max</span>
                   <span className="font-bold text-emerald-400">{selectedSpec.topSpeedKmh}</span>
                 </div>
-                <div className="bg-white/5 rounded-lg py-0.5 lg:py-1">
-                  <span className="text-neutral-400">Seats </span>
-                  <span className="font-bold text-amber-300">{selectedSpec.seats}</span>
+                <div className="sim-card rounded-lg py-0.5 lg:py-1">
+                  <span className="text-slate-400 block">Gear</span>
+                  <span className="font-bold text-amber-400">
+                    {progress.settings.manualGearbox ? '6MT' : '6AT'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -458,12 +495,14 @@ export function GarageScreen({
             </div>
           )}
 
-          {/* 4 Compact Sub-Tabs */}
-          <div className="grid grid-cols-4 gap-1 my-1.5 p-0.5 lg:p-1 rounded-xl bg-neutral-950 border border-white/10 shrink-0">
+          {/* 4 Compact Sub-Tabs Unified to Amber Active Highlight */}
+          <div className="grid grid-cols-4 gap-1 my-1.5 p-0.5 lg:p-1 rounded-xl bg-[#0b0e14] border border-white/10 shrink-0">
             <button
               onClick={() => setRightTab('paint')}
               className={`min-h-[28px] lg:min-h-[30px] rounded-lg text-[9px] lg:text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                rightTab === 'paint' ? 'bg-sky-500 text-white' : 'text-neutral-300 hover:bg-white/5'
+                rightTab === 'paint'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-[#0b0e14] font-black'
+                  : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               <Palette className="w-3 h-3" />
@@ -472,7 +511,9 @@ export function GarageScreen({
             <button
               onClick={() => setRightTab('interior')}
               className={`min-h-[28px] lg:min-h-[30px] rounded-lg text-[9px] lg:text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                rightTab === 'interior' ? 'bg-amber-500 text-neutral-950' : 'text-neutral-300 hover:bg-white/5'
+                rightTab === 'interior'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-[#0b0e14] font-black'
+                  : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               <Disc className="w-3 h-3" />
@@ -481,7 +522,9 @@ export function GarageScreen({
             <button
               onClick={() => setRightTab('upgrades')}
               className={`min-h-[28px] lg:min-h-[30px] rounded-lg text-[9px] lg:text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                rightTab === 'upgrades' ? 'bg-emerald-600 text-white' : 'text-neutral-300 hover:bg-white/5'
+                rightTab === 'upgrades'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-[#0b0e14] font-black'
+                  : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               <Sparkles className="w-3 h-3" />
@@ -491,10 +534,10 @@ export function GarageScreen({
               onClick={() => setRightTab('workshop')}
               className={`min-h-[28px] lg:min-h-[30px] rounded-lg text-[9px] lg:text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                 rightTab === 'workshop'
-                  ? 'bg-red-600 text-white'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-[#0b0e14] font-black'
                   : vehicleCondition.overall < 85
                     ? 'text-amber-300 hover:bg-white/5'
-                    : 'text-neutral-300 hover:bg-white/5'
+                    : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               <Wrench className="w-3 h-3" />
@@ -507,7 +550,7 @@ export function GarageScreen({
             {rightTab === 'paint' && (
               <div className="space-y-1.5 lg:space-y-2.5">
                 <div>
-                  <label className="block text-[9px] lg:text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">
+                  <label className="block text-[9px] lg:text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                     Coach Paint &amp; Stripe Livery
                   </label>
                   <div className="grid grid-cols-4 gap-1 lg:gap-1.5">
@@ -524,7 +567,7 @@ export function GarageScreen({
                             })
                           }
                           className={`h-6 lg:h-8 rounded-lg border-2 flex items-center justify-center cursor-pointer transition-transform ${
-                            active ? 'border-white scale-105' : 'border-white/20 hover:scale-105'
+                            active ? 'border-amber-300 scale-105' : 'border-white/20 hover:scale-105'
                           }`}
                           style={{ backgroundColor: p.hex }}
                         >
@@ -536,7 +579,7 @@ export function GarageScreen({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                     Tamil Nadu Registration Plate
                   </label>
                   <input
@@ -546,13 +589,13 @@ export function GarageScreen({
                     onChange={(e) =>
                       patchCustom({ registrationNumber: e.target.value.toUpperCase() })
                     }
-                    className="w-full min-h-[34px] px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-200 font-mono font-bold text-xs tracking-wider focus:outline-none focus:border-amber-300"
+                    className="w-full min-h-[34px] px-2.5 py-1 rounded-xl bg-amber-400/12 border border-amber-400/40 text-amber-200 font-mono font-bold text-xs tracking-wider focus:outline-none focus:border-amber-300"
                     placeholder="TN 38 N 1402"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                     Wheel Trim Style
                   </label>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -565,11 +608,109 @@ export function GarageScreen({
                           className={`py-1.5 rounded-xl border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
                             active
                               ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                              : 'bg-white/5 border-white/10 text-neutral-300 hover:bg-white/10'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
                           }`}
                         >
                           <Disc className="w-3.5 h-3.5" />
                           <span>{w.id.toUpperCase()}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Headlight Beam &amp; DRL Optics
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {HEADLIGHT_STYLES.map((hl) => {
+                      const active = (currentCustom.headlightStyleId || 'halogen') === hl.id;
+                      return (
+                        <button
+                          key={hl.id}
+                          title={hl.name}
+                          onClick={() => patchCustom({ headlightStyleId: hl.id })}
+                          className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                            active
+                              ? 'bg-[#C8A45B]/20 border-[#C8A45B] text-[#F5F3ED]'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <Lightbulb className="w-3 h-3 shrink-0" style={{ color: hl.cssHex }} />
+                          <span className="truncate">
+                            {hl.id === 'amber_drl' ? 'AMBER' : hl.id.toUpperCase()}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Side Mirror Trim
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {MIRROR_STYLES.map((ms) => {
+                      const active = (currentCustom.mirrorStyleId || 'tnstc_black') === ms.id;
+                      return (
+                        <button
+                          key={ms.id}
+                          title={ms.name}
+                          onClick={() => patchCustom({ mirrorStyleId: ms.id })}
+                          className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                            active
+                              ? 'bg-[#C8A45B]/20 border-[#C8A45B] text-[#F5F3ED]'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
+                            style={{ backgroundColor: ms.cssHex }}
+                          />
+                          <span className="truncate">
+                            {ms.id === 'tnstc_black'
+                              ? 'MATTE'
+                              : ms.id === 'highway_chrome'
+                                ? 'CHROME'
+                                : 'GOLD'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Tyre Sidewall Profile
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {TYRE_STYLES.map((ts) => {
+                      const active = (currentCustom.tyreStyleId || 'std_highway') === ts.id;
+                      return (
+                        <button
+                          key={ts.id}
+                          title={ts.name}
+                          onClick={() => patchCustom({ tyreStyleId: ts.id })}
+                          className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                            active
+                              ? 'bg-[#C8A45B]/20 border-[#C8A45B] text-[#F5F3ED]'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
+                            style={{ backgroundColor: ts.cssHex }}
+                          />
+                          <span className="truncate">
+                            {ts.id === 'std_highway'
+                              ? 'STD'
+                              : ts.id === 'gold_ring'
+                                ? 'GOLD'
+                                : 'WHITE'}
+                          </span>
                         </button>
                       );
                     })}
@@ -581,7 +722,7 @@ export function GarageScreen({
             {rightTab === 'interior' && (
               <div className="space-y-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                     Cabin Upholstery
                   </label>
                   <div className="space-y-1">
@@ -593,8 +734,8 @@ export function GarageScreen({
                           onClick={() => patchCustom({ upholsteryId: u.id })}
                           className={`w-full px-2.5 py-1.5 rounded-xl border text-left text-[11px] font-semibold flex items-center justify-between cursor-pointer ${
                             active
-                              ? 'bg-sky-500/20 border-sky-400 text-white'
-                              : 'bg-white/5 border-white/10 text-neutral-300 hover:bg-white/10'
+                              ? 'bg-amber-500/18 border-amber-400 text-white'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
                           }`}
                         >
                           <span className="flex items-center gap-2 truncate">
@@ -604,7 +745,35 @@ export function GarageScreen({
                             />
                             <span className="truncate">{u.name}</span>
                           </span>
-                          {active && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                          {active && <Check className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Dashboard Accessory
+                  </label>
+                  <div className="space-y-1">
+                    {DASH_ACCESSORIES.map((acc) => {
+                      const active = (currentCustom.dashAccessoryId || 'none') === acc.id;
+                      return (
+                        <button
+                          key={acc.id}
+                          onClick={() => patchCustom({ dashAccessoryId: acc.id })}
+                          className={`w-full px-2.5 py-1.5 rounded-xl border text-left text-[11px] font-semibold flex items-center justify-between gap-2 cursor-pointer ${
+                            active
+                              ? 'bg-[#C8A45B]/18 border-[#C8A45B] text-[#F5F3ED]'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">{acc.name}</div>
+                            <div className="text-[9px] text-[#A6A6A6] truncate">{acc.desc}</div>
+                          </div>
+                          {active && <Check className="w-3.5 h-3.5 text-[#C8A45B] shrink-0" />}
                         </button>
                       );
                     })}
@@ -612,10 +781,10 @@ export function GarageScreen({
                 </div>
 
                 {/* Condition & Quick Wash/Overhaul */}
-                <div className="p-2 rounded-xl bg-neutral-950/90 border border-white/10 space-y-1.5">
+                <div className="p-2 rounded-xl sim-card space-y-1.5">
                   <div className="grid grid-cols-2 gap-2 text-[10px] font-mono tabular-nums">
                     <div>
-                      <div className="flex justify-between text-neutral-400 mb-0.5">
+                      <div className="flex justify-between text-slate-400 mb-0.5">
                         <span>Condition</span>
                         <span className={textTone(vehicleCondition.overall)}>
                           {vehicleCondition.overall}%
@@ -629,7 +798,7 @@ export function GarageScreen({
                       </div>
                     </div>
                     <div>
-                      <div className="flex justify-between text-neutral-400 mb-0.5">
+                      <div className="flex justify-between text-slate-400 mb-0.5">
                         <span>Dust</span>
                         <span className={progress.dirtinessPct > 55 ? 'text-amber-400' : 'text-sky-300'}>
                           {Math.round(progress.dirtinessPct)}%
@@ -646,15 +815,22 @@ export function GarageScreen({
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       disabled={repairCost === 0 || progress.money < repairCost}
-                      onClick={() => (onRepairService ? onRepairService('full_body') : onRepairBus())}
-                      className="min-h-[30px] py-1 px-2 rounded-lg text-[10px] font-bold bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer font-mono tabular-nums"
+                      onClick={() => {
+                        if (onRepairService) onRepairService('full_body');
+                        else onRepairBus();
+                        setServiceBanner('Coach Overhaul Completed');
+                      }}
+                      className="min-h-[30px] py-1 px-2 rounded-lg text-[10px] font-bold bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer font-mono tabular-nums"
                     >
                       {repairCost === 0 ? 'Healthy' : `Full Fix (-₹${repairCost})`}
                     </button>
                     <button
                       disabled={washCost === 0 || progress.money < washCost}
-                      onClick={onWashBus}
-                      className="min-h-[30px] py-1 px-2 rounded-lg text-[10px] font-bold bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer font-mono tabular-nums"
+                      onClick={() => {
+                        onWashBus();
+                        setServiceBanner('Foam & Mud Wash Completed');
+                      }}
+                      className="min-h-[30px] py-1 px-2 rounded-lg text-[10px] font-bold bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer font-mono tabular-nums"
                     >
                       {washCost === 0 ? 'Clean' : `Wash (-₹${washCost})`}
                     </button>
@@ -666,7 +842,7 @@ export function GarageScreen({
             {rightTab === 'upgrades' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Installed Performance Parts ({progress.equippedUpgrades.length})
                   </span>
                   <div className="flex items-center gap-1">
@@ -677,7 +853,7 @@ export function GarageScreen({
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-[10px] font-mono text-neutral-400 tabular-nums">
+                    <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                       {safePartsPage + 1}/{totalPartsPages}
                     </span>
                     <button
@@ -697,22 +873,22 @@ export function GarageScreen({
                     <div
                       key={u.id}
                       className={`p-2.5 rounded-xl border ${
-                        equipped ? 'bg-emerald-500/15 border-emerald-400/50' : 'bg-white/5 border-white/10'
+                        equipped ? 'bg-amber-500/12 border-amber-400/50' : 'sim-card'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-white truncate">{u.name}</span>
                         <span className="text-[10px] font-mono text-amber-300 shrink-0">{u.statBoost}</span>
                       </div>
-                      <p className="text-[10px] text-neutral-400 mt-0.5 line-clamp-1">{u.description}</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">{u.description}</p>
                       <div className="mt-1.5">
                         {owned ? (
                           <button
                             onClick={() => onToggleUpgrade(u.id)}
                             className={`w-full min-h-[28px] py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
                               equipped
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-white/10 hover:bg-white/20 text-neutral-200'
+                                ? 'sim-btn-amber'
+                                : 'bg-white/10 hover:bg-white/20 text-slate-200'
                             }`}
                           >
                             {equipped ? 'Equipped (Click to Remove)' : 'Equip Part'}
@@ -720,7 +896,7 @@ export function GarageScreen({
                         ) : (
                           <button
                             onClick={onOpenShop}
-                            className="w-full min-h-[28px] py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 text-[11px] font-bold cursor-pointer"
+                            className="w-full min-h-[28px] py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-300 text-[11px] font-bold cursor-pointer"
                           >
                             Buy in Shop (₹{u.price})
                           </button>
@@ -735,13 +911,16 @@ export function GarageScreen({
             {rightTab === 'workshop' && (
               <div className="space-y-2">
                 {/* 11-Subsystem Vehicle Damage Dashboard */}
-                <div className="p-2 rounded-xl bg-neutral-950/90 border border-white/10 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                <div className="p-2 rounded-xl sim-card space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     <span>11-Point Coach Diagnostics</span>
                     <button
                       disabled={washCost === 0 || progress.money < washCost}
-                      onClick={onWashBus}
-                      className="px-2 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-sky-200 disabled:opacity-40 cursor-pointer font-mono text-[9px]"
+                      onClick={() => {
+                        onWashBus();
+                        setServiceBanner('Coach Washed & Detailed');
+                      }}
+                      className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 disabled:opacity-40 cursor-pointer font-mono text-[9px]"
                     >
                       {washCost === 0 ? 'Body Clean' : `Wash ₹${washCost}`}
                     </button>
@@ -749,7 +928,7 @@ export function GarageScreen({
                   <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[9px] font-mono tabular-nums">
                     {subsystemBars.map((s) => (
                       <div key={s.label}>
-                        <div className="flex justify-between text-neutral-300">
+                        <div className="flex justify-between text-slate-300">
                           <span>{s.label}</span>
                           <span className={textTone(s.value)}>{Math.round(s.value)}%</span>
                         </div>
@@ -781,11 +960,11 @@ export function GarageScreen({
                     return (
                       <div
                         key={svc.id}
-                        className="p-2 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
+                        className="p-2 rounded-xl sim-card flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-[11px] font-bold text-white truncate">{svc.name}</div>
-                          <div className="text-[9px] text-neutral-400 truncate">
+                          <div className="text-[9px] text-slate-400 truncate">
                             {svc.timeLabel} · {svc.desc}
                           </div>
                         </div>
@@ -796,8 +975,8 @@ export function GarageScreen({
                             cost === 0
                               ? 'bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 cursor-default'
                               : affordable
-                                ? 'bg-amber-500 hover:bg-amber-400 text-neutral-950'
-                                : 'bg-white/5 border border-white/10 text-neutral-500 cursor-not-allowed'
+                                ? 'sim-btn-amber'
+                                : 'bg-white/5 border border-white/10 text-slate-500 cursor-not-allowed'
                           }`}
                         >
                           {cost === 0 ? 'OK' : `₹${cost}`}
@@ -814,8 +993,8 @@ export function GarageScreen({
 
       {/* Workshop Service Confirmation Modal */}
       {pendingService && (
-        <div className="fixed inset-0 z-50 bg-neutral-950/90 flex items-center justify-center safe-area-screen p-4 pointer-events-auto">
-          <div className="w-full max-w-md rounded-2xl bg-neutral-900 border border-amber-400/40 shadow-2xl p-4 space-y-3 text-white">
+        <div className="fixed inset-0 z-50 bg-[#070a10]/90 flex items-center justify-center safe-area-screen p-4 pointer-events-auto">
+          <div className="w-full max-w-md rounded-2xl aaa-panel border-amber-400/40 shadow-2xl p-4 space-y-3 text-white">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0">
@@ -826,7 +1005,7 @@ export function GarageScreen({
                     Confirm Depot Workshop Job · {pendingService.def.timeLabel}
                   </div>
                   <h3 className="text-base font-black text-white mt-0.5">{pendingService.def.name}</h3>
-                  <p className="text-xs text-neutral-400 mt-0.5">{pendingService.def.desc}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">{pendingService.def.desc}</p>
                 </div>
               </div>
               <button
@@ -837,8 +1016,8 @@ export function GarageScreen({
               </button>
             </div>
 
-            <div className="rounded-xl bg-neutral-950 border border-white/10 p-3 space-y-1.5 text-xs font-mono tabular-nums">
-              <div className="flex justify-between text-neutral-300">
+            <div className="rounded-xl sim-card p-3 space-y-1.5 text-xs font-mono tabular-nums">
+              <div className="flex justify-between text-slate-300">
                 <span>Current Balance</span>
                 <span>₹{progress.money.toLocaleString('en-IN')}</span>
               </div>
@@ -868,7 +1047,7 @@ export function GarageScreen({
               </button>
               <button
                 onClick={confirmWorkshopService}
-                className="min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-black text-white cursor-pointer"
+                className="min-h-[40px] rounded-xl sim-btn-amber text-xs font-black cursor-pointer"
               >
                 Authorize Repair
               </button>
@@ -876,6 +1055,21 @@ export function GarageScreen({
           </div>
         </div>
       )}
+
+      {/* GPU-Composited Workshop Service Toast */}
+      <div
+        className={`pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 z-50 transition-all duration-300 ${
+          serviceBanner ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+        }`}
+        aria-live="polite"
+      >
+        {serviceBanner && (
+          <div className="px-4 py-2 rounded-xl sim-btn-amber text-xs font-black shadow-xl flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{serviceBanner}</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

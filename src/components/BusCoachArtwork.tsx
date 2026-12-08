@@ -7,6 +7,7 @@ export interface BusCoachArtworkProps {
   stripeColorHex?: number;
   registrationNumber?: string;
   wheelStyleId?: string;
+  headlightStyleId?: string;
   compact?: boolean;
   className?: string;
 }
@@ -38,9 +39,12 @@ export function BusCoachArtwork({
   stripeColorHex,
   registrationNumber,
   wheelStyleId = 'steel',
+  headlightStyleId = 'halogen',
   compact = false,
   className = '',
 }: BusCoachArtworkProps) {
+  const lampCss =
+    headlightStyleId === 'xenon' ? '#bae6fd' : headlightStyleId === 'amber_drl' ? '#fbbf24' : '#fef08a';
   const uid = useId().replace(/:/g, '');
   const bodyHex = bodyColorHex !== undefined ? hexToCss(bodyColorHex) : livery.primaryColor;
   const stripeHex = stripeColorHex !== undefined ? hexToCss(stripeColorHex) : livery.accentColor;
@@ -48,13 +52,17 @@ export function BusCoachArtwork({
   const bodyShade = mixHex(bodyHex, '#090d14', 0.36);
   const bodyHighlight = mixHex(bodyHex, '#ffffff', 0.22);
 
+  const cat = livery.busCategory;
   const isMultiAxle = livery.id === 'private_luxury_volvo';
   const isSleeper = Boolean(livery.isSleeper);
-  const hasAcPod = isMultiAxle || isSleeper || livery.id === 'setc_ultra_deluxe';
-  const hasRoofRack = livery.id === 'tnstc_ordinary' || livery.id === 'tnstc_mofussil' || livery.id === 'tnstc_express';
+  const isTownBus = cat === 'city_town' || livery.id === 'tnstc_town_metro';
+  const isHillBus = cat === 'hill_bus' || livery.id === 'tnstc_nilgiri_hill';
+  const hasAcPod = isMultiAxle || isSleeper || cat === 'setc_long' || livery.id === 'tnstc_deluxe';
+  const hasRoofRack = isHillBus || cat === 'gov_ordinary' || livery.id === 'tnstc_express';
+  const hasUnderfloorBays = cat === 'setc_long' || cat === 'private_operator' || livery.id === 'tnstc_deluxe';
   const regPlate = (registrationNumber || livery.defaultReg).slice(0, 14);
 
-  const wheelPositions = isMultiAxle ? [76, 114, 286] : [92, 282];
+  const wheelPositions = isMultiAxle ? [76, 114, 286] : isHillBus ? [102, 274] : [92, 282];
 
   const renderWheel = (cx: number) => (
     <g key={cx} transform={`translate(${cx}, 109)`}>
@@ -142,18 +150,25 @@ export function BusCoachArtwork({
         </g>
       )}
       {hasRoofRack && (
-        <g opacity="0.85">
-          <line x1="58" y1="17" x2="255" y2="17" stroke="#94a3b8" strokeWidth="1.4" />
-          <line x1="58" y1="20.5" x2="255" y2="20.5" stroke="#64748b" strokeWidth="1.2" />
-          {[68, 108, 152, 198, 245].map((rx) => (
-            <line key={rx} x1={rx} y1="17" x2={rx} y2="22" stroke="#cbd5e1" strokeWidth="1.3" />
+        <g opacity="0.9">
+          <line x1={isHillBus ? '70' : '58'} y1="16.5" x2={isHillBus ? '245' : '255'} y2="16.5" stroke="#94a3b8" strokeWidth={isHillBus ? '1.8' : '1.4'} />
+          <line x1={isHillBus ? '70' : '58'} y1="20.5" x2={isHillBus ? '245' : '255'} y2="20.5" stroke="#64748b" strokeWidth="1.2" />
+          {[76, 112, 152, 198, 240].map((rx) => (
+            <line key={rx} x1={rx} y1="16.5" x2={rx} y2="22" stroke="#cbd5e1" strokeWidth="1.3" />
           ))}
+          {(isHillBus || cat === 'gov_ordinary') && (
+            <path d="M 24 30 L 18 30 L 18 92 L 24 92" fill="none" stroke="#cbd5e1" strokeWidth="1.4" />
+          )}
         </g>
       )}
 
       {/* Main Coach Shell */}
       <path
-        d="M 24 108 L 24 31 Q 24 21 35 21 L 312 21 Q 326 21 332 35 L 339 74 Q 341 96 336 108 L 24 108 Z"
+        d={
+          isHillBus
+            ? 'M 42 108 L 42 31 Q 42 21 52 21 L 310 21 Q 324 21 330 35 L 337 74 Q 339 96 334 108 L 42 108 Z'
+            : 'M 24 108 L 24 31 Q 24 21 35 21 L 312 21 Q 326 21 332 35 L 339 74 Q 341 96 336 108 L 24 108 Z'
+        }
         fill={`url(#bodyGrad-${uid})`}
         stroke="#e2e8f0"
         strokeOpacity="0.22"
@@ -281,23 +296,45 @@ export function BusCoachArtwork({
         </g>
       )}
 
+      {/* Town Bus Twin Rear Passenger Exit Door */}
+      {isTownBus && (
+        <g>
+          <rect x="44" y="33" width="24" height="68" rx="2" fill={bodyShade} stroke="#0f172a" strokeWidth="1" />
+          <rect x="47" y="37" width="18" height="31" rx="1.5" fill={`url(#glassGrad-${uid})`} />
+          <line x1="56" y1="37" x2="56" y2="100" stroke="#090d14" strokeWidth="1" />
+        </g>
+      )}
+
       {/* Luggage Bay Panel Lines & Lower Skirt */}
-      <g opacity="0.55">
-        <rect x="136" y="88" width="44" height="17" rx="1.5" fill="none" stroke="#0f172a" strokeWidth="0.9" />
-        <rect x="184" y="88" width="44" height="17" rx="1.5" fill="none" stroke="#0f172a" strokeWidth="0.9" />
-      </g>
+      {hasUnderfloorBays && (
+        <g opacity="0.7">
+          <rect x="136" y="88" width="44" height="17" rx="1.5" fill="none" stroke="#e2e8f0" strokeOpacity="0.45" strokeWidth="1" />
+          <rect x="184" y="88" width="44" height="17" rx="1.5" fill="none" stroke="#e2e8f0" strokeOpacity="0.45" strokeWidth="1" />
+          <rect x="155" y="95" width="8" height="2" rx="0.8" fill="#cbd5e1" />
+          <rect x="203" y="95" width="8" height="2" rx="0.8" fill="#cbd5e1" />
+        </g>
+      )}
 
       {/* Side Mirror Arm */}
       <path d="M 332 40 L 344 40 L 344 54 L 339 54" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" />
       <rect x="342" y="42" width="4.5" height="11" rx="1.2" fill="#1e293b" stroke="#cbd5e1" strokeWidth="0.6" />
 
-      {/* Bumpers, Lamps & Side Markers */}
-      <rect x="21" y="100" width="12" height="9" rx="2" fill="#1e293b" />
+      {/* Bumpers, Lamps & Hill/Private Hardware */}
+      <rect x={isHillBus ? '39' : '21'} y="100" width="12" height="9" rx="2" fill="#1e293b" />
       <rect x="328" y="99" width="13" height="10" rx="2" fill="#1e293b" />
+      {isHillBus && (
+        <>
+          <rect x="339" y="95" width="5.5" height="12" rx="1.2" fill="#cbd5e1" stroke="#475569" strokeWidth="0.6" />
+          <circle cx="337" cy="99" r="3.1" fill="#facc15" stroke="#854d0e" strokeWidth="0.7" />
+        </>
+      )}
+      {cat === 'private_operator' && (
+        <line x1="333" y1="86" x2="339" y2="84" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" />
+      )}
       {/* Tail Lamp */}
-      <rect x="24" y="87" width="4.5" height="11" rx="1" fill="#ef4444" />
+      <rect x={isHillBus ? '42' : '24'} y="87" width="4.5" height="11" rx="1" fill="#ef4444" />
       {/* Front Headlamp */}
-      <rect x="333" y="88" width="6" height="8" rx="1.5" fill="#fef08a" />
+      <rect x="333" y="88" width="6" height="8" rx="1.5" fill={lampCss} />
       {/* Side Amber Clearance Lights */}
       {[56, 158, 254].map((mx) => (
         <rect key={mx} x={mx} y="103" width="4.5" height="2" rx="0.8" fill="#f59e0b" />
