@@ -45,12 +45,63 @@ export interface RouteDefinition {
 }
 
 export type BusCategory =
+  | 'mini_bus'
   | 'city_town'
+  | 'low_floor_city'
   | 'gov_ordinary'
   | 'gov_express'
   | 'setc_long'
   | 'private_operator'
   | 'hill_bus';
+
+export interface BusBodyDesignSpec {
+  fasciaStyle:
+    | 'classic_round'
+    | 'mini_shuttle'
+    | 'urban_metro'
+    | 'low_floor_flat'
+    | 'express_quad'
+    | 'setc_swept'
+    | 'luxury_aero'
+    | 'hill_armored';
+  windshieldStyle: 'split_classic' | 'single_panoramic' | 'raked_seamless';
+  headlightStyle:
+    | 'round_twin'
+    | 'compact_rect'
+    | 'urban_led_bar'
+    | 'express_quad'
+    | 'stacked_projector'
+    | 'tri_led_aero';
+  rearStyle:
+    | 'classic_bar'
+    | 'mini_compact'
+    | 'urban_vented'
+    | 'modern_led_pillar'
+    | 'luxury_diffuser';
+  interiorStyle:
+    | 'ordinary_bench'
+    | 'mini_shuttle'
+    | 'town_standing'
+    | 'low_floor_urban'
+    | 'express_2x2'
+    | 'setc_2x1'
+    | 'sleeper_berth';
+  dashStyle:
+    | 'classic_leyland'
+    | 'mini_pod'
+    | 'urban_led'
+    | 'low_floor_tft'
+    | 'express_wraparound'
+    | 'setc_executive'
+    | 'luxury_glass';
+  doorConfig: 'single_front' | 'twin_front_rear' | 'wide_front_center';
+  axleConfig: '4x2 Short-WB' | '4x2 Standard' | '4x2 Low-Entry' | '6x2 Multi-Axle';
+  seatingLayoutLabel: string;
+  chassisTag: string;
+  rearOverhangOffsetZ: number;
+  roofCrownOffsetY: number;
+  skirtDropOffsetY: number;
+}
 
 export interface BusLivery {
   id: string;
@@ -82,13 +133,25 @@ export interface HornSoundOption {
 
 export interface HighwayFacility {
   id: string;
-  type: 'toll' | 'petrol' | 'rail_crossing' | 'bridge' | 'rest_stop' | 'police_check' | 'construction';
+  type:
+    | 'toll'
+    | 'petrol'
+    | 'rail_crossing'
+    | 'bridge'
+    | 'rest_stop'
+    | 'police_check'
+    | 'construction'
+    | 'speed_camera'
+    | 'school_zone'
+    | 'hospital'
+    | 'flood_zone';
   name: string;
   x: number;
   z: number;
   axis: 'vertical' | 'horizontal';
   radius: number;
   fee?: number;
+  maxSpeedKmh?: number;
 }
 
 export interface CurvedRoadSegment {
@@ -1461,7 +1524,213 @@ export const BUS_LIVERIES: BusLivery[] = [
     ledEnglish: 'NILGIRI GHAT 36-HAIRPIN',
     defaultReg: 'TN 43 N 0774',
   },
+  {
+    id: 'tnstc_mini_bus',
+    busClass: 'Mini Bus',
+    busCategory: 'mini_bus',
+    operatorName: 'TNSTC Gramiya Feeder Service',
+    serviceCode: 'M-18',
+    name: 'TNSTC Gramiya Mini Shuttle',
+    tagline: 'கிராமிய மினி பஸ் • Agile Compact Feeder Coach',
+    primaryColor: '#0d9488',
+    secondaryColor: '#fde047',
+    accentColor: '#ffffff',
+    bodyColorHex: 0x0d9488,
+    stripeColorHex: 0xfde047,
+    roofColorHex: 0xf8fafc,
+    hornDefault: 0,
+    ledTamil: 'பொள்ளாச்சி ➔ கிணத்துக்கடவு',
+    ledEnglish: 'GRAMIYA MINI SHUTTLE M-18',
+    defaultReg: 'TN 38 N 5214',
+  },
+  {
+    id: 'mtc_low_floor',
+    busClass: 'Low-Floor AC City',
+    busCategory: 'low_floor_city',
+    operatorName: 'MTC Chennai Metro Division',
+    serviceCode: 'M70-LF',
+    name: 'Chennai MTC Low-Floor AC City',
+    tagline: 'தாழ்தள மாநகர ஏசி பஸ் • Wide-Entry Kneeling Metro Liner',
+    primaryColor: '#0369a1',
+    secondaryColor: '#38bdf8',
+    accentColor: '#fde047',
+    bodyColorHex: 0x0369a1,
+    stripeColorHex: 0x38bdf8,
+    roofColorHex: 0xe0f2fe,
+    hornDefault: 2,
+    ledTamil: 'கோயம்பேடு ➔ கிண்டி ➔ அடையாறு',
+    ledEnglish: 'MTC LOW-FLOOR AC M70',
+    defaultReg: 'TN 01 N 9402',
+  },
 ];
+
+export function getBusDesignSpec(livery: BusLivery): BusBodyDesignSpec {
+  const cat = livery.busCategory || 'gov_ordinary';
+  if (livery.id === 'private_luxury_volvo') {
+    return {
+      fasciaStyle: 'luxury_aero',
+      windshieldStyle: 'raked_seamless',
+      headlightStyle: 'tri_led_aero',
+      rearStyle: 'luxury_diffuser',
+      interiorStyle: 'setc_2x1',
+      dashStyle: 'luxury_glass',
+      doorConfig: 'single_front',
+      axleConfig: '6x2 Multi-Axle',
+      seatingLayoutLabel: '2+1 Executive Recliner',
+      chassisTag: '6x2 Multi-Axle Panorama',
+      rearOverhangOffsetZ: -0.92,
+      roofCrownOffsetY: 0.08,
+      skirtDropOffsetY: -0.04,
+    };
+  }
+  if (livery.isSleeper) {
+    return {
+      fasciaStyle: 'setc_swept',
+      windshieldStyle: 'raked_seamless',
+      headlightStyle: 'stacked_projector',
+      rearStyle: 'modern_led_pillar',
+      interiorStyle: 'sleeper_berth',
+      dashStyle: cat === 'private_operator' ? 'luxury_glass' : 'setc_executive',
+      doorConfig: 'single_front',
+      axleConfig: '4x2 Standard',
+      seatingLayoutLabel: 'Double-Tier Sleeper Berths',
+      chassisTag: 'High-Deck AC Sleeper',
+      rearOverhangOffsetZ: -0.75,
+      roofCrownOffsetY: 0.24,
+      skirtDropOffsetY: -0.02,
+    };
+  }
+  switch (cat) {
+    case 'mini_bus':
+      return {
+        fasciaStyle: 'mini_shuttle',
+        windshieldStyle: 'split_classic',
+        headlightStyle: 'compact_rect',
+        rearStyle: 'mini_compact',
+        interiorStyle: 'mini_shuttle',
+        dashStyle: 'mini_pod',
+        doorConfig: 'single_front',
+        axleConfig: '4x2 Short-WB',
+        seatingLayoutLabel: '2+1 Compact Shuttle',
+        chassisTag: '7.6m Short-WB Feeder',
+        rearOverhangOffsetZ: 1.25,
+        roofCrownOffsetY: -0.08,
+        skirtDropOffsetY: 0.03,
+      };
+    case 'low_floor_city':
+      return {
+        fasciaStyle: 'low_floor_flat',
+        windshieldStyle: 'single_panoramic',
+        headlightStyle: 'urban_led_bar',
+        rearStyle: 'modern_led_pillar',
+        interiorStyle: 'low_floor_urban',
+        dashStyle: 'low_floor_tft',
+        doorConfig: 'wide_front_center',
+        axleConfig: '4x2 Low-Entry',
+        seatingLayoutLabel: 'Perimeter 2+1 & Standing Bay',
+        chassisTag: '400mm Low-Entry Kneeling',
+        rearOverhangOffsetZ: -0.1,
+        roofCrownOffsetY: 0.02,
+        skirtDropOffsetY: -0.14,
+      };
+    case 'city_town':
+      return {
+        fasciaStyle: 'urban_metro',
+        windshieldStyle: 'single_panoramic',
+        headlightStyle: 'urban_led_bar',
+        rearStyle: 'urban_vented',
+        interiorStyle: 'town_standing',
+        dashStyle: 'urban_led',
+        doorConfig: 'twin_front_rear',
+        axleConfig: '4x2 Standard',
+        seatingLayoutLabel: 'Twin-Door 3+2 & Standees',
+        chassisTag: '11.0m Twin-Door Metro',
+        rearOverhangOffsetZ: 0,
+        roofCrownOffsetY: 0,
+        skirtDropOffsetY: -0.03,
+      };
+    case 'hill_bus':
+      return {
+        fasciaStyle: 'hill_armored',
+        windshieldStyle: 'split_classic',
+        headlightStyle: 'round_twin',
+        rearStyle: 'classic_bar',
+        interiorStyle: 'express_2x2',
+        dashStyle: 'classic_leyland',
+        doorConfig: 'single_front',
+        axleConfig: '4x2 Short-WB',
+        seatingLayoutLabel: '2+2 High-Grip Ghat',
+        chassisTag: '9.2m Lifted Ghat Frame',
+        rearOverhangOffsetZ: 0.65,
+        roofCrownOffsetY: 0.02,
+        skirtDropOffsetY: 0.08,
+      };
+    case 'gov_express':
+      return {
+        fasciaStyle: 'express_quad',
+        windshieldStyle: 'split_classic',
+        headlightStyle: 'express_quad',
+        rearStyle: 'urban_vented',
+        interiorStyle: 'express_2x2',
+        dashStyle: 'express_wraparound',
+        doorConfig: 'single_front',
+        axleConfig: '4x2 Standard',
+        seatingLayoutLabel: '2+2 High-Back Express',
+        chassisTag: '12.0m Express Aero Frame',
+        rearOverhangOffsetZ: -0.28,
+        roofCrownOffsetY: 0.02,
+        skirtDropOffsetY: 0,
+      };
+    case 'setc_long':
+      return {
+        fasciaStyle: 'setc_swept',
+        windshieldStyle: 'raked_seamless',
+        headlightStyle: 'stacked_projector',
+        rearStyle: 'modern_led_pillar',
+        interiorStyle: 'setc_2x1',
+        dashStyle: 'setc_executive',
+        doorConfig: 'single_front',
+        axleConfig: '4x2 Standard',
+        seatingLayoutLabel: '2+1 Executive Push-Back',
+        chassisTag: '12.5m Long-Haul Cruiser',
+        rearOverhangOffsetZ: -0.58,
+        roofCrownOffsetY: 0.04,
+        skirtDropOffsetY: -0.02,
+      };
+    case 'private_operator':
+      return {
+        fasciaStyle: 'luxury_aero',
+        windshieldStyle: 'raked_seamless',
+        headlightStyle: 'tri_led_aero',
+        rearStyle: 'luxury_diffuser',
+        interiorStyle: 'setc_2x1',
+        dashStyle: 'luxury_glass',
+        doorConfig: 'single_front',
+        axleConfig: '4x2 Standard',
+        seatingLayoutLabel: '2+1 Executive Semi-Sleeper',
+        chassisTag: '13.2m Intercity Coach',
+        rearOverhangOffsetZ: -0.7,
+        roofCrownOffsetY: 0.06,
+        skirtDropOffsetY: -0.03,
+      };
+    default:
+      return {
+        fasciaStyle: 'classic_round',
+        windshieldStyle: 'split_classic',
+        headlightStyle: 'round_twin',
+        rearStyle: 'classic_bar',
+        interiorStyle: 'ordinary_bench',
+        dashStyle: 'classic_leyland',
+        doorConfig: 'single_front',
+        axleConfig: '4x2 Standard',
+        seatingLayoutLabel: '3+2 Classic Ordinary',
+        chassisTag: 'Viking Front-Engine 4x2',
+        rearOverhangOffsetZ: livery.id === 'tnstc_mofussil' ? -0.18 : 0,
+        roofCrownOffsetY: 0,
+        skirtDropOffsetY: 0,
+      };
+  }
+}
 
 export const HIGHWAY_FACILITIES: HighwayFacility[] = [
   // FASTag Toll Plazas across every major National Highway
@@ -1540,6 +1809,33 @@ export const HIGHWAY_FACILITIES: HighwayFacility[] = [
   { id: 'bridge_kabini', type: 'bridge', name: 'Kabini River Bridge (Nanjangud)', x: -55000, z: -169000, axis: 'vertical', radius: 26 },
   { id: 'rest_thanjavur', type: 'rest_stop', name: 'Thanjavur Chola Highway Tea & Tiffin Plaza', x: 248000, z: 46000, axis: 'horizontal', radius: 22 },
   { id: 'rest_gundlupet', type: 'rest_stop', name: 'Gundlupet Jungle Safari Highway Plaza', x: -56500, z: -149000, axis: 'vertical', radius: 22 },
+
+  // Automated ANPR Speed Enforcement Radar Gantries across TN National Highways
+  { id: 'cam_nh544_avinashi', type: 'speed_camera', name: 'NH-544 Avinashi ANPR Speed Radar (80 KM/H)', x: 16500, z: -18500, axis: 'horizontal', radius: 24, maxSpeedKmh: 80 },
+  { id: 'cam_kovai_city', type: 'speed_camera', name: 'Gandhipuram–Avinashi Rd Speed Cam (60 KM/H)', x: -14400, z: -6100, axis: 'vertical', radius: 22, maxSpeedKmh: 60 },
+  { id: 'cam_nh44_salem', type: 'speed_camera', name: 'NH-44 Salem–Thoppur Speed Trap (75 KM/H)', x: 136000, z: -84000, axis: 'vertical', radius: 24, maxSpeedKmh: 75 },
+  { id: 'cam_nh48_vellore', type: 'speed_camera', name: 'NH-48 Vellore Six-Lane ANPR Radar (80 KM/H)', x: 225000, z: -176000, axis: 'horizontal', radius: 24, maxSpeedKmh: 80 },
+  { id: 'cam_nh45_gst', type: 'speed_camera', name: 'GST NH-45 Tindivanam Radar Gantry (80 KM/H)', x: 274000, z: -156000, axis: 'vertical', radius: 24, maxSpeedKmh: 80 },
+  { id: 'cam_nh44_madurai', type: 'speed_camera', name: 'NH-44 Dindigul–Madurai Radar (75 KM/H)', x: 112000, z: 114000, axis: 'vertical', radius: 24, maxSpeedKmh: 75 },
+
+  // School Zones (30 km/h pedestrian safety corridors)
+  { id: 'school_kovai_rs', type: 'school_zone', name: 'Gandhipuram Govt Higher Sec School Zone (30 KM/H)', x: -14400, z: -12400, axis: 'vertical', radius: 28, maxSpeedKmh: 30 },
+  { id: 'school_ukkadam', type: 'school_zone', name: 'Ukkadam Girls High School Zone (30 KM/H)', x: -14400, z: 4200, axis: 'vertical', radius: 28, maxSpeedKmh: 30 },
+  { id: 'school_erode', type: 'school_zone', name: 'Erode Bharathi Vidya School Zone (30 KM/H)', x: 76000, z: -38000, axis: 'horizontal', radius: 28, maxSpeedKmh: 30 },
+  { id: 'school_madurai', type: 'school_zone', name: 'Madurai American College & School Zone (30 KM/H)', x: 121000, z: 141000, axis: 'vertical', radius: 28, maxSpeedKmh: 30 },
+
+  // Government & Trauma Hospitals for Medical Emergency Diversions
+  { id: 'hosp_kovai_gh', type: 'hospital', name: 'Coimbatore Medical College Hospital (CMCH)', x: -12800, z: -8000, axis: 'vertical', radius: 34 },
+  { id: 'hosp_salem_gh', type: 'hospital', name: 'Salem Mohan Kumaramangalam GH', x: 132000, z: -61000, axis: 'horizontal', radius: 34 },
+  { id: 'hosp_trichy_gh', type: 'hospital', name: 'Trichy MGM Government Hospital', x: 204000, z: 22000, axis: 'vertical', radius: 34 },
+  { id: 'hosp_madurai_gh', type: 'hospital', name: 'Madurai Govt Rajaji Hospital', x: 124500, z: 146000, axis: 'vertical', radius: 34 },
+  { id: 'hosp_chennai_gh', type: 'hospital', name: 'Chennai Rajiv Gandhi Govt Hospital', x: 304000, z: -232000, axis: 'vertical', radius: 34 },
+
+  // Monsoon Lowland / Underpass Flood Zones
+  { id: 'flood_lanka_corner', type: 'flood_zone', name: 'Lanka Corner Railway Underpass (Flood Prone)', x: -14400, z: -2600, axis: 'vertical', radius: 32 },
+  { id: 'flood_avinashi_sub', type: 'flood_zone', name: 'Avinashi Flyover Lowland Drain', x: 2600, z: -15600, axis: 'horizontal', radius: 32 },
+  { id: 'flood_trichy_cauvery', type: 'flood_zone', name: 'Cauvery Floodplain Causeway', x: 199000, z: 29000, axis: 'vertical', radius: 34 },
+  { id: 'flood_chennai_velachery', type: 'flood_zone', name: 'Tambaram–Velachery Monsoon Basin', x: 298000, z: -214000, axis: 'vertical', radius: 34 },
 ];
 
 // All 34 Authentic Tamil Nadu Stops (Indices 0..22 preserved identically for compatibility; 23..33 appended)
@@ -2299,10 +2595,10 @@ export const BUS_STOPS: BusStop[] = [
     landmark: 'Chettinad & NH-36 Delta Crossroads',
     environment: 'village',
     roadAxis: 'curved',
-    idealHeading: -2.6,
-    shelterOffsetX: -6.3,
-    shelterOffsetZ: 3.8,
-    shelterRotY: 2.1,
+    idealHeading: -0.37,
+    shelterOffsetX: 6.9,
+    shelterOffsetZ: 2.7,
+    shelterRotY: -1.94,
     ticketRate: 130,
     unlockLevel: 2,
   },
@@ -2311,18 +2607,18 @@ export const BUS_STOPS: BusStop[] = [
     city: 'Krishnagiri',
     nameEn: 'Krishnagiri — New Highway Bus Stand',
     nameTa: 'கிருஷ்ணகிரி — புதிய பேருந்து நிலையம்',
-    x: 163996.4,
-    z: -118003.7,
+    x: 163996.3,
+    z: -118003.8,
     radius: 13,
     passengersWaiting: 7,
     passengerGroup: 'Commuters',
     landmark: 'NH-48 / NH-44 Mango City Five-Road Junction',
     environment: 'highway',
     roadAxis: 'curved',
-    idealHeading: 0.72,
-    shelterOffsetX: -5.5,
-    shelterOffsetZ: -4.9,
-    shelterRotY: 0.85,
+    idealHeading: 2.52,
+    shelterOffsetX: -6.0,
+    shelterOffsetZ: -4.3,
+    shelterRotY: 0.95,
     ticketRate: 145,
     unlockLevel: 1,
   },
@@ -2339,10 +2635,10 @@ export const BUS_STOPS: BusStop[] = [
     landmark: 'Vellore Fort, CMC & VIT Highway Gateway (NH-48)',
     environment: 'city',
     roadAxis: 'curved',
-    idealHeading: 0.91,
-    shelterOffsetX: -4.5,
-    shelterOffsetZ: -5.8,
-    shelterRotY: 0.66,
+    idealHeading: 2.29,
+    shelterOffsetX: -4.9,
+    shelterOffsetZ: -5.6,
+    shelterRotY: 0.72,
     ticketRate: 165,
     unlockLevel: 1,
   },

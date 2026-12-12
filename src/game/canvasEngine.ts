@@ -20,6 +20,7 @@ import { TRAFFIC_SPEED_MULTS } from './trafficSystem';
 import {
   BUS_LIVERIES,
   BUS_STOPS,
+  BusStop,
   CAMERA_MODES,
   CURVED_ROADS,
   HIGHWAY_CORRIDORS,
@@ -38,10 +39,52 @@ import {
 } from './constants';
 import { BusPhysics } from './busPhysics';
 import { busAudio } from '../audio/busAudio';
-import { FacilityPrompt, GameTelemetry, ReplayFrame, RuleAlertEvent } from './gameEngine';
+import {
+  FacilityPrompt,
+  GameTelemetry,
+  ReplayFrame,
+  RuleAlertEvent,
+  SpecialCameraView,
+} from './gameEngine';
 import { getCockpitVariantProfile } from './textures';
-import { checkWrongWay, getSignalState, getZoneSpeedLimit, navigationGraph } from './navigationSystem';
+import {
+  checkWrongWay,
+  computeAmbientTempC,
+  getDistanceFromRoutePolyline,
+  getRailCrossingState,
+  getSignalState,
+  getZoneSpeedLimit,
+  navigationGraph,
+} from './navigationSystem';
 import { ConvoyPeerTelemetry } from './convoySync';
+import {
+  BreakdownState,
+  CabinComfortState,
+  ControlRoomManager,
+  DriverOutboundActionId,
+  FESTIVAL_PROFILES,
+  FestivalId,
+  LuggageBalance,
+  LuggageManifestState,
+  MedicalEmergencyState,
+  ParkingAssistState,
+  PassengerBreakRequest,
+  PreTripCheckId,
+  PreTripInspectionState,
+  ReplayCameraMode,
+  ReplayIncidentBookmark,
+  SEASON_PROFILES,
+  ScheduledConvoyBus,
+  SeasonId,
+  VehicleDocumentsState,
+  WildlifeCrossingState,
+  buildPreTripChecks,
+  computeRouteConvoySchedule,
+  createDefaultVehicleDocuments,
+  evaluateDocumentCompliance,
+  getLuggageCapacityByCategory,
+  pickWildlifeSpecies,
+} from './controlRoomSystem';
 
 interface SimpleTrafficVeh {
   x: number;
@@ -88,6 +131,7 @@ export class CanvasEngine {
   private currentLivery: BusLivery = BUS_LIVERIES[0];
   private activeCustomization?: BusCustomization;
   private cameraMode: number = 0;
+  private specialCameraView: SpecialCameraView = 'none';
   private timeOfDay: TimeOfDayId = 'day';
   private weather: WeatherId = 'sunny';
   private fromWeather: WeatherId = 'sunny';
@@ -113,7 +157,11 @@ export class CanvasEngine {
   private tollsPaidTrip = 0;
   private lastTollPaidId = '';
   private lastPoliceCheckId = '';
+  private lastSpeedCamId = '';
+  private lastRailViolationId = '';
   private nearFacilityPrompt: FacilityPrompt | null = null;
+  private railGateClosed = false;
+  private passengerManifest: Map<string, number> = new Map();
   private satisfaction = 100;
   private routeTimeLeft = 210;
   private routeCompleted = false;
@@ -134,6 +182,7 @@ export class CanvasEngine {
   private redLightCooldown = 0;
   private lastRedLightJunction = '';
   private ignitionReminderCooldown = 0;
+  private driveLockReminderCooldown = 0;
 
   // Cab & Operations State
   private radioStationId = 1;
@@ -155,6 +204,59 @@ export class CanvasEngine {
   private replayCursor = 0;
   private replaySpeedMult: 1 | 2 = 1;
   private replayElapsed = 0;
+  private replayCameraMode: ReplayCameraMode = 'dashcam';
+  private replayIncidents: ReplayIncidentBookmark[] = [];
+
+  // Control Room, Compliance, Seasonal, Luggage & Safety Systems
+  private controlRoom = new ControlRoomManager();
+  private preTripState: PreTripInspectionState = { status: 'pending', items: [], scorePct: 0 };
+  private luggageManifest: LuggageManifestState = {
+    smallCount: 4,
+    mediumCount: 2,
+    heavyCount: 1,
+    totalWeightKg: 95,
+    maxCapacityKg: 480,
+    balance: 'balanced',
+  };
+  private breakRequest: PassengerBreakRequest | null = null;
+  private breakSpawnTimer = 46;
+  private medicalEmergency: MedicalEmergencyState | null = null;
+  private breakdownState: BreakdownState | null = null;
+  private overheatSustainedSec = 0;
+  private blindSpotLeft = false;
+  private blindSpotRight = false;
+  private blindSpotWarning: string | null = null;
+  private blindSpotCooldown = 0;
+  private parkingAssist: ParkingAssistState | null = null;
+  private patchedRoadZones: Array<{ x: number; z: number }> = [];
+  private dynamicPotholes: Array<{ x: number; z: number; severity: number }> = [];
+  private potholeWearAccum = 0;
+  private wildlifeState: WildlifeCrossingState | null = null;
+  private wildlifeSpawnCooldown = 36;
+  private wildlifePhase = 0;
+  private wildlifeMoveVx = 0;
+  private wildlifeMoveVz = 0;
+  private aiRouteConvoy: ScheduledConvoyBus[] = [];
+  private gpsRecalculating = false;
+  private routeDeviationM = 0;
+  private offRouteRecalcCooldown = 0;
+  private season: SeasonId = 'summer';
+  private festival: FestivalId = 'none';
+  private vehicleDocuments: VehicleDocumentsState = createDefaultVehicleDocuments();
+  private cabinComfort: CabinComfortState = {
+    windowsOpen: false,
+    curtainsClosed: false,
+    acOn: true,
+    readingLightsOn: false,
+    seatsReclined: false,
+  };
+  private crossingGraceSec = 0;
+  private scheduleGraceSec = 0;
+  private routeElapsedSec = 0;
+  private schoolZoneCooldown = 0;
+  private floodWarningCooldown = 0;
+  private reputationDelta = 0;
+  private equippedUpgradesCache: string[] = [];
 
   private gameMode: GameMode = 'career';
   private speedUnit: SpeedUnit = 'kmh';
@@ -244,7 +346,7 @@ export class CanvasEngine {
     const spec = BUS_SHOP_SPECS.find((s) => s.liveryId === livery.id);
     if (spec) {
       this.physics.setBusTopSpeed(spec.topSpeedKmh);
-      this.physics.setBusSpecs(spec.weightKg, spec.lengthMeters);
+      this.physics.setBusSpecs(spec.weightKg, spec.lengthMeters, spec);
     }
 
     this.totalPassengersTarget = route.stops.reduce((acc, sid) => {
@@ -256,6 +358,7 @@ export class CanvasEngine {
     const firstStop = BUS_STOPS.find((s) => s.id === firstStopId) || BUS_STOPS[0];
     this.physics.reset(firstStop.x, firstStop.z, firstStop.idealHeading);
     this.computeRouteLegDistances(route);
+    this.resetOperationalSystemsForRoute(route);
 
     this.initTraffic();
     this.initControls();
@@ -308,10 +411,13 @@ export class CanvasEngine {
   }
 
   public setShowcaseOrbit(_active: boolean, _heroMode: boolean = false) {}
+  public setShowcaseAutoRotate(_enabled: boolean) {}
+  public setShowcaseViewMode(_mode: 'exterior' | 'interior') {}
   public setShowcasePreset(
-    _preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+    _preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'engine' | 'showroom_hero'
   ) {}
   public setShowcaseAtmosphere(_timeOfDay: TimeOfDayId, _weather: WeatherId) {}
+  public adjustShowcaseOrbit(_dxNorm: number, _dyNorm: number, _zoomDelta: number = 0) {}
 
   public applySettings(settings: GameSettings, applyDefaultCamera: boolean = false) {
     this.speedUnit = settings.speedUnit;
@@ -324,6 +430,7 @@ export class CanvasEngine {
     const effectiveRealism = getEffectiveRealism(settings);
     this.physics.applyRealismConfig(effectiveRealism.config);
     busAudio.setSoundQuality(effectiveRealism.config.soundQuality);
+    busAudio.setLanguage(settings.language ?? 'ta_en');
     this.dayNightCycleSpeed = effectiveRealism.config.dayNightCycleSpeed;
     this.weatherCycleMult =
       effectiveRealism.config.weatherFrequency === 'frequent'
@@ -345,19 +452,27 @@ export class CanvasEngine {
       heavy: 27,
       rush: 36,
     };
+    this.season = settings.season ?? 'summer';
+    this.festival = settings.festival ?? 'none';
+    const festProf = FESTIVAL_PROFILES[this.festival];
+    const baseDensity = densityMap[settings.trafficDensity ?? 'normal'];
     this.activeTrafficLimit = Math.min(
       this.traffic.length,
-      densityMap[settings.trafficDensity ?? 'normal']
+      Math.round(baseDensity * festProf.trafficDensityMult)
     );
     this.trafficSpeedMult = TRAFFIC_SPEED_MULTS[settings.trafficSpeed ?? 'normal'] ?? 1.0;
+    const upgradeFareBonus = this.equippedUpgradesCache.includes('interior_comfort') ? 1.18 : 1.0;
+    this.fareBonusMult = upgradeFareBonus * festProf.fareBonusMult;
   }
 
   public applyUpgrades(equippedIds: string[]) {
+    this.equippedUpgradesCache = [...equippedIds];
     const torqueBonus = equippedIds.includes('engine_stage2') ? 1.16 : 1.0;
     const brakeBonus = equippedIds.includes('abs_brakes') ? 1.18 : 1.0;
     const gripBonus = equippedIds.includes('monsoon_tires') ? 0.16 : 0;
     const fuelSaverMult = equippedIds.includes('aux_fuel_tank') ? 0.7 : 1.0;
-    this.fareBonusMult = equippedIds.includes('interior_comfort') ? 1.18 : 1.0;
+    const festBonus = FESTIVAL_PROFILES[this.festival]?.fareBonusMult ?? 1.0;
+    this.fareBonusMult = (equippedIds.includes('interior_comfort') ? 1.18 : 1.0) * festBonus;
     this.physics.setUpgradeModifiers({ torqueBonus, brakeBonus, gripBonus, fuelSaverMult });
   }
 
@@ -488,6 +603,8 @@ export class CanvasEngine {
       this.toggleCruiseControl();
     } else if (e.code === 'KeyP' && !e.repeat) {
       this.toggleWipers();
+    } else if (e.code === 'Semicolon' && !e.repeat) {
+      this.toggleRetarder();
     }
   };
 
@@ -536,12 +653,25 @@ export class CanvasEngine {
     }
   }
 
+  private scatterNearbyWildlife() {
+    if (!this.wildlifeState?.active || this.wildlifeState.clearedByHorn) return;
+    const s = this.physics.state;
+    const distW = Math.hypot(this.wildlifeState.x - s.x, this.wildlifeState.z - s.z);
+    if (distW < 72) {
+      this.wildlifeState = { ...this.wildlifeState, clearedByHorn: true };
+      this.reputationDelta += 0.06;
+      this.triggerRuleAlert('WILDLIFE CLEARED SAFELY WITH HORN (+0.06★)', 0, false);
+    }
+  }
+
   public playAirHorn() {
     busAudio.playHorn(this.activeHornId);
+    this.scatterNearbyWildlife();
   }
 
   public startAirHorn() {
     busAudio.startHorn(this.activeHornId);
+    this.scatterNearbyWildlife();
   }
 
   public stopAirHorn() {
@@ -588,6 +718,12 @@ export class CanvasEngine {
   public toggleParkingBrake() {
     const engaged = this.physics.toggleParkingBrake();
     this.triggerRuleAlert(engaged ? 'PARKING BRAKE ENGAGED (P)' : 'PARKING BRAKE RELEASED', 0, false);
+  }
+
+  public toggleRetarder(): boolean {
+    const on = this.physics.toggleRetarder();
+    this.triggerRuleAlert(on ? 'EXHAUST RETARDER ARMED (NO-FADE)' : 'EXHAUST RETARDER OFF', 0, false);
+    return on;
   }
 
   public shiftGearUp() {
@@ -677,13 +813,23 @@ export class CanvasEngine {
 
   public restAtStop() {
     const nearRest = this.nearFacilityPrompt?.type === 'rest_stop';
-    if (!nearRest && this.physics.state.fatiguePct < 45) {
+    if (!nearRest && !this.breakRequest && this.physics.state.fatiguePct < 45) {
       this.triggerRuleAlert('STOP AT REST AREA OR WAIT FOR FATIGUE (> 45%)', 0, false);
       return;
     }
     const cost = TRAFFIC_RULES.teaBreakCost;
     this.fuelSpentTrip += cost;
     this.physics.restBreak();
+    if (this.breakRequest && !this.breakRequest.fulfilled) {
+      this.breakRequest = { ...this.breakRequest, fulfilled: true };
+      this.reputationDelta += 0.12;
+      this.satisfaction = Math.min(100, this.satisfaction + 4);
+      this.controlRoom.addLog(
+        'DRIVER',
+        `Completed ${this.breakRequest.label} break for passengers.`,
+        this.routeElapsedSec
+      );
+    }
     this.triggerRuleAlert(`FILTER COFFEE & TEA BREAK (-₹${cost}) · FATIGUE 0%`, 0, false);
   }
 
@@ -756,6 +902,331 @@ export class CanvasEngine {
     this.replaySpeedMult = mult;
   }
 
+  public setReplayCameraMode(mode: ReplayCameraMode) {
+    this.replayCameraMode = mode;
+  }
+
+  public jumpToReplayBookmark(tSec: number) {
+    if (this.replayFrames.length === 0) return;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < this.replayFrames.length; i++) {
+      const diff = Math.abs(this.replayFrames[i].t - tSec);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    this.replayCursor = bestIdx;
+    this.replayElapsed = this.replayFrames[bestIdx].t;
+  }
+
+  private recordReplayIncident(
+    label: string,
+    severity: 'info' | 'warning' | 'critical'
+  ) {
+    const tSec =
+      this.replayFrames.length > 0
+        ? this.replayFrames[this.replayFrames.length - 1].t
+        : 0;
+    this.replayIncidents = [
+      {
+        id: `inc_${Date.now()}_${this.replayIncidents.length + 1}`,
+        tSec,
+        label,
+        severity,
+      },
+      ...this.replayIncidents,
+    ].slice(0, 12);
+  }
+
+  public setVehicleDocuments(docs: VehicleDocumentsState) {
+    this.vehicleDocuments = { ...docs };
+  }
+
+  public togglePreTripCheckItem(id: PreTripCheckId) {
+    if (this.preTripState.status !== 'pending') return;
+    const items = this.preTripState.items.map((item) =>
+      item.id === id ? { ...item, checked: !item.checked } : item
+    );
+    const done = items.filter((i) => i.checked).length;
+    this.preTripState = {
+      ...this.preTripState,
+      items,
+      scorePct: Math.round((done / Math.max(1, items.length)) * 100),
+    };
+    busAudio.playSwitchClick();
+  }
+
+  public completePreTripInspection() {
+    const items = this.preTripState.items.map((i) => ({ ...i, checked: true }));
+    const criticalCount = items.filter((i) => i.status === 'critical').length;
+    this.preTripState = {
+      status: 'passed',
+      items,
+      scorePct: 100,
+    };
+    this.reputationDelta += criticalCount === 0 ? 0.12 : 0.05;
+    busAudio.playControlRoomChime();
+    this.controlRoom.addLog(
+      'DRIVER',
+      `Pre-trip walkaround completed (${items.length}/7 checks signed off).`,
+      this.routeElapsedSec
+    );
+    this.triggerRuleAlert('PRE-TRIP INSPECTION SIGNED OFF (+0.1★ REP)', 0, false);
+  }
+
+  public skipPreTripInspection() {
+    this.preTripState = {
+      ...this.preTripState,
+      status: 'skipped',
+    };
+    this.reputationDelta -= 0.08;
+    this.satisfaction = Math.max(0, this.satisfaction - 3);
+    this.controlRoom.addLog(
+      'DRIVER',
+      'Departed terminal without completing 7-point pre-trip inspection.',
+      this.routeElapsedSec
+    );
+    this.triggerRuleAlert('PRE-TRIP CHECK SKIPPED — SAFETY RATING IMPACT', 0, false);
+  }
+
+  public rebalanceLuggage(balance: LuggageBalance) {
+    this.luggageManifest = {
+      ...this.luggageManifest,
+      balance,
+    };
+    this.physics.setLuggageLoad(this.luggageManifest.totalWeightKg, balance);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(`LUGGAGE TRIM SET: ${balance.toUpperCase()}`, 0, false);
+  }
+
+  public togglePassengerWindows() {
+    const windowsOpen = !this.cabinComfort.windowsOpen;
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      windowsOpen,
+      acOn: windowsOpen ? false : this.cabinComfort.acOn,
+    };
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      windowsOpen ? 'PASSENGER WINDOWS SLID OPEN' : 'PASSENGER WINDOWS CLOSED',
+      0,
+      false
+    );
+  }
+
+  public toggleCabinCurtains() {
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      curtainsClosed: !this.cabinComfort.curtainsClosed,
+    };
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      this.cabinComfort.curtainsClosed ? 'SUN CURTAINS DRAWN' : 'SUN CURTAINS TIED BACK',
+      0,
+      false
+    );
+  }
+
+  public toggleCabinAc() {
+    const acOn = !this.cabinComfort.acOn;
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      acOn,
+      windowsOpen: acOn ? false : this.cabinComfort.windowsOpen,
+    };
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(acOn ? 'COACH CABIN AC ACTIVE' : 'CABIN AC BLOWER OFF', 0, false);
+  }
+
+  public toggleReadingLights() {
+    const readingLightsOn = !this.cabinComfort.readingLightsOn;
+    this.cabinComfort = { ...this.cabinComfort, readingLightsOn };
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      readingLightsOn ? 'PASSENGER READING LAMPS ON' : 'PASSENGER READING LAMPS OFF',
+      0,
+      false
+    );
+  }
+
+  public toggleSeatRecliners() {
+    const seatsReclined = !this.cabinComfort.seatsReclined;
+    this.cabinComfort = { ...this.cabinComfort, seatsReclined };
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      seatsReclined ? 'PUSH-BACK SEAT RECLINERS ENABLED' : 'SEATS RETURNED TO UPRIGHT',
+      0,
+      false
+    );
+  }
+
+  public respondToControlRoom(choiceId: string) {
+    const res = this.controlRoom.respondToCall(choiceId, this.routeElapsedSec);
+    if (!res) return;
+    if (res.moneyDelta !== 0) {
+      if (res.moneyDelta > 0) this.totalEarnings += res.moneyDelta;
+      else this.fuelSpentTrip += Math.abs(res.moneyDelta);
+    }
+    this.reputationDelta += res.reputationDelta;
+    this.scheduleGraceSec += res.scheduleGraceSec;
+
+    if (choiceId === 'dispatch_van') {
+      this.physics.recoverFromBreakdown(Math.min(100, this.physics.state.healthPct + 35));
+    }
+    if (res.acceptMedicalEmergency) {
+      this.activateHospitalDiversion();
+    }
+    if (res.grantRestAllowance && this.breakRequest) {
+      this.breakRequest = {
+        ...this.breakRequest,
+        maxUrgencySec: this.breakRequest.maxUrgencySec + 45,
+        urgencySec: this.breakRequest.urgencySec + 45,
+      };
+    }
+
+    this.announcementText = res.announcementEn;
+    this.announcementTimer = 5.0;
+    busAudio.announceCustomNotice(res.announcementEn, res.announcementTa);
+    this.triggerRuleAlert(
+      `CONTROL ROOM: ${res.logText.slice(0, 46).toUpperCase()}`,
+      Math.max(0, res.moneyDelta),
+      false
+    );
+  }
+
+  private activateHospitalDiversion() {
+    const s = this.physics.state;
+    const hospitals = HIGHWAY_FACILITIES.filter((f) => f.type === 'hospital');
+    if (hospitals.length === 0) return;
+    let nearest = hospitals[0];
+    let bestD = Infinity;
+    for (const h of hospitals) {
+      const d = Math.hypot(s.x - h.x, s.z - h.z);
+      if (d < bestD) {
+        bestD = d;
+        nearest = h;
+      }
+    }
+    this.medicalEmergency = {
+      active: true,
+      passengerDesc: 'Senior passenger experiencing acute dizziness',
+      condition: 'Urgent medical stabilization',
+      hospitalId: nearest.id,
+      hospitalName: nearest.name,
+      hospitalX: nearest.x,
+      hospitalZ: nearest.z,
+      timeRemainingSec: 165,
+      severity: 'critical',
+    };
+    this.recordReplayIncident(`Hospital Diversion: ${nearest.name}`, 'warning');
+  }
+
+  public callControlRoom(actionId: DriverOutboundActionId) {
+    const s = this.physics.state;
+    switch (actionId) {
+      case 'report_road_damage': {
+        this.patchedRoadZones.push({ x: s.x, z: s.z });
+        this.dynamicPotholes = this.dynamicPotholes.filter((p) => Math.hypot(s.x - p.x, s.z - p.z) > 65);
+        this.controlRoom.addLog(
+          'DRIVER',
+          `Reported severe road damage at (${Math.round(s.x)}, ${Math.round(s.z)}). Highways crew dispatched.`,
+          this.routeElapsedSec
+        );
+        this.totalEarnings += 35;
+        this.reputationDelta += 0.1;
+        busAudio.playControlRoomChime();
+        this.triggerRuleAlert('HIGHWAYS CREW PATCHED ROAD (+₹35 CIVIC BONUS)', 35, false);
+        break;
+      }
+      case 'request_mechanic': {
+        if (this.breakdownState?.active) {
+          this.requestRoadsideRecovery('mechanic');
+        } else {
+          this.fuelSpentTrip += 85;
+          this.physics.recoverFromBreakdown(Math.min(100, this.physics.state.healthPct + 25));
+          this.controlRoom.addLog(
+            'DRIVER',
+            'Requested mobile depot mechanic inspection en route (-₹85).',
+            this.routeElapsedSec
+          );
+          busAudio.playControlRoomChime();
+          this.triggerRuleAlert('MOBILE MECHANIC ASSISTED (+25% HEALTH · -₹85)', 0, false);
+        }
+        break;
+      }
+      case 'request_tow': {
+        if (this.breakdownState?.active) {
+          this.requestRoadsideRecovery('tow');
+        } else {
+          this.fuelSpentTrip += 140;
+          this.physics.recoverFromBreakdown(92);
+          this.controlRoom.addLog(
+            'DRIVER',
+            'Requested heavy recovery unit & towed to safe layby (-₹140).',
+            this.routeElapsedSec
+          );
+          busAudio.playControlRoomChime();
+          this.triggerRuleAlert('HEAVY RECOVERY COMPLETED (-₹140)', 0, false);
+        }
+        break;
+      }
+      case 'request_hospital_corridor': {
+        this.activateHospitalDiversion();
+        this.controlRoom.addLog(
+          'DRIVER',
+          `Requested emergency green corridor to ${this.medicalEmergency?.hospitalName || 'nearest hospital'}.`,
+          this.routeElapsedSec
+        );
+        busAudio.announceCustomNotice(
+          'Emergency medical green corridor active. Diverting to nearest hospital.',
+          'அவசர மருத்துவ உதவி பாதை செயல்படுத்தப்பட்டது.'
+        );
+        this.triggerRuleAlert('GREEN CORRIDOR ACTIVE — FOLLOW GPS TO HOSPITAL', 0, false);
+        break;
+      }
+      case 'notify_delay': {
+        this.scheduleGraceSec += 40;
+        this.controlRoom.addLog(
+          'DRIVER',
+          'Notified Division Control of traffic / crossing delay (+40s timetable grace).',
+          this.routeElapsedSec
+        );
+        busAudio.announceCustomNotice(
+          'Control room updated on highway traffic delay. Thank you for riding with us.',
+          'கட்டுப்பாட்டு அறைக்கு தாமத தகவல் தெரிவிக்கப்பட்டது.'
+        );
+        this.triggerRuleAlert('CONTROL LOGGED DELAY (+40s GRACE)', 0, false);
+        break;
+      }
+    }
+  }
+
+  public requestRoadsideRecovery(mode: 'mechanic' | 'tow') {
+    if (!this.breakdownState?.active) return;
+    const eta = mode === 'tow' ? 8 : 5;
+    const cost = mode === 'tow' ? 140 : 90;
+    this.fuelSpentTrip += cost;
+    this.breakdownState = {
+      ...this.breakdownState,
+      recoveryMode: mode,
+      etaSeconds: eta,
+      totalEtaSeconds: eta,
+    };
+    this.controlRoom.addLog(
+      'DRIVER',
+      `Dispatched ${mode === 'tow' ? 'Heavy Recovery Tow' : 'Mobile Mechanic'} (ETA ${eta}s · -₹${cost}).`,
+      this.routeElapsedSec
+    );
+    busAudio.playControlRoomChime();
+    this.triggerRuleAlert(
+      `${mode === 'tow' ? 'TOW TRUCK' : 'MECHANIC'} DISPATCHED · ETA ${eta}s (-₹${cost})`,
+      0,
+      false
+    );
+  }
+
   public scrubReplay(pct: number) {
     if (this.replayFrames.length === 0) return;
     const clamped = Math.max(0, Math.min(100, pct));
@@ -767,6 +1238,10 @@ export class CanvasEngine {
   }
 
   public refuelBus() {
+    this.refuelWithOption('full');
+  }
+
+  public refuelWithOption(mode: '500' | '1500' | '25pct' | '50pct' | 'full') {
     const isNearPetrol = this.nearFacilityPrompt?.type === 'petrol';
     if (this.physics.state.fuelPct >= 98) {
       this.triggerRuleAlert('DIESEL TANK ALREADY FULL', 0, false);
@@ -776,14 +1251,35 @@ export class CanvasEngine {
       this.triggerRuleAlert('VISIT PETROL BUNK TO REFUEL ABOVE 25%', 0, false);
       return;
     }
-    const est = calculateRefuelEstimate(this.physics.state.fuelPct, isNearPetrol);
-    const cost = est.cost || (isNearPetrol ? 65 : 140);
-    this.physics.refuel(100);
+
+    const ratePerLiter = isNearPetrol ? 94 : 118;
+    const tankLiters = 320;
+    const currentLiters = (this.physics.state.fuelPct / 100) * tankLiters;
+    const missingLiters = Math.max(0, tankLiters - currentLiters);
+
+    let addLiters = missingLiters;
+    if (mode === '500') addLiters = Math.min(missingLiters, 500 / ratePerLiter);
+    else if (mode === '1500') addLiters = Math.min(missingLiters, 1500 / ratePerLiter);
+    else if (mode === '25pct') addLiters = Math.min(missingLiters, tankLiters * 0.25);
+    else if (mode === '50pct') addLiters = Math.min(missingLiters, tankLiters * 0.5);
+
+    const addPct = (addLiters / tankLiters) * 100;
+    const targetPct = Math.min(100, Math.round(this.physics.state.fuelPct + Math.max(2, addPct)));
+    const estFull = calculateRefuelEstimate(this.physics.state.fuelPct, isNearPetrol);
+    const ratio = Math.max(
+      0.1,
+      Math.min(1, (targetPct - this.physics.state.fuelPct) / Math.max(1, 100 - this.physics.state.fuelPct))
+    );
+    const cost = Math.max(20, Math.round((estFull.cost || 80) * ratio));
+    const litersDispensed = Math.max(1, Math.round(addLiters));
+
+    this.physics.refuel(targetPct);
     this.fuelSpentTrip += cost;
+    busAudio.playFareChime();
     this.triggerRuleAlert(
       isNearPetrol
-        ? `DIESEL +${est.liters}L FULL TANK (-₹${cost})`
-        : `ROADSIDE EMERGENCY +${est.liters}L (-₹${cost})`,
+        ? `IOCL BUNK +${litersDispensed}L DIESEL (${targetPct}% · -₹${cost})`
+        : `ROADSIDE EMERGENCY +${litersDispensed}L (-₹${cost})`,
       0,
       false
     );
@@ -853,12 +1349,20 @@ export class CanvasEngine {
   }
 
   public cycleCamera() {
+    this.specialCameraView = 'none';
     this.cameraMode = (this.cameraMode + 1) % CAMERA_MODES.length;
     this.resetCameraLook();
   }
 
   public setCameraMode(mode: number) {
+    this.specialCameraView = 'none';
     this.cameraMode = Math.max(0, Math.min(CAMERA_MODES.length - 1, mode));
+    this.resetCameraLook();
+  }
+
+  public setSpecialCameraView(view: SpecialCameraView) {
+    this.specialCameraView = view;
+    this.mirrorPeek = null;
     this.resetCameraLook();
   }
 
@@ -900,7 +1404,7 @@ export class CanvasEngine {
     const spec = BUS_SHOP_SPECS.find((s) => s.liveryId === livery.id);
     if (spec) {
       this.physics.setBusTopSpeed(spec.topSpeedKmh);
-      this.physics.setBusSpecs(spec.weightKg, spec.lengthMeters);
+      this.physics.setBusSpecs(spec.weightKg, spec.lengthMeters, spec);
     }
     this.activeHornId = livery.hornDefault;
   }
@@ -980,6 +1484,51 @@ export class CanvasEngine {
     this.setWeather(list[nextIdx], true);
   }
 
+  private resetOperationalSystemsForRoute(route: RouteDefinition) {
+    this.controlRoom.reset(`${route.code} · ${route.titleEn}`);
+    this.preTripState = {
+      status: 'pending',
+      items: buildPreTripChecks(
+        this.physics.condition,
+        this.physics.state.fuelPct,
+        this.physics.state.airPressure
+      ),
+      scorePct: 0,
+    };
+    const maxCap = getLuggageCapacityByCategory(this.currentLivery.busCategory);
+    this.luggageManifest = {
+      smallCount: 4,
+      mediumCount: 2,
+      heavyCount: 1,
+      totalWeightKg: 95,
+      maxCapacityKg: maxCap,
+      balance: 'balanced',
+    };
+    this.physics.setLuggageLoad(this.luggageManifest.totalWeightKg, 'balanced');
+    this.physics.setFloodWaterDepth(0);
+    this.breakRequest = null;
+    this.breakSpawnTimer = 46;
+    this.medicalEmergency = null;
+    this.breakdownState = null;
+    this.overheatSustainedSec = 0;
+    this.blindSpotLeft = false;
+    this.blindSpotRight = false;
+    this.blindSpotWarning = null;
+    this.blindSpotCooldown = 0;
+    this.parkingAssist = null;
+    this.replayCameraMode = 'dashcam';
+    this.replayIncidents = [];
+    this.gpsRecalculating = false;
+    this.routeDeviationM = 0;
+    this.offRouteRecalcCooldown = 0;
+    this.crossingGraceSec = 0;
+    this.scheduleGraceSec = 0;
+    this.routeElapsedSec = 0;
+    this.schoolZoneCooldown = 0;
+    this.floodWarningCooldown = 0;
+    this.reputationDelta = 0;
+  }
+
   public setRoute(route: RouteDefinition) {
     this.activeRoute = route;
     this.currentStopIndex = 0;
@@ -994,7 +1543,11 @@ export class CanvasEngine {
     this.tollsPaidTrip = 0;
     this.lastTollPaidId = '';
     this.lastPoliceCheckId = '';
+    this.lastSpeedCamId = '';
+    this.lastRailViolationId = '';
     this.nearFacilityPrompt = null;
+    this.railGateClosed = false;
+    this.passengerManifest.clear();
     this.wrongWayCooldown = 0;
     this.speedFineCooldown = 0;
     this.redLightCooldown = 0;
@@ -1002,6 +1555,7 @@ export class CanvasEngine {
     this.ruleAlertTimer = 0;
     this.announcementTimer = 0;
     this.ignitionReminderCooldown = 0;
+    this.driveLockReminderCooldown = 0;
     this.replayFrames = [];
     this.replayRecordTimer = 0;
     this.isReplaying = false;
@@ -1034,6 +1588,7 @@ export class CanvasEngine {
     const firstStop = BUS_STOPS.find((s) => s.id === firstStopId) || BUS_STOPS[0];
     this.physics.reset(firstStop.x, firstStop.z, firstStop.idealHeading);
     this.computeRouteLegDistances(route);
+    this.resetOperationalSystemsForRoute(route);
   }
 
   public setMobileInput(
@@ -1070,14 +1625,77 @@ export class CanvasEngine {
     return BUS_STOPS.find((s) => s.id === stopId) || BUS_STOPS[0];
   }
 
+  public toggleLuggageBay() {
+    this.triggerRuleAlert('LUGGAGE BAY ANIMATION AVAILABLE IN 3D MODE', 0, false);
+  }
+
+  private distributeBoardingManifest(addedCount: number) {
+    if (addedCount <= 0) return;
+    const downstreamNames = this.activeRoute.stops
+      .slice(this.currentStopIndex + 1)
+      .map((sid) => BUS_STOPS.find((st) => st.id === sid)?.nameEn)
+      .filter((name): name is string => Boolean(name));
+    if (downstreamNames.length === 0) {
+      const stopName = this.getActiveStop()?.nameEn || 'Terminus';
+      this.passengerManifest.set(stopName, (this.passengerManifest.get(stopName) ?? 0) + addedCount);
+      return;
+    }
+    for (let i = 0; i < addedCount; i++) {
+      const idx = Math.min(
+        downstreamNames.length - 1,
+        Math.floor(((i * 7 + this.ticketsIssued + 3) % (downstreamNames.length * 3)) / 3)
+      );
+      const destName = downstreamNames[idx];
+      this.passengerManifest.set(destName, (this.passengerManifest.get(destName) ?? 0) + 1);
+    }
+  }
+
+  private syncManifestTotal(targetTotal: number) {
+    let total = 0;
+    this.passengerManifest.forEach((v) => {
+      total += v;
+    });
+    if (targetTotal <= 0) {
+      this.passengerManifest.clear();
+      return;
+    }
+    while (total > targetTotal && this.passengerManifest.size > 0) {
+      const firstKey = this.passengerManifest.keys().next().value as string | undefined;
+      if (!firstKey) break;
+      const cur = this.passengerManifest.get(firstKey) ?? 0;
+      if (cur <= 1) this.passengerManifest.delete(firstKey);
+      else this.passengerManifest.set(firstKey, cur - 1);
+      total -= 1;
+    }
+    if (total < targetTotal) {
+      this.distributeBoardingManifest(targetTotal - total);
+    }
+  }
+
   private startBoardingSequence() {
     const stop = this.getActiveStop();
     const stopId = stop ? stop.id : 'stop';
     if (this.boardingStopId !== stopId) {
       const currentOnboard = this.physics.state.passengersOnboard;
-      if (currentOnboard > 2 && this.currentStopIndex > 0) {
-        const alighting = Math.max(1, Math.round(currentOnboard * 0.35));
-        this.physics.setPassengersCount(Math.max(0, currentOnboard - alighting));
+      const isFinalStop = this.currentStopIndex === this.activeRoute.stops.length - 1;
+      if (isFinalStop && currentOnboard > 0) {
+        this.physics.setPassengersCount(0);
+        this.passengerManifest.clear();
+      } else if (currentOnboard > 0 && this.currentStopIndex > 0) {
+        const stopName = stop?.nameEn ?? '';
+        const destCount = stopName ? (this.passengerManifest.get(stopName) ?? 0) : 0;
+        if (stopName && destCount > 0) {
+          this.passengerManifest.delete(stopName);
+        }
+        const alighting =
+          destCount > 0
+            ? destCount
+            : currentOnboard > 2
+              ? Math.max(1, Math.round(currentOnboard * 0.35))
+              : 0;
+        const afterAlight = Math.max(0, currentOnboard - alighting);
+        this.physics.setPassengersCount(afterAlight);
+        this.syncManifestTotal(afterAlight);
       }
       this.boardingStopId = stopId;
       this.boardingTargetCount = stop ? stop.passengersWaiting : 4;
@@ -1088,22 +1706,77 @@ export class CanvasEngine {
     this.boardingTimer = 0.28;
   }
 
+  private getBusCapacityStats(): {
+    seatCap: number;
+    allowsStanding: boolean;
+    maxPassengers: number;
+  } {
+    const cat = this.currentLivery.busCategory;
+    const isSleeper = Boolean(this.currentLivery.isSleeper);
+    const seatCap = isSleeper
+      ? 12
+      : cat === 'mini_bus'
+        ? 18
+        : cat === 'low_floor_city'
+          ? 24
+          : cat === 'setc_long' || cat === 'private_operator'
+            ? 15
+            : cat === 'gov_express' || cat === 'hill_bus'
+              ? 28
+              : cat === 'city_town'
+                ? 32
+                : 35;
+    const allowsStanding =
+      !isSleeper &&
+      (cat === 'mini_bus' ||
+        cat === 'city_town' ||
+        cat === 'low_floor_city' ||
+        cat === 'gov_ordinary' ||
+        cat === 'gov_express' ||
+        cat === 'hill_bus');
+    const standingCap = cat === 'low_floor_city' ? 24 : cat === 'mini_bus' ? 8 : 16;
+    return {
+      seatCap,
+      allowsStanding,
+      maxPassengers: seatCap + (allowsStanding ? standingCap : 0),
+    };
+  }
+
   private stepStopBoarding() {
     const stop = this.getActiveStop();
     const rate = stop ? stop.ticketRate : 25;
+    const { maxPassengers } = this.getBusCapacityStats();
+    const prevOnboard = this.physics.state.passengersOnboard;
+    const roomLeft = Math.max(0, maxPassengers - prevOnboard);
+    if (roomLeft <= 0) {
+      this.boardingDoneCount = this.boardingTargetCount;
+      this.triggerRuleAlert(
+        `COACH AT FULL CAPACITY (${maxPassengers}/${maxPassengers}) — READY TO DEPART`,
+        0,
+        false
+      );
+      this.completeStopBoarding();
+      return;
+    }
     const stepPax = this.boardingTargetCount > 10 ? 2 : 1;
-    const actualAdd = Math.min(stepPax, Math.max(0, this.boardingTargetCount - this.boardingDoneCount));
+    const actualAdd = Math.min(
+      stepPax,
+      roomLeft,
+      Math.max(0, this.boardingTargetCount - this.boardingDoneCount)
+    );
     if (actualAdd > 0) {
       this.boardingDoneCount += actualAdd;
       this.passengersBoardedTotal += actualAdd;
-      this.physics.setPassengersCount(Math.min(62, this.physics.state.passengersOnboard + actualAdd));
+      const nextOnboard = Math.min(maxPassengers, prevOnboard + actualAdd);
+      this.physics.setPassengersCount(nextOnboard);
+      this.distributeBoardingManifest(Math.max(0, nextOnboard - prevOnboard));
       this.ticketsIssued += actualAdd;
       const fare = Math.round(actualAdd * rate * this.fareBonusMult);
       this.boardingFareAccum += fare;
       this.totalEarnings += fare;
       busAudio.playTicketPunch();
     }
-    if (this.boardingDoneCount >= this.boardingTargetCount) {
+    if (this.boardingDoneCount >= this.boardingTargetCount || this.physics.state.passengersOnboard >= maxPassengers) {
       this.completeStopBoarding();
     } else {
       this.boardingTimer = 0.3;
@@ -1129,16 +1802,46 @@ export class CanvasEngine {
   private completeStopBoarding() {
     this.isBoardingActive = false;
     const stop = this.getActiveStop();
-    const count = this.boardingDoneCount > 0 ? this.boardingDoneCount : (stop ? stop.passengersWaiting : 4);
+    const { maxPassengers } = this.getBusCapacityStats();
+    let count = this.boardingDoneCount > 0 ? this.boardingDoneCount : (stop ? stop.passengersWaiting : 4);
     if (this.boardingDoneCount === 0) {
       const rate = stop ? stop.ticketRate : 25;
-      this.passengersBoardedTotal += count;
-      this.physics.setPassengersCount(Math.min(62, this.physics.state.passengersOnboard + count));
-      this.ticketsIssued += count;
-      this.totalEarnings += Math.round(count * rate * this.fareBonusMult);
-      busAudio.playTicketPunch();
+      const prevOnboard = this.physics.state.passengersOnboard;
+      const nextOnboard = Math.min(maxPassengers, prevOnboard + count);
+      const boardedNow = Math.max(0, nextOnboard - prevOnboard);
+      count = boardedNow;
+      if (boardedNow > 0) {
+        this.passengersBoardedTotal += boardedNow;
+        this.physics.setPassengersCount(nextOnboard);
+        this.distributeBoardingManifest(boardedNow);
+        this.ticketsIssued += boardedNow;
+        this.totalEarnings += Math.round(boardedNow * rate * this.fareBonusMult);
+        busAudio.playTicketPunch();
+      }
     }
     this.scheduleTimeout(() => busAudio.playFareChime(), 160);
+
+    const maxCap = getLuggageCapacityByCategory(this.currentLivery.busCategory);
+    const festBagBonus = this.festival !== 'none' ? 2 : 0;
+    const nextSmall = Math.min(28, this.luggageManifest.smallCount + Math.max(1, Math.round(count * 0.45)));
+    const nextMed = Math.min(18, this.luggageManifest.mediumCount + Math.max(0, Math.round(count * 0.25)) + festBagBonus);
+    const nextHeavy = Math.min(12, this.luggageManifest.heavyCount + (count >= 6 ? 1 : 0));
+    const estWeight = Math.min(maxCap, nextSmall * 9 + nextMed * 20 + nextHeavy * 36);
+    this.luggageManifest = {
+      smallCount: nextSmall,
+      mediumCount: nextMed,
+      heavyCount: nextHeavy,
+      totalWeightKg: estWeight,
+      maxCapacityKg: maxCap,
+      balance: this.luggageManifest.balance,
+    };
+    this.physics.setLuggageLoad(estWeight, this.luggageManifest.balance);
+
+    if (this.breakRequest && !this.breakRequest.fulfilled) {
+      this.breakRequest = { ...this.breakRequest, fulfilled: true };
+      this.reputationDelta += 0.1;
+      this.triggerRuleAlert('PASSENGER BREAK FULFILLED AT STOP (+0.1★ REP)', 0, false);
+    }
 
     if (this.currentStopIndex < this.activeRoute.stops.length - 1) {
       this.currentStopIndex++;
@@ -1146,7 +1849,7 @@ export class CanvasEngine {
       if (nextStop) {
         this.announcementText = `Departing for ${nextStop.nameEn} (${nextStop.nameTa})`;
         this.announcementTimer = 4.5;
-        busAudio.announceBusStop(nextStop.nameEn, true);
+        busAudio.announceBusStop(nextStop.nameEn, true, nextStop.nameTa);
       }
     } else if (this.gameMode === 'career') {
       this.routeCompleted = true;
@@ -1218,8 +1921,30 @@ export class CanvasEngine {
     if (!this.onTelemetryCallback) return;
     const s = this.physics.state;
     const activeStop = this.getActiveStop();
-    const dist = Math.hypot(s.x - activeStop.x, s.z - activeStop.z);
-    const advice = navigationGraph.computeAdvice(s.x, s.z, s.heading, activeStop, this.elapsedSec);
+    const targetStop: BusStop = this.medicalEmergency?.active
+      ? {
+          id: this.medicalEmergency.hospitalId,
+          nameEn: this.medicalEmergency.hospitalName,
+          nameTa: this.medicalEmergency.hospitalName,
+          city: 'Emergency Hospital',
+          x: this.medicalEmergency.hospitalX,
+          z: this.medicalEmergency.hospitalZ,
+          radius: 16,
+          idealHeading: s.heading,
+          passengerGroup: 'Commuters',
+          landmark: 'Hospital Emergency Bay',
+          roadAxis: 'vertical',
+          shelterOffsetX: 0,
+          shelterOffsetZ: 0,
+          shelterRotY: 0,
+          ticketRate: 0,
+          passengersWaiting: 0,
+          environment: 'city',
+          unlockLevel: 1,
+        }
+      : activeStop;
+    const dist = Math.hypot(s.x - targetStop.x, s.z - targetStop.z);
+    const advice = navigationGraph.computeAdvice(s.x, s.z, s.heading, targetStop, this.elapsedSec);
     const replayPct =
       this.replayFrames.length > 1
         ? Math.round((this.replayCursor / (this.replayFrames.length - 1)) * 100)
@@ -1283,6 +2008,7 @@ export class CanvasEngine {
       missionFailed: this.missionFailed,
       activeRoute: this.activeRoute,
       cameraMode: this.cameraMode,
+      specialCameraView: this.specialCameraView,
       timeOfDay: this.timeOfDay,
       weather: this.weather,
       targetWeather: this.targetWeather,
@@ -1319,13 +2045,22 @@ export class CanvasEngine {
       nextRoadName: advice.nextRoadName,
       routePolyline: advice.waypoints,
       trafficDots: this.traffic.slice(0, this.activeTrafficLimit).map((v) => ({ x: v.x, z: v.z })),
-      convoyPeers: this.convoyPeers.map((p) => ({
-        peerId: p.peerId,
-        driverName: p.driverName,
-        x: p.x,
-        z: p.z,
-        speedKmh: p.speedKmh,
-      })),
+      convoyPeers: [
+        ...this.convoyPeers.map((p) => ({
+          peerId: p.peerId,
+          driverName: p.driverName,
+          x: p.x,
+          z: p.z,
+          speedKmh: p.speedKmh,
+        })),
+        ...this.aiRouteConvoy.map((c) => ({
+          peerId: c.id,
+          driverName: `${c.serviceCode} (${c.intervalLabel})`,
+          x: c.x,
+          z: c.z,
+          speedKmh: c.speedKmh,
+        })),
+      ],
       isWrongWay,
       isSpeeding,
       zoneSpeedLimitKmh: zoneLimit,
@@ -1349,6 +2084,8 @@ export class CanvasEngine {
       surfaceType: s.surfaceType,
       surfaceLabel: s.surfaceLabel,
       turboBoostBar: Number(s.turboBoostBar.toFixed(2)),
+      retarderOn: s.retarderOn,
+      retarderActive: s.retarderActive,
       mirrorPeek: this.mirrorPeek,
       dayNightCycleSpeed: this.dayNightCycleSpeed,
       wiperSpeed: s.wiperSpeed,
@@ -1365,6 +2102,8 @@ export class CanvasEngine {
       mirrorPitchOffset: this.mirrorPitchOffset,
       cockpitVariantLabel: getCockpitVariantProfile(this.currentLivery).label,
       highwayCode: advice.highwayCode ?? 'TN',
+      roadCategory: advice.roadCategory ?? 'city',
+      noOvertaking: Boolean(advice.noOvertaking),
       nextTownName: advice.nextTownName ?? activeStop.nameEn,
       nextTownDistanceMeters: advice.nextTownDistanceMeters ?? Math.round(currentLegRemMeters),
       upcomingJunctionName: advice.upcomingJunctionName ?? advice.nextRoadName,
@@ -1386,6 +2125,67 @@ export class CanvasEngine {
       vehicleCondition: this.physics.condition,
       latestCrashReport: this.latestCrashReport,
       damageInspectionMode: this.damageInspectionActive,
+      seatedPassengers: Math.min(this.getBusCapacityStats().seatCap, s.passengersOnboard),
+      standingPassengers: this.getBusCapacityStats().allowsStanding
+        ? Math.max(0, s.passengersOnboard - this.getBusCapacityStats().seatCap)
+        : 0,
+      seatCapacity: this.getBusCapacityStats().seatCap,
+      passengerDestinations: Array.from(this.passengerManifest.entries()).map(([stopName, count]) => ({
+        stopName,
+        count,
+      })),
+      luggageOpen: false,
+      hasLuggageBays: false,
+      ambientTempC: s.ambientTempC,
+      railGateClosed: this.railGateClosed,
+      preTripState: this.preTripState,
+      controlRoomCall: this.controlRoom.activeCall,
+      controlRoomLogs: this.controlRoom.logs,
+      controlRoomUnread: this.controlRoom.unreadCount,
+      gpsRecalculating: this.gpsRecalculating,
+      routeDeviationM: this.routeDeviationM,
+      hospitalDiversionTarget: this.medicalEmergency?.active
+        ? {
+            name: this.medicalEmergency.hospitalName,
+            x: this.medicalEmergency.hospitalX,
+            z: this.medicalEmergency.hospitalZ,
+          }
+        : null,
+      luggageManifest: this.luggageManifest,
+      breakRequest: this.breakRequest,
+      blindSpotLeft: this.blindSpotLeft,
+      blindSpotRight: this.blindSpotRight,
+      blindSpotWarning: this.blindSpotWarning,
+      waterDepthCm: s.waterDepthCm,
+      replayCameraMode: this.replayCameraMode,
+      replayIncidents: this.replayIncidents,
+      parkingAssist: this.parkingAssist,
+      breakdownState: this.breakdownState,
+      season: this.season,
+      festival: this.festival,
+      scheduleStatus: (() => {
+        const expectedRem = Math.round(
+          Math.max(
+            0,
+            this.activeRoute.targetSeconds * (routeRemainingMeters / Math.max(1, routeTotalDist))
+          )
+        );
+        const deltaSec = Math.round(
+          this.routeTimeLeft + this.crossingGraceSec + this.scheduleGraceSec - expectedRem
+        );
+        return {
+          status: deltaSec >= 25 ? 'EARLY' : deltaSec <= -25 ? 'DELAYED' : 'ON TIME',
+          deltaSec,
+          scheduledStopLabel: activeStop.nameEn,
+          crossingGraceSec: Math.round(this.crossingGraceSec),
+        };
+      })(),
+      vehicleDocuments: this.vehicleDocuments,
+      cabinComfort: this.cabinComfort,
+      wildlifeAlert: this.wildlifeState,
+      aiRouteConvoy: this.aiRouteConvoy,
+      dynamicPotholeCount: this.dynamicPotholes.length,
+      reputationDelta: Number(this.reputationDelta.toFixed(2)),
       perfStats: {
         fps: Math.round(this.emaFps),
         frameTimeMs: Number(this.emaFrameMs.toFixed(1)),
@@ -1451,9 +2251,29 @@ export class CanvasEngine {
     const effHandbrake = this.mobileHandbrakeInput ? true : undefined;
 
     if (this.ignitionReminderCooldown > 0) this.ignitionReminderCooldown -= dt;
+    if (this.driveLockReminderCooldown > 0) this.driveLockReminderCooldown -= dt;
     if (effThrottle > 0 && !this.physics.state.engineRunning && this.ignitionReminderCooldown <= 0) {
       this.ignitionReminderCooldown = 3.0;
       this.triggerRuleAlert('PRESS [I] TO TURN IGNITION KEY & START ENGINE!', 0, false);
+    } else if (
+      effThrottle > 0.1 &&
+      this.physics.state.engineRunning &&
+      this.physics.state.doorOpen &&
+      this.driveLockReminderCooldown <= 0
+    ) {
+      this.driveLockReminderCooldown = 3.0;
+      busAudio.playWarningBeep();
+      this.triggerRuleAlert('DOOR INTERLOCK ACTIVE — CLOSE DOORS [E] BEFORE DRIVING!', 0, false);
+    } else if (
+      effThrottle > 0.1 &&
+      this.physics.state.engineRunning &&
+      this.physics.state.parkingBrake &&
+      Math.abs(this.physics.state.speedKmh) < 2 &&
+      this.driveLockReminderCooldown <= 0
+    ) {
+      this.driveLockReminderCooldown = 3.0;
+      busAudio.playWarningBeep();
+      this.triggerRuleAlert('PARKING BRAKE ENGAGED — RELEASE (P) TO MOVE!', 0, false);
     }
 
     this.physics.setInputs(effThrottle, effSteer, effBrake, this.physics.state.isReverse, effClutch, effHandbrake);
@@ -1534,7 +2354,9 @@ export class CanvasEngine {
         if (outcome.applied) {
           this.collisionCountTrip += 1;
           this.satisfaction = Math.max(0, this.satisfaction - 8);
+          this.reputationDelta -= 0.12;
           if (outcome.report) this.latestCrashReport = outcome.report;
+          this.recordReplayIncident(`Traffic Collision (${veh.type})`, 'warning');
           this.triggerRuleAlert('TRAFFIC COLLISION', outcome.report?.penaltyFine ?? TRAFFIC_RULES.collisionFine, true);
         }
       }
@@ -1565,6 +2387,10 @@ export class CanvasEngine {
     if (this.wrongWayCooldown > 0) this.wrongWayCooldown -= dt;
     if (this.speedFineCooldown > 0) this.speedFineCooldown -= dt;
     if (this.redLightCooldown > 0) this.redLightCooldown -= dt;
+    if (this.offRouteRecalcCooldown > 0) this.offRouteRecalcCooldown -= dt;
+    if (this.schoolZoneCooldown > 0) this.schoolZoneCooldown -= dt;
+    if (this.floodWarningCooldown > 0) this.floodWarningCooldown -= dt;
+    if (this.blindSpotCooldown > 0) this.blindSpotCooldown -= dt;
     if (this.ruleAlertTimer > 0) {
       this.ruleAlertTimer -= dt;
       if (this.ruleAlertTimer <= 0) this.ruleAlert = null;
@@ -1575,6 +2401,38 @@ export class CanvasEngine {
     }
 
     const s = this.physics.state;
+    const isPatchedStretch = this.patchedRoadZones.some((p) => Math.hypot(s.x - p.x, s.z - p.z) < 28);
+    if (Math.abs(s.speedKmh) > 22 && !isPatchedStretch) {
+      const wearRate = SEASON_PROFILES[this.season].roadWearRateMult * (1 + (this.weather === 'rain' ? 1.0 : 0));
+      this.potholeWearAccum += dt * wearRate;
+      if (this.potholeWearAccum >= 38 && this.dynamicPotholes.length < 18) {
+        this.potholeWearAccum = 0;
+        this.dynamicPotholes.push({
+          x: s.x + Math.sin(s.heading) * 64,
+          z: s.z + Math.cos(s.heading) * 64,
+          severity: this.season === 'monsoon' ? 1.0 : 0.7,
+        });
+      }
+    }
+    const onDynamicPothole =
+      !isPatchedStretch &&
+      this.dynamicPotholes.some((p) => Math.hypot(s.x - p.x, s.z - p.z) < 9.5);
+    if (isPatchedStretch && s.surfaceType === 'pothole') {
+      s.surfaceType = 'smooth_asphalt';
+      s.surfaceLabel = 'Repaired Bitumen';
+    } else if (onDynamicPothole && s.surfaceType !== 'pothole') {
+      s.surfaceType = 'pothole';
+      s.surfaceLabel = this.season === 'monsoon' ? 'Monsoon Pothole' : 'Worn Asphalt';
+      s.roughnessVib = Math.max(s.roughnessVib, 0.72);
+    }
+    this.physics.setAmbientTempC(
+      computeAmbientTempC(
+        this.timeOfDay,
+        this.weather,
+        s.y,
+        SEASON_PROFILES[this.season].tempOffsetC
+      )
+    );
     if (s.isStalled && !this.wasStalled) {
       busAudio.playEngineStall();
       this.triggerRuleAlert('ENGINE STALLED! PRESS [I] OR CRANK TO RESTART', 0, false);
@@ -1610,9 +2468,98 @@ export class CanvasEngine {
     }
 
     let foundFacility: FacilityPrompt | null = null;
+    let railGateClosedNow = false;
+    let activeWaterDepthCm = 0;
+    const isInterstateRoute =
+      this.activeRoute.id.includes('interstate') ||
+      /palakkad|mysuru|bangalore|hosur/i.test(this.activeRoute.titleEn);
+
     for (const fac of HIGHWAY_FACILITIES) {
-      if (Math.hypot(s.x - fac.x, s.z - fac.z) <= fac.radius) {
-        foundFacility = { type: fac.type, name: fac.name };
+      const distF = Math.hypot(s.x - fac.x, s.z - fac.z);
+      if (distF <= fac.radius) {
+        if (fac.type === 'rail_crossing') {
+          const railState = getRailCrossingState(fac.id, this.elapsedSec);
+          const gateClosed = railState.phase !== 'open';
+          railGateClosedNow = railGateClosedNow || gateClosed;
+          foundFacility = { type: fac.type, name: fac.name, gateClosed };
+          if (gateClosed && Math.abs(s.speedKmh) < 4) {
+            this.crossingGraceSec += dt;
+          }
+          if (
+            railState.phase === 'closed' &&
+            distF < 7 &&
+            Math.abs(s.speedKmh) > 8 &&
+            this.lastRailViolationId !== fac.id
+          ) {
+            this.lastRailViolationId = fac.id;
+            this.recordReplayIncident('Railway Barrier Violation', 'critical');
+            this.triggerRuleAlert('CLOSED RAILWAY BARRIER VIOLATION!', 100, true);
+          }
+        } else if (fac.type === 'speed_camera') {
+          const camLimit = fac.maxSpeedKmh ?? getZoneSpeedLimit(s.x, s.z);
+          foundFacility = { type: fac.type, name: fac.name, maxSpeedKmh: camLimit };
+          if (this.lastSpeedCamId !== fac.id) {
+            this.lastSpeedCamId = fac.id;
+            if (Math.abs(s.speedKmh) > camLimit + 4) {
+              this.recordReplayIncident(`ANPR Speeding >${camLimit} km/h`, 'warning');
+              this.triggerRuleAlert(`ANPR RADAR CHALLAN (>${camLimit} KM/H)!`, 150, true);
+            } else {
+              this.triggerRuleAlert('ANPR RADAR CLEAR — SAFE SPEED', 0, false);
+            }
+          }
+        } else if (fac.type === 'school_zone') {
+          foundFacility = { type: fac.type, name: fac.name, maxSpeedKmh: fac.maxSpeedKmh ?? 30 };
+          if (Math.abs(s.speedKmh) > 34 && this.schoolZoneCooldown <= 0) {
+            this.schoolZoneCooldown = 7.5;
+            this.reputationDelta -= 0.08;
+            this.recordReplayIncident(`School Zone Speeding (${fac.name})`, 'warning');
+            this.triggerRuleAlert('SCHOOL ZONE OVERSPEEDING (>30 KM/H)!', 80, true);
+          }
+        } else if (fac.type === 'flood_zone') {
+          const isWetSeasonOrRain = this.rainIntensity > 0.25 || this.season === 'monsoon';
+          if (isWetSeasonOrRain) {
+            activeWaterDepthCm = Math.min(
+              38,
+              Math.round(14 + (this.season === 'monsoon' ? 11 : 4) + this.rainIntensity * 12)
+            );
+            foundFacility = {
+              type: fac.type,
+              name: fac.name,
+              waterDepthCm: activeWaterDepthCm,
+            };
+            if (activeWaterDepthCm > 24 && Math.abs(s.speedKmh) > 35 && this.floodWarningCooldown <= 0) {
+              this.floodWarningCooldown = 6.5;
+              this.recordReplayIncident(`Deep Flood Surge (${activeWaterDepthCm}cm)`, 'critical');
+              this.triggerRuleAlert(
+                `DEEP WATERLOGGING (${activeWaterDepthCm}CM)! SLOW DOWN <25 KM/H`,
+                0,
+                false
+              );
+            }
+          } else {
+            foundFacility = { type: fac.type, name: fac.name, waterDepthCm: 0 };
+          }
+        } else if (fac.type === 'hospital') {
+          foundFacility = { type: fac.type, name: fac.name };
+          if (this.medicalEmergency?.active) {
+            this.medicalEmergency = null;
+            this.totalEarnings += 250;
+            this.reputationDelta += 0.25;
+            this.scheduleGraceSec += 90;
+            this.controlRoom.addLog(
+              'DRIVER',
+              `Patient safely handed over at ${fac.name} (+₹250 Hero Bonus).`,
+              this.routeElapsedSec
+            );
+            busAudio.announceCustomNotice(
+              `Arrived at ${fac.name}. Medical emergency handover complete.`,
+              'மருத்துவமனையை அடைந்துவிட்டோம். பயணி பாதுகாப்பாக ஒப்படைக்கப்பட்டார்.'
+            );
+            this.triggerRuleAlert('HOSPITAL HANDOVER COMPLETE (+₹250 HERO BONUS)', 250, false);
+          }
+        } else {
+          foundFacility = { type: fac.type, name: fac.name };
+        }
         if (fac.type === 'toll' && this.lastTollPaidId !== fac.id) {
           this.lastTollPaidId = fac.id;
           const fee = fac.fee || 35;
@@ -1622,24 +2569,42 @@ export class CanvasEngine {
         } else if (fac.type === 'police_check' && this.lastPoliceCheckId !== fac.id) {
           this.lastPoliceCheckId = fac.id;
           const nightLightsMissing = isNightNow && !this.headlightsOn;
-          if (s.speedKmh > 65 || nightLightsMissing || s.healthPct < 35) {
+          const docCheck = evaluateDocumentCompliance(this.vehicleDocuments, isInterstateRoute);
+          if (!docCheck.allValid) {
+            this.reputationDelta -= 0.12;
+            this.recordReplayIncident(`Expired Docs: ${docCheck.expiredDocs.join(', ')}`, 'warning');
+            this.triggerRuleAlert(
+              `RTO FINE: EXPIRED ${docCheck.expiredDocs[0].toUpperCase()}!`,
+              Math.max(TRAFFIC_RULES.policeCheckFine, docCheck.totalFineRisk),
+              true
+            );
+          } else if (s.speedKmh > 65 || nightLightsMissing || s.healthPct < 35) {
             this.triggerRuleAlert(
               nightLightsMissing ? 'POLICE CHALLAN: NO HEADLIGHTS AT NIGHT!' : 'POLICE CHECK: SPEED/SAFETY FINE!',
               TRAFFIC_RULES.policeCheckFine,
               true
             );
           } else {
-            this.triggerRuleAlert('TN POLICE INSPECTION PASSED (+₹50)', TRAFFIC_RULES.policeCleanBonus, false);
+            this.reputationDelta += 0.05;
+            this.triggerRuleAlert('TN POLICE & DOCS PASSED (+₹50)', TRAFFIC_RULES.policeCleanBonus, false);
           }
         }
         break;
       }
     }
+    this.physics.setFloodWaterDepth(activeWaterDepthCm);
+    this.railGateClosed = railGateClosedNow;
     this.nearFacilityPrompt = foundFacility;
 
     const baseZoneLimit = getZoneSpeedLimit(s.x, s.z);
     const activeZoneLimit =
-      foundFacility?.type === 'construction' ? Math.min(baseZoneLimit, 40) : baseZoneLimit;
+      foundFacility?.type === 'school_zone'
+        ? Math.min(baseZoneLimit, foundFacility.maxSpeedKmh ?? 30)
+        : foundFacility?.type === 'construction'
+          ? Math.min(baseZoneLimit, 40)
+          : foundFacility?.type === 'speed_camera' && foundFacility.maxSpeedKmh
+            ? Math.min(baseZoneLimit, foundFacility.maxSpeedKmh)
+            : baseZoneLimit;
     const isSpeeding = s.speedKmh > activeZoneLimit + 5;
     if (isSpeeding && this.speedFineCooldown <= 0) {
       this.speedFineCooldown = 6.0;
@@ -1702,6 +2667,281 @@ export class CanvasEngine {
     }
 
     this.distanceTraveledMeters += Math.abs(s.speedKmh) * (1000 / 3600) * dt;
+    this.routeElapsedSec += dt;
+
+    // Live GPS off-route detection
+    const activeStopNav = this.getActiveStop();
+    const adviceNav = navigationGraph.computeAdvice(s.x, s.z, s.heading, activeStopNav, this.elapsedSec);
+    this.routeDeviationM = Math.round(getDistanceFromRoutePolyline(s.x, s.z, adviceNav.waypoints));
+    const nowOffRoute =
+      this.routeDeviationM > 44 && !this.isBusAtActiveStop() && Math.abs(s.speedKmh) > 5;
+    if (nowOffRoute && !this.gpsRecalculating && this.offRouteRecalcCooldown <= 0) {
+      this.offRouteRecalcCooldown = 9;
+      this.triggerRuleAlert('OFF ROUTE — RECALCULATING GPS CORRIDOR', 0, false);
+    }
+    this.gpsRecalculating = nowOffRoute;
+
+    // Blind-spot checks against 2D traffic
+    const cosH = Math.cos(s.heading);
+    const sinH = Math.sin(s.heading);
+    let bsLeft = false;
+    let bsRight = false;
+    for (let i = 0; i < this.activeTrafficLimit; i++) {
+      const v = this.traffic[i];
+      const vx = v.x - s.x;
+      const vz = v.z - s.z;
+      const localX = vx * cosH - vz * sinH;
+      const localZ = vx * sinH + vz * cosH;
+      if (localZ > -7.5 && localZ < 3.5) {
+        if (localX > 1.3 && localX < 4.5) bsLeft = true;
+        if (localX < -1.3 && localX > -4.5) bsRight = true;
+      }
+    }
+    this.blindSpotLeft = bsLeft;
+    this.blindSpotRight = bsRight;
+    const mirrorZones = this.physics.condition.zones;
+    if (mirrorZones.leftMirrorDamaged || mirrorZones.rightMirrorDamaged) {
+      this.blindSpotWarning = mirrorZones.leftMirrorDamaged
+        ? 'LEFT MIRROR DAMAGED — BLIND-SPOT RISK'
+        : 'RIGHT MIRROR DAMAGED — BLIND-SPOT RISK';
+    } else if (bsLeft && (s.leftIndicator || s.steerInput > 0.35) && Math.abs(s.speedKmh) > 8) {
+      this.blindSpotWarning = 'BLIND SPOT VEHICLE ON LEFT KERB!';
+      if (this.blindSpotCooldown <= 0) {
+        this.blindSpotCooldown = 5.0;
+        this.triggerRuleAlert('LEFT BLIND-SPOT VEHICLE! CHECK MIRROR', 0, false);
+      }
+    } else if (bsRight && (s.rightIndicator || s.steerInput < -0.35) && Math.abs(s.speedKmh) > 8) {
+      this.blindSpotWarning = 'BLIND SPOT VEHICLE ON OVERTAKING RIGHT!';
+      if (this.blindSpotCooldown <= 0) {
+        this.blindSpotCooldown = 5.0;
+        this.triggerRuleAlert('RIGHT BLIND-SPOT VEHICLE! CHECK MIRROR', 0, false);
+      }
+    } else {
+      this.blindSpotWarning = null;
+    }
+
+    // Ultrasonic Parking Assistant in Reverse
+    if (s.gear === 'R') {
+      const rearDist = Math.max(0.3, Math.min(8.5, Math.hypot(s.x - activeStopNav.x, s.z - activeStopNav.z) - 3.2));
+      const cosStop = Math.cos(activeStopNav.idealHeading);
+      const sinStop = Math.sin(activeStopNav.idealHeading);
+      const lateralOff = (s.x - activeStopNav.x) * cosStop - (s.z - activeStopNav.z) * sinStop;
+      let hErr = ((s.heading - activeStopNav.idealHeading) * 180) / Math.PI;
+      while (hErr > 180) hErr -= 360;
+      while (hErr < -180) hErr += 360;
+      const zone: ParkingAssistState['zone'] =
+        rearDist < 0.85
+          ? 'danger'
+          : rearDist < 1.9
+            ? 'caution'
+            : Math.abs(lateralOff) < 1.3 && Math.abs(hErr) < 14
+              ? 'aligned'
+              : 'clear';
+      this.parkingAssist = {
+        active: true,
+        rearDistanceM: Number(rearDist.toFixed(1)),
+        lateralOffsetM: Number(lateralOff.toFixed(1)),
+        headingErrorDeg: Math.round(hErr),
+        zone,
+      };
+      if (rearDist < 4.0) busAudio.playParkingSensorBeep(rearDist);
+    } else {
+      this.parkingAssist = null;
+    }
+
+    // Rural Wildlife Crossings & Scheduled AI Route Convoy
+    if (!this.wildlifeState?.active) {
+      this.wildlifeSpawnCooldown = Math.max(0, this.wildlifeSpawnCooldown - dt);
+      if (
+        this.wildlifeSpawnCooldown <= 0 &&
+        (Math.abs(s.x) > 360 || Math.abs(s.z) > 360) &&
+        Math.abs(s.speedKmh) > 18 &&
+        !this.routeCompleted &&
+        !this.missionFailed
+      ) {
+        const picked = pickWildlifeSpecies(s.y > 18 ? 'hill' : 'village');
+        const fwdX = Math.sin(s.heading);
+        const fwdZ = Math.cos(s.heading);
+        const sideX = Math.cos(s.heading);
+        const sideZ = -Math.sin(s.heading);
+        const dirSign = Math.random() < 0.5 ? 1 : -1;
+        const spd = picked.species === 'spotted_deer' ? 3.2 : 2.0;
+        this.wildlifeMoveVx = sideX * dirSign * spd;
+        this.wildlifeMoveVz = sideZ * dirSign * spd;
+        this.wildlifePhase = 0;
+        this.wildlifeState = {
+          active: true,
+          species: picked.species,
+          label: picked.label,
+          labelTa: picked.labelTa,
+          x: s.x + fwdX * 62 - sideX * dirSign * 9.5,
+          z: s.z + fwdZ * 62 - sideZ * dirSign * 9.5,
+          heading: Math.atan2(this.wildlifeMoveVx, this.wildlifeMoveVz),
+          distanceM: 62,
+          clearedByHorn: false,
+        };
+        this.wildlifeSpawnCooldown = 68 + Math.random() * 28;
+        this.triggerRuleAlert(`${picked.label.toUpperCase()} AHEAD — SLOW OR HORN!`, 0, false);
+      }
+    } else {
+      this.wildlifePhase += dt;
+      const mult = this.wildlifeState.clearedByHorn ? 3.4 : 1.0;
+      const nx = this.wildlifeState.x + this.wildlifeMoveVx * mult * dt;
+      const nz = this.wildlifeState.z + this.wildlifeMoveVz * mult * dt;
+      const distW = Math.hypot(nx - s.x, nz - s.z);
+      const clearedByHorn = this.wildlifeState.clearedByHorn;
+      this.wildlifeState = {
+        ...this.wildlifeState,
+        x: nx,
+        z: nz,
+        distanceM: Math.round(distW),
+        clearedByHorn,
+      };
+      if (!clearedByHorn && distW < 4.2 && Math.abs(s.speedKmh) > 12) {
+        this.reputationDelta -= 0.22;
+        this.satisfaction = Math.max(0, this.satisfaction - 10);
+        this.recordReplayIncident(`Wildlife Collision: ${this.wildlifeState.label}`, 'critical');
+        this.triggerRuleAlert('WILDLIFE CROSSING IMPACT! SLOW DOWN ON RURAL ROADS', 150, true);
+        this.wildlifeState = null;
+      } else if (this.wildlifePhase > 11 || distW > 95) {
+        this.wildlifeState = null;
+      }
+    }
+
+    const activeRoutePoints = this.activeRoute.stops
+      .map((id: string) => BUS_STOPS.find((st) => st.id === id))
+      .filter((st): st is BusStop => Boolean(st))
+      .map((st) => ({ x: st.x, z: st.z }));
+    this.aiRouteConvoy = computeRouteConvoySchedule(
+      this.activeRoute.id,
+      activeRoutePoints,
+      s.x,
+      s.z,
+      this.routeElapsedSec
+    );
+
+    // Breakdown & Recovery
+    if (s.engineOverheat && s.engineTempC >= 106) {
+      this.overheatSustainedSec += dt;
+    } else {
+      this.overheatSustainedSec = Math.max(0, this.overheatSustainedSec - dt * 1.5);
+    }
+    if (!this.breakdownState?.active && (this.overheatSustainedSec >= 6.5 || s.healthPct < 22)) {
+      const reason =
+        this.overheatSustainedSec >= 6.5
+          ? 'Severe Radiator Overheat Lockout'
+          : 'Critical Chassis & Engine Fault';
+      this.physics.triggerMechanicalBreakdown();
+      this.breakdownState = {
+        active: true,
+        reason,
+        recoveryMode: 'none',
+        etaSeconds: 0,
+        totalEtaSeconds: 0,
+      };
+      this.recordReplayIncident(`Breakdown: ${reason}`, 'critical');
+      this.controlRoom.triggerScenario('breakdown_support', this.routeElapsedSec, {});
+      busAudio.playControlRoomChime();
+      this.triggerRuleAlert(`BREAKDOWN: ${reason.toUpperCase()} — CALL CONTROL!`, 0, false);
+    } else if (this.breakdownState?.active && this.breakdownState.recoveryMode !== 'none') {
+      const nextEta = Math.max(0, this.breakdownState.etaSeconds - dt);
+      if (nextEta <= 0) {
+        const modeLabel = this.breakdownState.recoveryMode === 'tow' ? 'Heavy Tow' : 'Mobile Mechanic';
+        this.physics.recoverFromBreakdown(this.breakdownState.recoveryMode === 'tow' ? 88 : 70);
+        this.breakdownState = null;
+        this.overheatSustainedSec = 0;
+        this.triggerRuleAlert(`${modeLabel.toUpperCase()} COMPLETE — COACH READY TO CRANK`, 0, false);
+      } else {
+        this.breakdownState = { ...this.breakdownState, etaSeconds: Number(nextEta.toFixed(1)) };
+      }
+    }
+
+    // Passenger Rest Break Requests
+    if (s.passengersOnboard > 0 && !this.breakRequest) {
+      this.breakSpawnTimer -= dt;
+      if (this.breakSpawnTimer <= 0) {
+        this.breakSpawnTimer = 95;
+        const types: Array<{ type: 'toilet' | 'tea' | 'food'; label: string; labelTa: string }> = [
+          { type: 'tea', label: 'Highway Tea & Coffee Halt', labelTa: 'தேநீர் நிறுத்தம்' },
+          { type: 'toilet', label: 'Restroom Bio-Break Needed', labelTa: 'கழிப்பறை நிறுத்தம்' },
+          { type: 'food', label: 'Highway Motel Meal Break', labelTa: 'உணவு இடைவேளை' },
+        ];
+        const picked = types[Math.floor(Math.random() * types.length)];
+        this.breakRequest = {
+          id: `brk_${Date.now()}`,
+          type: picked.type,
+          label: picked.label,
+          labelTa: picked.labelTa,
+          urgencySec: 95,
+          maxUrgencySec: 95,
+          fulfilled: false,
+        };
+        busAudio.playControlRoomChime();
+      }
+    } else if (this.breakRequest && !this.breakRequest.fulfilled) {
+      const rem = this.breakRequest.urgencySec - dt;
+      if (rem <= 0) {
+        this.satisfaction = Math.max(0, this.satisfaction - 4);
+        this.reputationDelta -= 0.08;
+        this.breakRequest = null;
+        this.triggerRuleAlert('PASSENGER REST BREAK MISSED (-4% COMFORT)', 0, false);
+      } else {
+        this.breakRequest = { ...this.breakRequest, urgencySec: Math.round(rem) };
+      }
+    }
+
+    // Medical Emergency Countdown
+    if (this.medicalEmergency?.active) {
+      const rem = Math.max(0, this.medicalEmergency.timeRemainingSec - dt);
+      if (rem <= 0) {
+        this.medicalEmergency = null;
+        this.reputationDelta -= 0.15;
+        this.triggerRuleAlert('HOSPITAL DIVERSION EXPIRED — 108 PARAMEDICS INTERCEPTED', 0, false);
+      } else {
+        this.medicalEmergency = { ...this.medicalEmergency, timeRemainingSec: Math.round(rem) };
+      }
+    }
+
+    // Control Room Periodic Incoming Calls & Urgency Countdown
+    if (this.controlRoom.activeCall && !this.controlRoom.activeCall.resolved) {
+      const nextUrg = this.controlRoom.activeCall.urgencySec - dt;
+      if (nextUrg <= 0) {
+        this.respondToControlRoom(this.controlRoom.activeCall.choices[0].id);
+      } else {
+        this.controlRoom.activeCall = {
+          ...this.controlRoom.activeCall,
+          urgencySec: Math.round(nextUrg),
+        };
+      }
+    } else if (Math.abs(s.speedKmh) > 8 && !this.routeCompleted && !this.missionFailed) {
+      this.controlRoom.nextCallCooldown -= dt;
+      if (this.controlRoom.nextCallCooldown <= 0) {
+        this.controlRoom.nextCallCooldown = 48 + Math.random() * 24;
+        const nearHosp = HIGHWAY_FACILITIES.find(
+          (f) => f.type === 'hospital' && Math.hypot(s.x - f.x, s.z - f.z) < 4200
+        );
+        const nearFlood = HIGHWAY_FACILITIES.find(
+          (f) => f.type === 'flood_zone' && Math.hypot(s.x - f.x, s.z - f.z) < 3500
+        );
+        const cat = this.controlRoom.pickNextScenarioCategory({
+          weather: this.weather,
+          isFloodRisk: this.season === 'monsoon' || Boolean(nearFlood),
+          healthPct: s.healthPct,
+          scheduleDeltaSec: Math.round(this.routeTimeLeft - this.activeRoute.targetSeconds * 0.5),
+          hasFestival: this.festival !== 'none',
+          hasHospitalNearby: Boolean(nearHosp) && !this.medicalEmergency?.active,
+          hasBreakPending: Boolean(this.breakRequest && !this.breakRequest.fulfilled),
+        });
+        const triggered = this.controlRoom.triggerScenario(cat, this.routeElapsedSec, {
+          stopName: activeStopNav.nameEn,
+          hospitalName: nearHosp?.name || 'Coimbatore Medical College Hospital',
+          floodName: nearFlood?.name || 'Avinashi Underpass',
+          festivalName: FESTIVAL_PROFILES[this.festival].name,
+          delaySec: 30,
+        });
+        if (triggered) busAudio.playControlRoomChime();
+      }
+    }
 
     if (this.gameMode === 'career' && !this.routeCompleted && !this.missionFailed) {
       this.routeTimeLeft -= dt;
@@ -1760,6 +3000,7 @@ export class CanvasEngine {
     this.physics.updateWipersAndVisibility(dt, s.manualWipers);
     busAudio.updateWeatherAcoustics(this.rainIntensity, this.roadWetness, s.speedKmh);
     busAudio.updateSurfaceAcoustics(s.surfaceType, s.speedKmh);
+    busAudio.updatePassengerCabinAmbience(s.passengersOnboard, s.speedKmh);
 
     if (this.rainIntensity > 0.55) {
       const isStorm = this.weather === 'thunderstorm' || this.targetWeather === 'thunderstorm';
@@ -1872,7 +3113,7 @@ export class CanvasEngine {
       ctx.restore();
     });
 
-    // Highway Facilities (nearby only)
+    // Highway Facility Interactions (nearby only)
     HIGHWAY_FACILITIES.forEach((fac) => {
       if (Math.abs(fac.x - s.x) > 450 || Math.abs(fac.z - s.z) > 450) return;
       ctx.save();
@@ -1886,12 +3127,32 @@ export class CanvasEngine {
               ? '#eab308'
               : fac.type === 'rest_stop'
                 ? '#10b981'
-                : '#64748b';
+                : fac.type === 'school_zone'
+                  ? '#f59e0b'
+                  : fac.type === 'hospital'
+                    ? '#ef4444'
+                    : fac.type === 'flood_zone'
+                      ? '#0ea5e9'
+                      : '#64748b';
       ctx.fillRect(-4, -4, 8, 8);
       ctx.fillStyle = '#f8fafc';
       ctx.font = 'bold 2.6px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(fac.type === 'police_check' ? 'POLICE' : fac.type === 'construction' ? 'WORK 40' : fac.type.toUpperCase(), 0, -5.5);
+      ctx.fillText(
+        fac.type === 'police_check'
+          ? 'POLICE'
+          : fac.type === 'construction'
+            ? 'WORK 40'
+            : fac.type === 'school_zone'
+              ? 'SCHOOL 30'
+              : fac.type === 'hospital'
+                ? 'HOSPITAL'
+                : fac.type === 'flood_zone'
+                  ? 'FLOOD'
+                  : fac.type.toUpperCase(),
+        0,
+        -5.5
+      );
       ctx.restore();
     });
 

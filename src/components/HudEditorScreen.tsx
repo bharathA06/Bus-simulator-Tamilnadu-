@@ -157,6 +157,8 @@ const SAMPLE_TELEMETRY: GameTelemetry = {
   mirrorPitchOffset: 0,
   cockpitVariantLabel: 'Ashok Leyland BS6',
   highwayCode: 'NH-544',
+  roadCategory: 'nh_expressway',
+  noOvertaking: false,
   nextTownName: 'Erode',
   nextTownDistanceMeters: 18400,
   upcomingJunctionName: 'Chengapalli Flyover',

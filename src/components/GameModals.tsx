@@ -375,6 +375,7 @@ interface GameOverModalProps {
   tollsPaid: number;
   xpEarned: number;
   satisfaction: number;
+  reputationDelta?: number;
   newRank: string;
   gameMode: GameMode;
   route: RouteDefinition;
@@ -397,6 +398,7 @@ export function GameOverModal({
   tollsPaid,
   xpEarned,
   satisfaction,
+  reputationDelta,
   newRank,
   gameMode,
   route,
@@ -490,6 +492,16 @@ export function GameOverModal({
                 <div className="text-xs sm:text-sm font-black text-amber-400 font-mono tabular-nums">
                   {satisfaction}%
                 </div>
+                {typeof reputationDelta === 'number' && (
+                  <div
+                    className={`text-[9px] font-mono font-bold mt-0.5 ${
+                      reputationDelta >= 0 ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    ★ {reputationDelta >= 0 ? '+' : ''}
+                    {reputationDelta.toFixed(2)} Rep
+                  </div>
+                )}
               </div>
               <div className="p-2 rounded-xl sim-card">
                 <div className="text-[10px] text-slate-400">XP Gained</div>

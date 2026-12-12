@@ -12,7 +12,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { BUS_LIVERIES, PAINT_PALETTE, WHEEL_STYLES } from '../game/constants';
+import { BUS_LIVERIES, PAINT_PALETTE, WHEEL_STYLES, getBusDesignSpec } from '../game/constants';
 import {
   BUS_SHOP_SPECS,
   PlayerProgress,
@@ -31,7 +31,9 @@ interface ShopScreenProps {
 
 type FleetCategory =
   | 'all'
+  | 'mini'
   | 'town'
+  | 'low_floor'
   | 'city'
   | 'mofussil'
   | 'express'
@@ -52,14 +54,18 @@ interface PendingPurchase {
 
 function matchesBusCategory(busId: string, category: FleetCategory, isSleeper?: boolean): boolean {
   if (category === 'all') return true;
+  if (category === 'mini') return busId === 'tnstc_mini_bus';
   if (category === 'town') return busId === 'tnstc_town_metro';
-  if (category === 'city') return busId === 'tnstc_ordinary' || busId === 'tnstc_town_metro';
+  if (category === 'low_floor') return busId === 'mtc_low_floor';
+  if (category === 'city') {
+    return busId === 'tnstc_ordinary' || busId === 'tnstc_town_metro' || busId === 'mtc_low_floor';
+  }
   if (category === 'mofussil') return busId === 'tnstc_mofussil';
   if (category === 'express') {
     return busId === 'tnstc_express' || busId === 'tnstc_deluxe' || busId === 'setc_ultra_deluxe';
   }
   if (category === 'setc') return busId.startsWith('setc_');
-  if (category === 'tnstc') return busId.startsWith('tnstc_');
+  if (category === 'tnstc') return busId.startsWith('tnstc_') || busId === 'mtc_low_floor';
   if (category === 'private') return busId.startsWith('private_');
   if (category === 'luxury') return busId === 'private_luxury_volvo';
   if (category === 'hill') return busId === 'tnstc_nilgiri_hill';
@@ -117,6 +123,7 @@ export function ShopScreen({
 
   const selectedBus = BUS_LIVERIES.find((b) => b.id === selectedBusId) || BUS_LIVERIES[0];
   const selectedSpec = BUS_SHOP_SPECS.find((s) => s.liveryId === selectedBus.id) || BUS_SHOP_SPECS[0];
+  const selectedDesignSpec = getBusDesignSpec(selectedBus);
   const isSelectedOwned = progress.ownedBusIds.includes(selectedBus.id);
   const isSelectedLocked = levelInfo.level < selectedSpec.unlockLevel;
   const canAffordSelected = progress.money >= selectedSpec.price;
@@ -127,6 +134,7 @@ export function ShopScreen({
     BUS_LIVERIES[0];
   const compareSpec =
     BUS_SHOP_SPECS.find((s) => s.liveryId === compareBus.id) || BUS_SHOP_SPECS[0];
+  const compareDesignSpec = getBusDesignSpec(compareBus);
 
   const statMeters = [
     {
@@ -265,7 +273,9 @@ export function ShopScreen({
             {(
               [
                 { id: 'all', label: 'All' },
+                { id: 'mini', label: 'Mini Shuttle' },
                 { id: 'town', label: 'Town City' },
+                { id: 'low_floor', label: 'Low-Floor AC' },
                 { id: 'city', label: 'City' },
                 { id: 'mofussil', label: 'Mofussil' },
                 { id: 'express', label: 'Express' },
@@ -362,14 +372,16 @@ export function ShopScreen({
               {/* Header Details */}
               <div className="relative flex items-start justify-between gap-3 shrink-0">
                 <div className="min-w-0">
-                  <div className="text-[10px] lg:text-[11px] text-slate-400 truncate">
-                    {selectedBus.busClass} · {selectedSpec.chassisModel} · {selectedSpec.lengthMeters}m ·{' '}
-                    {(selectedSpec.weightKg / 1000).toFixed(1)}T
+                  <div className="text-[10px] lg:text-[11px] text-slate-400 truncate tabular-nums">
+                    {selectedBus.busClass} · {selectedDesignSpec.chassisTag} · {selectedDesignSpec.axleConfig} ·{' '}
+                    {selectedSpec.lengthMeters}m · {(selectedSpec.weightKg / 1000).toFixed(1)}T
                   </div>
                   <h2 className="font-heading text-xl short:text-lg lg:text-4xl tracking-wide text-white leading-tight truncate mt-0.5">
                     {selectedBus.name}
                   </h2>
-                  <p className="text-[11px] lg:text-xs text-slate-300 line-clamp-1">{selectedBus.tagline}</p>
+                  <p className="text-[11px] lg:text-xs text-slate-300 line-clamp-1">
+                    {selectedDesignSpec.seatingLayoutLabel} · {selectedBus.tagline}
+                  </p>
                 </div>
 
                 <div className="flex items-start gap-2.5 shrink-0">
@@ -627,6 +639,8 @@ export function ShopScreen({
 
               <div className="rounded-xl border border-white/10 overflow-hidden text-xs">
                 {[
+                  { label: 'Architecture', a: `${selectedDesignSpec.axleConfig}`, b: `${compareDesignSpec.axleConfig}`, diff: 0 },
+                  { label: 'Cabin Layout', a: `${selectedDesignSpec.seatingLayoutLabel}`, b: `${compareDesignSpec.seatingLayoutLabel}`, diff: 0 },
                   { label: 'Engine Output', a: `${selectedSpec.engineHp} HP`, b: `${compareSpec.engineHp} HP`, diff: selectedSpec.engineHp - compareSpec.engineHp },
                   { label: 'Peak Torque', a: `${selectedSpec.torqueNm} Nm`, b: `${compareSpec.torqueNm} Nm`, diff: selectedSpec.torqueNm - compareSpec.torqueNm },
                   { label: 'Top Speed', a: `${selectedSpec.topSpeedKmh} km/h`, b: `${compareSpec.topSpeedKmh} km/h`, diff: selectedSpec.topSpeedKmh - compareSpec.topSpeedKmh },

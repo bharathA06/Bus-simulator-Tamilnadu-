@@ -19,6 +19,12 @@ import {
 } from './hudLayoutConfig';
 import { DailyMissionsState, getLocalDateKey, syncDailyMissionsState } from './dailyMissions';
 import {
+  FestivalId,
+  SeasonId,
+  VehicleDocumentsState,
+  createDefaultVehicleDocuments,
+} from './controlRoomSystem';
+import {
   PROGRESS_BACKUP_KEY,
   backupProgressSnapshotSync,
   saveProgressToIndexedDB,
@@ -353,6 +359,10 @@ export interface BusShopSpec {
   torqueScale?: number;
   brakeScale?: number;
   rideHeightOffset?: number;
+  suspensionRollMult?: number;
+  suspensionTravelMult?: number;
+  gearSpeedSpread?: number;
+  fuelBurnScale?: number;
 }
 
 export interface UpgradeItem {
@@ -434,7 +444,172 @@ export interface GameSettings {
   cockpitCamDistance?: number; // -0.14..0.14 m
   cockpitFov?: number; // 58..84 deg
   hudEditor?: HudEditorConfig;
+  season?: SeasonId;
+  festival?: FestivalId;
 }
+
+export interface DriverCandidateDef {
+  id: string;
+  name: string;
+  hometown: string;
+  specialty: string;
+  skillRating: number;
+  safetyBonus: number;
+  hireCost: number;
+  shiftWage: number;
+}
+
+export interface HiredDriver {
+  id: string;
+  name: string;
+  hometown: string;
+  specialty: string;
+  skillRating: number;
+  shiftWage: number;
+  assignedBusId: string | null;
+  shiftsCompleted: number;
+}
+
+export interface RegionalDepotDef {
+  id: string;
+  city: string;
+  nameEn: string;
+  nameTa: string;
+  unlockCost: number;
+  revenueBonusPct: number;
+  baysCapacity: number;
+}
+
+export interface CompanyLedgerEntry {
+  id: string;
+  title: string;
+  grossRevenue: number;
+  fuelExpense: number;
+  wageExpense: number;
+  maintenanceExpense: number;
+  netProfit: number;
+  timestamp: number;
+}
+
+export const COMPANY_DRIVER_CANDIDATES: DriverCandidateDef[] = [
+  {
+    id: 'drv_senthil',
+    name: 'Senthil Nathan',
+    hometown: 'Pollachi',
+    specialty: 'Ghat Curves Specialist',
+    skillRating: 4,
+    safetyBonus: 6,
+    hireCost: 350,
+    shiftWage: 85,
+  },
+  {
+    id: 'drv_karthik',
+    name: 'Karthik Velan',
+    hometown: 'Coimbatore',
+    specialty: 'Express NH544 Pilot',
+    skillRating: 4,
+    safetyBonus: 5,
+    hireCost: 420,
+    shiftWage: 95,
+  },
+  {
+    id: 'drv_murugan',
+    name: 'Muruganandam R.',
+    hometown: 'Tiruppur',
+    specialty: 'Town Service Veteran',
+    skillRating: 3,
+    safetyBonus: 4,
+    hireCost: 260,
+    shiftWage: 70,
+  },
+  {
+    id: 'drv_divya',
+    name: 'Divya Dharshini',
+    hometown: 'Erode',
+    specialty: 'Eco Diesel Captain',
+    skillRating: 5,
+    safetyBonus: 9,
+    hireCost: 620,
+    shiftWage: 115,
+  },
+  {
+    id: 'drv_prakash',
+    name: 'Prakash Rajendran',
+    hometown: 'Madurai',
+    specialty: 'Overnight SETC Sleeper',
+    skillRating: 5,
+    safetyBonus: 8,
+    hireCost: 700,
+    shiftWage: 125,
+  },
+  {
+    id: 'drv_anand',
+    name: 'Anandhakumar S.',
+    hometown: 'Trichy',
+    specialty: 'Bypass Precision Pilot',
+    skillRating: 3,
+    safetyBonus: 5,
+    hireCost: 300,
+    shiftWage: 75,
+  },
+];
+
+export const COMPANY_DEPOTS: RegionalDepotDef[] = [
+  {
+    id: 'depot_coimbatore_hq',
+    city: 'Coimbatore',
+    nameEn: 'Gandhipuram HQ Depot',
+    nameTa: 'காந்திபுரம் தலைமை பணிமனை',
+    unlockCost: 0,
+    revenueBonusPct: 0,
+    baysCapacity: 2,
+  },
+  {
+    id: 'depot_pollachi',
+    city: 'Pollachi',
+    nameEn: 'Pollachi SH-78 Yard',
+    nameTa: 'பொள்ளாச்சி பணிமனை',
+    unlockCost: 900,
+    revenueBonusPct: 8,
+    baysCapacity: 3,
+  },
+  {
+    id: 'depot_tiruppur',
+    city: 'Tiruppur',
+    nameEn: 'Tiruppur Knitwear Hub',
+    nameTa: 'திருப்பூர் மைய பணிமனை',
+    unlockCost: 1200,
+    revenueBonusPct: 10,
+    baysCapacity: 4,
+  },
+  {
+    id: 'depot_erode',
+    city: 'Erode',
+    nameEn: 'Erode Central Shed',
+    nameTa: 'ஈரோடு மத்திய பணிமனை',
+    unlockCost: 1600,
+    revenueBonusPct: 14,
+    baysCapacity: 5,
+  },
+  {
+    id: 'depot_madurai',
+    city: 'Madurai',
+    nameEn: 'Mattuthavani Regional Depot',
+    nameTa: 'மதுரை மாட்டுத்தாவணி பணிமனை',
+    unlockCost: 2200,
+    revenueBonusPct: 18,
+    baysCapacity: 6,
+  },
+  {
+    id: 'depot_chennai',
+    city: 'Chennai',
+    nameEn: 'Kilambakkam Mega Terminal',
+    nameTa: 'கிளாம்பாக்கம் மெகா பணிமனை',
+    unlockCost: 3200,
+    revenueBonusPct: 25,
+    baysCapacity: 8,
+  },
+];
 
 export interface PlayerProgress {
   driverName: string;
@@ -447,6 +622,10 @@ export interface PlayerProgress {
   equippedUpgrades: string[];
   busCustomizations: Record<string, BusCustomization>;
   depotAssignments?: Record<string, string>; // busId -> routeId
+  hiredDrivers?: HiredDriver[];
+  unlockedDepots?: string[];
+  companyReputation?: number;
+  companyLedger?: CompanyLedgerEntry[];
   completedRoutesCount: number;
   totalPassengersCarried: number;
   totalKmDriven: number;
@@ -463,6 +642,11 @@ export interface PlayerProgress {
   settings: GameSettings;
   lastRouteId?: string;
   lastGameMode?: GameMode;
+  vehicleDocuments?: VehicleDocumentsState;
+  driverReputation?: number; // 1.0 .. 5.0
+  driverFeedbackLog?: string[];
+  preTripInspectionsPassed?: number;
+  preTripInspectionsSkipped?: number;
 }
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -488,6 +672,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 11.0,
     chassisModel: 'TNSTC Viking Town 11M',
     unlockLevel: 1,
+    suspensionRollMult: 1.05,
+    suspensionTravelMult: 1.0,
+    gearSpeedSpread: 0.96,
+    fuelBurnScale: 0.96,
   },
   {
     liveryId: 'tnstc_mofussil',
@@ -503,6 +691,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 11.8,
     chassisModel: 'TNSTC District Intercity 12M',
     unlockLevel: 1,
+    suspensionRollMult: 1.02,
+    suspensionTravelMult: 1.02,
+    gearSpeedSpread: 1.0,
+    fuelBurnScale: 1.0,
   },
   {
     liveryId: 'tnstc_express',
@@ -518,6 +710,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 12.0,
     chassisModel: 'TN Express Fast-Track BS6',
     unlockLevel: 1,
+    suspensionRollMult: 0.94,
+    suspensionTravelMult: 0.95,
+    gearSpeedSpread: 1.05,
+    fuelBurnScale: 1.04,
   },
   {
     liveryId: 'tnstc_deluxe',
@@ -533,6 +729,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 12.0,
     chassisModel: 'TNSTC Air-Ride Deluxe 2+2',
     unlockLevel: 2,
+    suspensionRollMult: 0.88,
+    suspensionTravelMult: 1.12,
+    gearSpeedSpread: 1.06,
+    fuelBurnScale: 1.06,
   },
   {
     liveryId: 'setc_ultra_deluxe',
@@ -548,6 +748,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 12.5,
     chassisModel: 'SETC Ultra Deluxe Cruiser',
     unlockLevel: 2,
+    suspensionRollMult: 0.84,
+    suspensionTravelMult: 1.08,
+    gearSpeedSpread: 1.12,
+    fuelBurnScale: 1.08,
   },
   {
     liveryId: 'setc_ac_sleeper',
@@ -563,6 +767,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 13.0,
     chassisModel: 'SETC Twin-Deck AC Sleeper',
     unlockLevel: 3,
+    suspensionRollMult: 0.96,
+    suspensionTravelMult: 1.16,
+    gearSpeedSpread: 1.12,
+    fuelBurnScale: 1.14,
   },
   {
     liveryId: 'private_semi_sleeper',
@@ -578,6 +786,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     lengthMeters: 13.2,
     chassisModel: 'Kovai Private Semi-Sleeper',
     unlockLevel: 3,
+    suspensionRollMult: 0.86,
+    suspensionTravelMult: 1.1,
+    gearSpeedSpread: 1.15,
+    fuelBurnScale: 1.14,
   },
   {
     liveryId: 'private_luxury_volvo',
@@ -596,6 +808,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     maxSteerAngleRad: 0.56,
     torqueScale: 1.08,
     brakeScale: 1.08,
+    suspensionRollMult: 0.72,
+    suspensionTravelMult: 1.18,
+    gearSpeedSpread: 1.18,
+    fuelBurnScale: 1.18,
   },
   {
     liveryId: 'tnstc_town_metro',
@@ -614,6 +830,10 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     maxSteerAngleRad: 0.62,
     torqueScale: 1.05,
     brakeScale: 1.04,
+    suspensionRollMult: 0.92,
+    suspensionTravelMult: 0.9,
+    gearSpeedSpread: 0.88,
+    fuelBurnScale: 0.92,
   },
   {
     liveryId: 'tnstc_nilgiri_hill',
@@ -633,6 +853,56 @@ export const BUS_SHOP_SPECS: BusShopSpec[] = [
     torqueScale: 1.2,
     brakeScale: 1.18,
     rideHeightOffset: 0.08,
+    suspensionRollMult: 0.78,
+    suspensionTravelMult: 1.22,
+    gearSpeedSpread: 0.84,
+    fuelBurnScale: 1.08,
+  },
+  {
+    liveryId: 'tnstc_mini_bus',
+    price: 320,
+    engineHp: 160,
+    torqueNm: 540,
+    fuelCapacityLiters: 140,
+    topSpeedKmh: 68,
+    brakingScore: 84,
+    comfortScore: 74,
+    seats: 22,
+    weightKg: 6800,
+    lengthMeters: 7.6,
+    chassisModel: 'TNSTC Gramiya Short-WB 7.6M',
+    unlockLevel: 1,
+    maxSteerAngleRad: 0.72,
+    torqueScale: 1.14,
+    brakeScale: 1.12,
+    rideHeightOffset: 0.03,
+    suspensionRollMult: 0.9,
+    suspensionTravelMult: 0.94,
+    gearSpeedSpread: 0.82,
+    fuelBurnScale: 0.68,
+  },
+  {
+    liveryId: 'mtc_low_floor',
+    price: 1650,
+    engineHp: 250,
+    torqueNm: 940,
+    fuelCapacityLiters: 260,
+    topSpeedKmh: 76,
+    brakingScore: 90,
+    comfortScore: 91,
+    seats: 30,
+    weightKg: 11900,
+    lengthMeters: 12.0,
+    chassisModel: 'MTC Low-Entry Air-Suspended City',
+    unlockLevel: 2,
+    maxSteerAngleRad: 0.61,
+    torqueScale: 1.06,
+    brakeScale: 1.14,
+    rideHeightOffset: -0.1,
+    suspensionRollMult: 0.7,
+    suspensionTravelMult: 0.82,
+    gearSpeedSpread: 0.9,
+    fuelBurnScale: 1.02,
   },
 ];
 
@@ -726,6 +996,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cockpitCamDistance: 0,
   cockpitFov: 72,
   hudEditor: DEFAULT_HUD_EDITOR_CONFIG,
+  season: 'summer',
+  festival: 'none',
 };
 
 export function createDefaultVehicleCondition(healthPct: number = 100): VehicleConditionState {
@@ -792,8 +1064,17 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
   },
   unlockedAchievements: [],
   tripLogs: [],
+  hiredDrivers: [],
+  unlockedDepots: ['depot_coimbatore_hq'],
+  companyReputation: 72,
+  companyLedger: [],
   dailyMissions: syncDailyMissionsState(undefined, getLocalDateKey()),
   settings: DEFAULT_SETTINGS,
+  vehicleDocuments: createDefaultVehicleDocuments(),
+  driverReputation: 4.3,
+  driverFeedbackLog: ['Punctual departures and smooth braking across Coimbatore stops.'],
+  preTripInspectionsPassed: 0,
+  preTripInspectionsSkipped: 0,
 };
 
 const STORAGE_KEY = 'tn_bus_sim_progress_v2';
@@ -1033,6 +1314,11 @@ function cloneDefaultProgress(): PlayerProgress {
     unlockedAchievements: [...DEFAULT_PROGRESS.unlockedAchievements],
     tripLogs: [],
     dailyMissions: syncDailyMissionsState(undefined, getLocalDateKey()),
+    vehicleDocuments: createDefaultVehicleDocuments(),
+    driverReputation: DEFAULT_PROGRESS.driverReputation,
+    driverFeedbackLog: [...(DEFAULT_PROGRESS.driverFeedbackLog || [])],
+    preTripInspectionsPassed: 0,
+    preTripInspectionsSkipped: 0,
     settings: {
       ...DEFAULT_SETTINGS,
       realism: { ...REALISM_PRESET_CONFIGS.standard },
@@ -1145,6 +1431,25 @@ export function sanitizeLoadedProgress(rawInput: unknown): PlayerProgress {
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements) ? [...parsed.unlockedAchievements] : [],
       tripLogs: Array.isArray(parsed.tripLogs) ? [...parsed.tripLogs] : [],
       dailyMissions: syncDailyMissionsState(parsed.dailyMissions, getLocalDateKey()),
+      vehicleDocuments: (() => {
+        const baseDocs = createDefaultVehicleDocuments();
+        const rawDocs = parsed.vehicleDocuments;
+        if (!rawDocs || typeof rawDocs !== 'object') return baseDocs;
+        return {
+          registrationNo: typeof rawDocs.registrationNo === 'string' && rawDocs.registrationNo ? rawDocs.registrationNo : baseDocs.registrationNo,
+          permitType: rawDocs.permitType === 'Interstate Permit' ? 'Interstate Permit' : 'TN Stage Carriage',
+          insuranceTripsLeft: clampNum(rawDocs.insuranceTripsLeft, 0, 50, baseDocs.insuranceTripsLeft),
+          fcTripsLeft: clampNum(rawDocs.fcTripsLeft, 0, 50, baseDocs.fcTripsLeft),
+          permitTripsLeft: clampNum(rawDocs.permitTripsLeft, 0, 50, baseDocs.permitTripsLeft),
+          pucTripsLeft: clampNum(rawDocs.pucTripsLeft, 0, 50, baseDocs.pucTripsLeft),
+        };
+      })(),
+      driverReputation: clampNum(parsed.driverReputation, 1.0, 5.0, defaults.driverReputation ?? 4.3),
+      driverFeedbackLog: Array.isArray(parsed.driverFeedbackLog)
+        ? parsed.driverFeedbackLog.filter((s): s is string => typeof s === 'string').slice(0, 12)
+        : [...(defaults.driverFeedbackLog || [])],
+      preTripInspectionsPassed: clampNum(parsed.preTripInspectionsPassed, 0, 100_000, 0),
+      preTripInspectionsSkipped: clampNum(parsed.preTripInspectionsSkipped, 0, 100_000, 0),
       busCustomizations:
         parsed.busCustomizations && typeof parsed.busCustomizations === 'object'
           ? { ...parsed.busCustomizations }
@@ -1161,6 +1466,45 @@ export function sanitizeLoadedProgress(rawInput: unknown): PlayerProgress {
         }
         return clean;
       })(),
+      hiredDrivers: (() => {
+        const validDriverIds = new Set(COMPANY_DRIVER_CANDIDATES.map((d) => d.id));
+        if (!Array.isArray(parsed.hiredDrivers)) return [];
+        const cleanDrivers: HiredDriver[] = [];
+        for (const item of parsed.hiredDrivers) {
+          if (!item || typeof item !== 'object') continue;
+          const id = typeof item.id === 'string' ? item.id : '';
+          if (!validDriverIds.has(id) || cleanDrivers.some((d) => d.id === id)) continue;
+          const def = COMPANY_DRIVER_CANDIDATES.find((c) => c.id === id)!;
+          const assignedBusId =
+            typeof item.assignedBusId === 'string' && ownedBusIds.includes(item.assignedBusId)
+              ? item.assignedBusId
+              : null;
+          cleanDrivers.push({
+            id: def.id,
+            name: def.name,
+            hometown: def.hometown,
+            specialty: def.specialty,
+            skillRating: def.skillRating,
+            shiftWage: def.shiftWage,
+            assignedBusId,
+            shiftsCompleted: Math.max(0, Math.round(Number(item.shiftsCompleted) || 0)),
+          });
+        }
+        return cleanDrivers;
+      })(),
+      unlockedDepots: (() => {
+        const validDepotIds = new Set(COMPANY_DEPOTS.map((d) => d.id));
+        const rawDepots = Array.isArray(parsed.unlockedDepots) ? parsed.unlockedDepots : [];
+        const clean = new Set<string>(['depot_coimbatore_hq']);
+        for (const d of rawDepots) {
+          if (typeof d === 'string' && validDepotIds.has(d)) clean.add(d);
+        }
+        return Array.from(clean);
+      })(),
+      companyReputation: clampNum(parsed.companyReputation, 0, 100, defaults.companyReputation ?? 72),
+      companyLedger: Array.isArray(parsed.companyLedger)
+        ? parsed.companyLedger.slice(0, 25)
+        : [],
       settings: {
         ...DEFAULT_SETTINGS,
         ...rawSettings,
@@ -1281,6 +1625,21 @@ export function savePlayerProgress(progress: PlayerProgress): void {
   } catch {
     // Ignore storage quota errors in sandboxed frames
   }
+}
+
+export function resetPlayerProgress(preserveSettings: boolean = true): PlayerProgress {
+  const existing = preserveSettings ? loadPlayerProgress() : null;
+  const fresh = cloneDefaultProgress();
+  if (existing && preserveSettings) {
+    fresh.settings = {
+      ...existing.settings,
+      realism: getEffectiveRealism(existing.settings).config,
+      advancedGraphics: getEffectiveGraphics(existing.settings),
+      hudEditor: sanitizeHudEditorConfig(existing.settings.hudEditor),
+    };
+  }
+  savePlayerProgress(fresh);
+  return fresh;
 }
 
 export function calculateRepairCost(healthPct: number): number {
@@ -1474,4 +1833,237 @@ export function calculateRefuelEstimate(fuelPct: number, isNearPetrol: boolean):
   const cost = Math.max(isNearPetrol ? 35 : 60, Math.round(missingPct * ratePerPct));
   return { liters, cost };
 }
+
+export function getCompanyDepotBonusPct(progress: PlayerProgress): number {
+  const unlocked = new Set(progress.unlockedDepots || ['depot_coimbatore_hq']);
+  return COMPANY_DEPOTS.reduce(
+    (sum, dep) => (unlocked.has(dep.id) ? sum + dep.revenueBonusPct : sum),
+    0
+  );
+}
+
+export function getCompanyTotalBays(progress: PlayerProgress): number {
+  const unlocked = new Set(progress.unlockedDepots || ['depot_coimbatore_hq']);
+  return COMPANY_DEPOTS.reduce(
+    (sum, dep) => (unlocked.has(dep.id) ? sum + dep.baysCapacity : sum),
+    0
+  );
+}
+
+export function hireCompanyDriver(
+  progress: PlayerProgress,
+  candidateId: string
+): { next: PlayerProgress; ok: boolean; reason?: string } {
+  const cand = COMPANY_DRIVER_CANDIDATES.find((c) => c.id === candidateId);
+  if (!cand) return { next: progress, ok: false, reason: 'Driver not found' };
+  const existing = progress.hiredDrivers || [];
+  if (existing.some((d) => d.id === candidateId)) {
+    return { next: progress, ok: false, reason: 'Already on payroll' };
+  }
+  const maxBays = getCompanyTotalBays(progress);
+  if (existing.length >= maxBays) {
+    return { next: progress, ok: false, reason: `Unlock another regional depot (${maxBays} bays full)` };
+  }
+  if (progress.money < cand.hireCost) {
+    return { next: progress, ok: false, reason: 'Insufficient funds' };
+  }
+  const unassignedBus =
+    progress.ownedBusIds.find((bId) => !existing.some((d) => d.assignedBusId === bId)) || null;
+  const hired: HiredDriver = {
+    id: cand.id,
+    name: cand.name,
+    hometown: cand.hometown,
+    specialty: cand.specialty,
+    skillRating: cand.skillRating,
+    shiftWage: cand.shiftWage,
+    assignedBusId: unassignedBus,
+    shiftsCompleted: 0,
+  };
+  return {
+    ok: true,
+    next: {
+      ...progress,
+      money: progress.money - cand.hireCost,
+      hiredDrivers: [...existing, hired],
+    },
+  };
+}
+
+export function assignDriverToBus(
+  progress: PlayerProgress,
+  driverId: string,
+  busId: string | null
+): PlayerProgress {
+  const validBusId = busId && progress.ownedBusIds.includes(busId) ? busId : null;
+  const existing = progress.hiredDrivers || [];
+  return {
+    ...progress,
+    hiredDrivers: existing.map((d) => {
+      if (d.id === driverId) return { ...d, assignedBusId: validBusId };
+      if (validBusId && d.assignedBusId === validBusId) return { ...d, assignedBusId: null };
+      return d;
+    }),
+  };
+}
+
+export function unlockCompanyDepot(
+  progress: PlayerProgress,
+  depotId: string
+): { next: PlayerProgress; ok: boolean; reason?: string } {
+  const depot = COMPANY_DEPOTS.find((d) => d.id === depotId);
+  if (!depot) return { next: progress, ok: false, reason: 'Depot not found' };
+  const unlocked = new Set(progress.unlockedDepots || ['depot_coimbatore_hq']);
+  if (unlocked.has(depotId)) {
+    return { next: progress, ok: false, reason: 'Already unlocked' };
+  }
+  if (progress.money < depot.unlockCost) {
+    return { next: progress, ok: false, reason: 'Insufficient funds' };
+  }
+  unlocked.add(depotId);
+  return {
+    ok: true,
+    next: {
+      ...progress,
+      money: progress.money - depot.unlockCost,
+      unlockedDepots: Array.from(unlocked),
+      companyReputation: Math.min(100, (progress.companyReputation ?? 72) + 4),
+    },
+  };
+}
+
+export function settleFleetOperationsShift(
+  progress: PlayerProgress,
+  shiftLabel: string = 'Scheduled Fleet Shift'
+): { next: PlayerProgress; settledDrivers: number; netProfit: number } {
+  const drivers = progress.hiredDrivers || [];
+  const activeAssignments = drivers.filter(
+    (d) => d.assignedBusId && progress.ownedBusIds.includes(d.assignedBusId)
+  );
+  if (activeAssignments.length === 0) {
+    return { next: progress, settledDrivers: 0, netProfit: 0 };
+  }
+
+  const depotBonusMult = 1 + getCompanyDepotBonusPct(progress) / 100;
+  const repMult = 0.85 + ((progress.companyReputation ?? 72) / 100) * 0.25;
+  let grossTotal = 0;
+  let fuelTotal = 0;
+  let wageTotal = 0;
+  let maintTotal = 0;
+
+  const updatedDrivers = drivers.map((d) => {
+    if (!d.assignedBusId || !progress.ownedBusIds.includes(d.assignedBusId)) {
+      return d;
+    }
+    const routeId = progress.depotAssignments?.[d.assignedBusId] || ROUTES[0].id;
+    const route = ROUTES.find((r) => r.id === routeId) || ROUTES[0];
+    const spec = BUS_SHOP_SPECS.find((s) => s.liveryId === d.assignedBusId) || BUS_SHOP_SPECS[0];
+    const comfortBonus = 0.9 + (spec.comfortScore / 100) * 0.25;
+    const gross = Math.round(
+      route.baseReward * (0.48 + d.skillRating * 0.08) * depotBonusMult * repMult * comfortBonus
+    );
+    const estFuelBase = route.stops.length * 14 + Math.min(220, route.targetSeconds * 0.015) + 28;
+    const fuel = Math.round(estFuelBase * (1 - Math.min(0.18, d.skillRating * 0.03)));
+    const wage = d.shiftWage;
+    const maint = 22 + Math.max(0, 5 - d.skillRating) * 6;
+
+    grossTotal += gross;
+    fuelTotal += fuel;
+    wageTotal += wage;
+    maintTotal += maint;
+    return {
+      ...d,
+      shiftsCompleted: d.shiftsCompleted + 1,
+    };
+  });
+
+  const netProfit = grossTotal - fuelTotal - wageTotal - maintTotal;
+  const entry: CompanyLedgerEntry = {
+    id: `ledger_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    title: `${shiftLabel} (${activeAssignments.length} ${activeAssignments.length === 1 ? 'Coach' : 'Coaches'})`,
+    grossRevenue: grossTotal,
+    fuelExpense: fuelTotal,
+    wageExpense: wageTotal,
+    maintenanceExpense: maintTotal,
+    netProfit,
+    timestamp: Date.now(),
+  };
+
+  return {
+    settledDrivers: activeAssignments.length,
+    netProfit,
+    next: {
+      ...progress,
+      money: Math.max(0, progress.money + netProfit),
+      hiredDrivers: updatedDrivers,
+      companyReputation: Math.max(
+        0,
+        Math.min(100, (progress.companyReputation ?? 72) + (netProfit > 0 ? 1 : -1))
+      ),
+      companyLedger: [entry, ...(progress.companyLedger || [])].slice(0, 25),
+    },
+  };
+}
+
+export type VehicleDocumentKey = 'insurance' | 'fc' | 'permit' | 'puc';
+
+export function renewVehicleDocument(
+  progress: PlayerProgress,
+  docKey: VehicleDocumentKey
+): { next: PlayerProgress; ok: boolean; cost: number } {
+  const costMap: Record<VehicleDocumentKey, number> = {
+    insurance: 180,
+    fc: 210,
+    permit: 150,
+    puc: 85,
+  };
+  const cost = costMap[docKey];
+  if (progress.money < cost) {
+    return { next: progress, ok: false, cost };
+  }
+  const currentDocs = progress.vehicleDocuments || createDefaultVehicleDocuments();
+  const nextDocs: VehicleDocumentsState = {
+    ...currentDocs,
+    insuranceTripsLeft: docKey === 'insurance' ? 15 : currentDocs.insuranceTripsLeft,
+    fcTripsLeft: docKey === 'fc' ? 12 : currentDocs.fcTripsLeft,
+    permitTripsLeft: docKey === 'permit' ? 16 : currentDocs.permitTripsLeft,
+    pucTripsLeft: docKey === 'puc' ? 10 : currentDocs.pucTripsLeft,
+  };
+  return {
+    ok: true,
+    cost,
+    next: {
+      ...progress,
+      money: progress.money - cost,
+      vehicleDocuments: nextDocs,
+    },
+  };
+}
+
+export function upgradeToInterstatePermit(
+  progress: PlayerProgress
+): { next: PlayerProgress; ok: boolean; cost: number } {
+  const currentDocs = progress.vehicleDocuments || createDefaultVehicleDocuments();
+  if (currentDocs.permitType === 'Interstate Permit') {
+    return { next: progress, ok: false, cost: 0 };
+  }
+  const cost = 260;
+  if (progress.money < cost) {
+    return { next: progress, ok: false, cost };
+  }
+  return {
+    ok: true,
+    cost,
+    next: {
+      ...progress,
+      money: progress.money - cost,
+      vehicleDocuments: {
+        ...currentDocs,
+        permitType: 'Interstate Permit',
+        permitTripsLeft: Math.max(currentDocs.permitTripsLeft, 14),
+      },
+    },
+  };
+}
+
+
 

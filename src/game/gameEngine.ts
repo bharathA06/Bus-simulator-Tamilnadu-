@@ -11,6 +11,7 @@ import {
   TRAFFIC_RULES,
   WEATHER_PRESETS,
   BusLivery,
+  BusStop,
   RoadCategory,
   RoadSurfaceType,
   RouteDefinition,
@@ -37,7 +38,12 @@ import {
   getEffectiveGraphics,
   getEffectiveRealism,
 } from './gameStore';
-import { CockpitActionId, createAiBus, createCoimbatoreBus } from './proceduralModels';
+import {
+  CockpitActionId,
+  createAiBus,
+  createCoimbatoreBus,
+  createPassengerCharacter,
+} from './proceduralModels';
 import { getCockpitVariantProfile } from './textures';
 import { buildCoimbatoreCity } from './cityEnvironment';
 import { createTrafficSystem } from './trafficSystem';
@@ -47,13 +53,47 @@ import {
   ManeuverType,
   SignalLight,
   checkWrongWay,
+  computeAmbientTempC,
   getCategoryCruiseMs,
+  getDistanceFromRoutePolyline,
+  getRailCrossingState,
   getSignalState,
   getZoneSpeedLimit,
   navigationGraph,
 } from './navigationSystem';
 import { ConvoyPeerTelemetry } from './convoySync';
 import { TerminalOperationsState, TerminalOperationsTracker } from './terminalSystem';
+import {
+  BreakdownState,
+  CabinComfortState,
+  ControlRoomCall,
+  ControlRoomLogEntry,
+  ControlRoomManager,
+  DriverOutboundActionId,
+  FESTIVAL_PROFILES,
+  FestivalId,
+  LuggageBalance,
+  LuggageManifestState,
+  MedicalEmergencyState,
+  ParkingAssistState,
+  PassengerBreakRequest,
+  PreTripCheckId,
+  PreTripInspectionState,
+  ReplayCameraMode,
+  ReplayIncidentBookmark,
+  SEASON_PROFILES,
+  ScheduleAdherenceState,
+  ScheduledConvoyBus,
+  SeasonId,
+  VehicleDocumentsState,
+  WildlifeCrossingState,
+  buildPreTripChecks,
+  computeRouteConvoySchedule,
+  createDefaultVehicleDocuments,
+  evaluateDocumentCompliance,
+  getLuggageCapacityByCategory,
+  pickWildlifeSpecies,
+} from './controlRoomSystem';
 
 export interface RuleAlertEvent {
   id: number;
@@ -63,8 +103,22 @@ export interface RuleAlertEvent {
 }
 
 export interface FacilityPrompt {
-  type: 'toll' | 'petrol' | 'rail_crossing' | 'bridge' | 'rest_stop' | 'police_check' | 'construction';
+  type:
+    | 'toll'
+    | 'petrol'
+    | 'rail_crossing'
+    | 'bridge'
+    | 'rest_stop'
+    | 'police_check'
+    | 'construction'
+    | 'speed_camera'
+    | 'school_zone'
+    | 'hospital'
+    | 'flood_zone';
   name: string;
+  maxSpeedKmh?: number;
+  gateClosed?: boolean;
+  waterDepthCm?: number;
 }
 
 export interface ReplayFrame {
@@ -76,6 +130,8 @@ export interface ReplayFrame {
   speedKmh: number;
   gear: string;
 }
+
+export type SpecialCameraView = 'none' | 'cabin' | 'cabin_front' | 'cabin_rear' | 'wheel' | 'reverse' | 'cinematic';
 
 export interface GameTelemetry {
   speedKmh: number;
@@ -118,6 +174,7 @@ export interface GameTelemetry {
   missionFailed: boolean;
   activeRoute: RouteDefinition;
   cameraMode: number;
+  specialCameraView?: SpecialCameraView;
   timeOfDay: TimeOfDayId;
   weather: WeatherId;
   targetWeather: WeatherId;
@@ -178,6 +235,8 @@ export interface GameTelemetry {
   surfaceType: RoadSurfaceType;
   surfaceLabel: string;
   turboBoostBar: number;
+  retarderOn?: boolean;
+  retarderActive?: boolean;
   mirrorPeek: 'left' | 'right' | null;
   dayNightCycleSpeed: DayNightCycleSpeedMode;
   wiperSpeed: 0 | 1 | 2 | 3;
@@ -209,7 +268,41 @@ export interface GameTelemetry {
   latestCrashReport?: CrashReport | null;
   damageInspectionMode: boolean;
   terminalOps?: TerminalOperationsState | null;
+  seatedPassengers?: number;
+  standingPassengers?: number;
+  seatCapacity?: number;
+  passengerDestinations?: Array<{ stopName: string; count: number }>;
+  luggageOpen?: boolean;
+  hasLuggageBays?: boolean;
+  ambientTempC?: number;
+  railGateClosed?: boolean;
   perfStats?: PerfStats;
+  preTripState?: PreTripInspectionState;
+  controlRoomCall?: ControlRoomCall | null;
+  controlRoomLogs?: ControlRoomLogEntry[];
+  controlRoomUnread?: number;
+  gpsRecalculating?: boolean;
+  routeDeviationM?: number;
+  hospitalDiversionTarget?: { name: string; x: number; z: number } | null;
+  luggageManifest?: LuggageManifestState;
+  breakRequest?: PassengerBreakRequest | null;
+  blindSpotLeft?: boolean;
+  blindSpotRight?: boolean;
+  blindSpotWarning?: string | null;
+  waterDepthCm?: number;
+  replayCameraMode?: ReplayCameraMode;
+  replayIncidents?: ReplayIncidentBookmark[];
+  parkingAssist?: ParkingAssistState | null;
+  breakdownState?: BreakdownState | null;
+  season?: SeasonId;
+  festival?: FestivalId;
+  scheduleStatus?: ScheduleAdherenceState;
+  vehicleDocuments?: VehicleDocumentsState;
+  cabinComfort?: CabinComfortState;
+  wildlifeAlert?: WildlifeCrossingState | null;
+  aiRouteConvoy?: ScheduledConvoyBus[];
+  dynamicPotholeCount?: number;
+  reputationDelta?: number;
 }
 
 export interface PerfStats {
@@ -337,11 +430,22 @@ export class GameEngine {
   private redLightCooldown = 0;
   private lastTollPaidId = '';
   private lastPoliceCheckId = '';
+  private lastSpeedCamId = '';
+  private lastRailViolationId = '';
   private nearFacilityPrompt: FacilityPrompt | null = null;
+  private railGateClosed = false;
   private ignitionReminderCooldown = 0;
+  private driveLockReminderCooldown = 0;
   private terminalTracker = new TerminalOperationsTracker();
   private lastTerminalOps: TerminalOperationsState | null = null;
   private terminalGateFineCooldown = 0;
+  private prevInTerminalZone = false;
+  private lastComfortSampleSpeedKmh = 0;
+  private passengerComfortCooldown = 0;
+  private smoothnessRecoverAccum = 0;
+  private sustainedOverspeedTimer = 0;
+  private luggageOpen = false;
+  private passengerManifest: Map<string, number> = new Map();
 
   // Cab & Operations State
   private radioStationId = 1;
@@ -375,6 +479,60 @@ export class GameEngine {
   private replayCursor = 0;
   private replaySpeedMult: 1 | 2 = 1;
   private replayElapsed = 0;
+  private replayCameraMode: ReplayCameraMode = 'dashcam';
+  private replayIncidents: ReplayIncidentBookmark[] = [];
+
+  // Control Room, Compliance, Seasonal, Luggage & Safety Systems
+  private controlRoom = new ControlRoomManager();
+  private preTripState: PreTripInspectionState = { status: 'pending', items: [], scorePct: 100 };
+  private luggageManifest: LuggageManifestState = {
+    smallCount: 0,
+    mediumCount: 0,
+    heavyCount: 0,
+    totalWeightKg: 0,
+    maxCapacityKg: 480,
+    balance: 'balanced',
+  };
+  private breakRequest: PassengerBreakRequest | null = null;
+  private breakSpawnTimer = 48;
+  private medicalEmergency: MedicalEmergencyState | null = null;
+  private breakdownState: BreakdownState | null = null;
+  private overheatSustainedSec = 0;
+  private blindSpotLeft = false;
+  private blindSpotRight = false;
+  private blindSpotWarning: string | null = null;
+  private blindSpotCooldown = 0;
+  private parkingAssist: ParkingAssistState | null = null;
+  private patchedRoadZones: Array<{ x: number; z: number }> = [];
+  private dynamicPotholes: Array<{ x: number; z: number; severity: number }> = [];
+  private potholeWearAccum = 0;
+  private wildlifeState: WildlifeCrossingState | null = null;
+  private wildlifeSpawnCooldown = 36;
+  private wildlifePhase = 0;
+  private wildlifeMoveVx = 0;
+  private wildlifeMoveVz = 0;
+  private aiRouteConvoy: ScheduledConvoyBus[] = [];
+  private gpsRecalculating = false;
+  private routeDeviationM = 0;
+  private offRouteRecalcCooldown = 0;
+  private season: SeasonId = 'summer';
+  private festival: FestivalId = 'none';
+  private vehicleDocuments: VehicleDocumentsState = createDefaultVehicleDocuments();
+  private cabinComfort: CabinComfortState = {
+    windowsOpen: false,
+    curtainsClosed: false,
+    acOn: true,
+    readingLightsOn: false,
+    seatsReclined: false,
+  };
+  private crossingGraceSec = 0;
+  private scheduleGraceSec = 0;
+  private routeElapsedSec = 0;
+  private schoolZoneCooldown = 0;
+  private floodWarningCooldown = 0;
+  private reputationDelta = 0;
+  private currentWeatherFloodLevel = 0;
+  private equippedUpgradesCache: string[] = [];
 
   // Particles
   private rainLines!: THREE.LineSegments;
@@ -460,10 +618,18 @@ export class GameEngine {
   private boardingDoneCount = 0;
   private boardingFareAccum = 0;
   private boardingStopId = '';
+  private boardingPaxGroup!: THREE.Group;
+  private boardingPaxPool: Array<{
+    group: THREE.Group;
+    walkPhase: number;
+  }> = [];
+  private boardingVisualStopId = '';
+  private boardingWalkProgress = 0;
 
   // Camera vectors & touch drag orbit
   private readonly _camCurrent = new THREE.Vector3(-14394.8, 5, -9913);
   private readonly _camLookAt = new THREE.Vector3(-14394.8, 2, -9893);
+  private specialCameraView: SpecialCameraView = 'none';
   private cinematicAngle = 0.55;
   private cameraYawOffset = 0;
   private cameraPitchOffset = 0;
@@ -485,12 +651,16 @@ export class GameEngine {
   private fareBonusMult: number = 1.0;
   private isShowcaseOrbit: boolean = false;
   private showcaseHeroMode: boolean = false;
+  private showcaseAutoRotate: boolean = false;
   private showcaseViewMode: 'exterior' | 'interior' = 'exterior';
   private showcaseCockpitCloseup: boolean = false;
-  private orbitAngle: number = 0.65;
-  private showcaseOrbitPitch: number = 0.28;
-  private showcaseOrbitZoom: number = 12.2;
+  private orbitAngle: number = 0.58;
+  private showcaseOrbitPitch: number = 0.19;
+  private showcaseOrbitZoom: number = 11.8;
   private showcaseLastDragMs: number = 0;
+  private readonly _showcaseTargetPos = new THREE.Vector3();
+  private readonly _showcaseTargetLook = new THREE.Vector3();
+  private readonly _showcaseCamLook = new THREE.Vector3();
   private distanceTraveledMeters: number = 0;
   private collisionCountTrip: number = 0;
 
@@ -551,7 +721,7 @@ export class GameEngine {
     const spec = BUS_SHOP_SPECS.find((s) => s.liveryId === livery.id);
     if (spec) {
       this.physics.setBusTopSpeed(spec.topSpeedKmh);
-      this.physics.setBusSpecs(spec.weightKg, spec.lengthMeters);
+      this.physics.setBusSpecs(spec.weightKg, spec.lengthMeters, spec);
     }
 
     this.totalPassengersTarget = route.stops.reduce((acc, sid) => {
@@ -563,6 +733,7 @@ export class GameEngine {
     this.initWebGL();
     this.initScene();
     this.initControls();
+    this.resetOperationalSystemsForRoute(route);
     this.startLoop();
   }
 
@@ -670,6 +841,7 @@ export class GameEngine {
     this.showcaseHeroMode = active && heroMode;
     if (active) {
       this.damageInspectionActive = false;
+      this.showcaseAutoRotate = false;
       if (heroMode) {
         this.showcaseViewMode = 'exterior';
         this.showcaseCockpitCloseup = false;
@@ -677,12 +849,36 @@ export class GameEngine {
         this.showcaseOrbitPitch = 0.19;
         this.orbitAngle = 0.58;
       }
+      const s = this.physics.state;
+      const rx = s.x - this.renderOriginX;
+      const rz = s.z - this.renderOriginZ;
+      this._showcaseCamLook.set(rx + 0.55, s.y + 1.48, rz + 0.25);
     } else {
       this.showcaseHeroMode = false;
+      this.showcaseAutoRotate = false;
       this.showcaseViewMode = 'exterior';
       this.showcaseCockpitCloseup = false;
       this.showcaseOrbitZoom = 12.2;
       this.showcaseOrbitPitch = 0.28;
+      if (this.luggageOpen) {
+        this.luggageOpen = false;
+        this.busModel.setLuggageOpen?.(false);
+      }
+      if (this.physics.state.doorOpen && !this.isBoardingActive) {
+        this.physics.state.doorOpen = false;
+        this.busModel.setDoorOpen(false);
+      }
+    }
+  }
+
+  public setShowcaseAutoRotate(enabled: boolean) {
+    this.showcaseAutoRotate = enabled;
+    this.showcaseHeroMode = false;
+    if (enabled && this.showcaseViewMode === 'interior') {
+      this.showcaseViewMode = 'exterior';
+      this.showcaseCockpitCloseup = false;
+      this.showcaseOrbitPitch = 0.21;
+      this.showcaseOrbitZoom = 11.8;
     }
   }
 
@@ -690,14 +886,22 @@ export class GameEngine {
     this.showcaseHeroMode = false;
     this.showcaseViewMode = mode;
     this.showcaseCockpitCloseup = false;
-    this.showcaseOrbitPitch = mode === 'interior' ? 0.04 : 0.28;
-    this.orbitAngle = mode === 'interior' ? 0 : 0.65;
+    if (mode === 'interior') {
+      this.showcaseAutoRotate = false;
+      this.showcaseOrbitPitch = -0.04;
+      this.orbitAngle = 0.02;
+    } else {
+      this.showcaseOrbitPitch = 0.21;
+      this.showcaseOrbitZoom = 11.8;
+      this.orbitAngle = 0.58;
+    }
   }
 
   public setShowcasePreset(
-    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'engine' | 'showroom_hero'
   ) {
     this.showcaseLastDragMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.showcaseAutoRotate = false;
     if (preset === 'cockpit') {
       this.showcaseHeroMode = false;
       this.showcaseViewMode = 'interior';
@@ -713,8 +917,8 @@ export class GameEngine {
     this.showcaseHeroMode = preset === 'showroom_hero';
     this.showcaseViewMode = 'exterior';
     this.showcaseCockpitCloseup = false;
-    this.showcaseOrbitZoom = preset === 'showroom_hero' ? 11.8 : 11.4;
-    this.showcaseOrbitPitch = preset === 'showroom_hero' ? 0.19 : 0.22;
+    this.showcaseOrbitZoom = preset === 'engine' ? 9.1 : preset === 'showroom_hero' ? 11.8 : 11.4;
+    this.showcaseOrbitPitch = preset === 'engine' ? 0.14 : preset === 'showroom_hero' ? 0.19 : 0.22;
     this.orbitAngle =
       preset === 'showroom_hero'
         ? 0.58
@@ -722,9 +926,11 @@ export class GameEngine {
           ? 0
           : preset === 'rear'
             ? Math.PI
-            : preset === 'left'
-              ? Math.PI / 2
-              : -Math.PI / 2;
+            : preset === 'engine'
+              ? Math.PI - 0.38
+              : preset === 'left'
+                ? Math.PI / 2
+                : -Math.PI / 2;
   }
 
   public setShowcaseAtmosphere(timeOfDay: TimeOfDayId, weather: WeatherId) {
@@ -809,6 +1015,7 @@ export class GameEngine {
     const effectiveRealism = getEffectiveRealism(settings);
     this.physics.applyRealismConfig(effectiveRealism.config);
     busAudio.setSoundQuality(effectiveRealism.config.soundQuality);
+    busAudio.setLanguage(settings.language ?? 'ta_en');
     this.dayNightCycleSpeed = effectiveRealism.config.dayNightCycleSpeed;
     this.weatherCycleMult =
       effectiveRealism.config.weatherFrequency === 'frequent'
@@ -869,6 +1076,20 @@ export class GameEngine {
       reflectionQuality: effGfx.reflectionQuality,
     });
 
+    this.season = settings.season ?? 'summer';
+    this.festival = settings.festival ?? 'none';
+    const seasonProf = SEASON_PROFILES[this.season];
+    const festProf = FESTIVAL_PROFILES[this.festival];
+    const floodLvl = Math.min(
+      1,
+      seasonProf.floodRiskBase * 0.45 + (this.rainIntensity > 0.35 ? this.rainIntensity * 0.65 : 0)
+    );
+    this.currentWeatherFloodLevel = floodLvl;
+    this.cityEnvironment?.setFloodLevel?.(floodLvl);
+    this.trafficSystem?.setFestivalTrafficMult?.(festProf.trafficDensityMult, floodLvl > 0.35);
+    const upgradeFareBonus = this.equippedUpgradesCache.includes('interior_comfort') ? 1.18 : 1.0;
+    this.fareBonusMult = upgradeFareBonus * festProf.fareBonusMult;
+
     if (this.renderer && !this.isSoftwareGl) {
       this.renderer.setPixelRatio(this.currentPixelRatio);
       this.renderer.shadowMap.enabled = effGfx.shadowQuality !== 'off';
@@ -884,11 +1105,13 @@ export class GameEngine {
   }
 
   public applyUpgrades(equippedIds: string[]) {
+    this.equippedUpgradesCache = [...equippedIds];
     const torqueBonus = equippedIds.includes('engine_stage2') ? 1.16 : 1.0;
     const brakeBonus = equippedIds.includes('abs_brakes') ? 1.18 : 1.0;
     const gripBonus = equippedIds.includes('monsoon_tires') ? 0.16 : 0;
     const fuelSaverMult = equippedIds.includes('aux_fuel_tank') ? 0.7 : 1.0;
-    this.fareBonusMult = equippedIds.includes('interior_comfort') ? 1.18 : 1.0;
+    const festBonus = FESTIVAL_PROFILES[this.festival]?.fareBonusMult ?? 1.0;
+    this.fareBonusMult = (equippedIds.includes('interior_comfort') ? 1.18 : 1.0) * festBonus;
     this.physics.setUpgradeModifiers({ torqueBonus, brakeBonus, gripBonus, fuelSaverMult });
   }
 
@@ -1004,7 +1227,7 @@ export class GameEngine {
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x166534, 0.7);
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x3b3f47, 0.7);
     this.scene.add(this.hemiLight);
 
     this.ambientLight = new THREE.AmbientLight(0xffffff, 0.25);
@@ -1218,6 +1441,28 @@ export class GameEngine {
       this.skidGroup.add(m);
     }
     this.scene.add(this.skidGroup);
+
+    // Pooled 3D Boarding Passenger Queue at active kerb stop
+    this.boardingPaxGroup = new THREE.Group();
+    const paxColors = [0xf59e0b, 0xe11d48, 0x0284c7, 0x16a34a, 0x9333ea];
+    const paxStyles: Array<'saree' | 'commuter' | 'student' | 'vendor'> = [
+      'saree',
+      'commuter',
+      'student',
+      'vendor',
+      'commuter',
+    ];
+    for (let i = 0; i < 5; i++) {
+      const charGroup = createPassengerCharacter(paxColors[i], paxStyles[i]);
+      charGroup.visible = false;
+      this.boardingPaxPool.push({ group: charGroup, walkPhase: i * 0.9 });
+      this.boardingPaxGroup.add(charGroup);
+    }
+    this.scene.add(this.boardingPaxGroup);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
   }
 
   private positionBusAtRouteStart(route: RouteDefinition) {
@@ -1225,12 +1470,17 @@ export class GameEngine {
     const firstStop = BUS_STOPS.find((s) => s.id === firstStopId) || BUS_STOPS[0];
     this.physics.reset(firstStop.x, firstStop.z, firstStop.idealHeading);
     this.busModel.setDoorOpen(false);
+    this.busModel.setSeatedPassengerCount?.(0);
     this.isBoardingActive = false;
     this.boardingTimer = 0;
     this.boardingTargetCount = 0;
     this.boardingDoneCount = 0;
     this.boardingFareAccum = 0;
     this.boardingStopId = '';
+    this.prevInTerminalZone = false;
+    this.lastComfortSampleSpeedKmh = 0;
+    this.passengerComfortCooldown = 0;
+    this.smoothnessRecoverAccum = 0;
 
     this.ensureRenderOrigin(true);
     const rx = firstStop.x - this.renderOriginX;
@@ -1329,6 +1579,10 @@ export class GameEngine {
       this.toggleCruiseControl();
     } else if (e.code === 'KeyP' && !e.repeat) {
       this.toggleWipers();
+    } else if (e.code === 'Semicolon' && !e.repeat) {
+      this.toggleRetarder();
+    } else if (e.code === 'BracketRight' && !e.repeat) {
+      this.toggleLuggageBay();
     }
   };
 
@@ -1383,12 +1637,30 @@ export class GameEngine {
     }
   }
 
+  private scatterNearbyWildlife() {
+    if (!this.wildlifeState?.active || this.wildlifeState.clearedByHorn) return;
+    const s = this.physics.state;
+    const distW = Math.hypot(this.wildlifeState.x - s.x, this.wildlifeState.z - s.z);
+    if (distW < 72) {
+      this.wildlifeState = { ...this.wildlifeState, clearedByHorn: true };
+      this.reputationDelta += 0.06;
+      this.triggerRuleAlert('WILDLIFE CLEARED SAFELY WITH HORN (+0.06★)', 0, false);
+      this.forceTelemetryFlush = true;
+    }
+  }
+
   public playAirHorn() {
     busAudio.playHorn(this.activeHornId);
+    const s = this.physics.state;
+    this.trafficSystem?.notifyPlayerHorn(s.x, s.z, s.heading, false);
+    this.scatterNearbyWildlife();
   }
 
   public startAirHorn() {
     busAudio.startHorn(this.activeHornId);
+    const s = this.physics.state;
+    this.trafficSystem?.notifyPlayerHorn(s.x, s.z, s.heading, false);
+    this.scatterNearbyWildlife();
   }
 
   public stopAirHorn() {
@@ -1432,6 +1704,26 @@ export class GameEngine {
     }
   }
 
+  public toggleLuggageBay() {
+    if (!this.busModel.hasLuggageBays?.()) {
+      this.triggerRuleAlert('THIS COACH HAS NO UNDERFLOOR LUGGAGE BAYS', 0, false);
+      return;
+    }
+    if (Math.abs(this.physics.state.speedKmh) >= 3) {
+      this.triggerRuleAlert('STOP BUS (< 3 KM/H) TO OPEN LUGGAGE BOOT', 0, false);
+      return;
+    }
+    this.luggageOpen = !this.luggageOpen;
+    this.busModel.setLuggageOpen?.(this.luggageOpen);
+    busAudio.playSwitchClick(true);
+    this.forceTelemetryFlush = true;
+    this.triggerRuleAlert(
+      this.luggageOpen ? 'UNDERFLOOR LUGGAGE BOOT OPEN' : 'UNDERFLOOR LUGGAGE BOOT CLOSED',
+      0,
+      false
+    );
+  }
+
   public toggleReverse() {
     this.physics.toggleReverse();
     this.forceTelemetryFlush = true;
@@ -1442,6 +1734,17 @@ export class GameEngine {
     busAudio.playSwitchClick(true);
     this.forceTelemetryFlush = true;
     this.triggerRuleAlert(engaged ? 'PARKING BRAKE ENGAGED (P)' : 'PARKING BRAKE RELEASED', 0, false);
+  }
+
+  public toggleRetarder(): boolean {
+    const on = this.physics.toggleRetarder();
+    this.forceTelemetryFlush = true;
+    this.triggerRuleAlert(
+      on ? 'EXHAUST RETARDER ARMED (NO-FADE)' : 'EXHAUST RETARDER OFF',
+      0,
+      false
+    );
+    return on;
   }
 
   public shiftGearUp() {
@@ -1529,7 +1832,11 @@ export class GameEngine {
   }
 
   public handleCockpitTap(clientX: number, clientY: number): boolean {
-    if (this.isPaused || this.isReplaying || (this.cameraMode !== 0 && this.cameraMode !== 1)) {
+    const canTapInterior =
+      this.cameraMode === 0 ||
+      this.cameraMode === 1 ||
+      this.specialCameraView === 'cabin_front';
+    if (this.isPaused || this.isReplaying || !canTapInterior) {
       return false;
     }
     if (!this.renderer || !this.camera || !this.busModel?.cockpitClickables?.length) {
@@ -1564,6 +1871,15 @@ export class GameEngine {
       case 'rightInd':
         this.toggleRightIndicator();
         break;
+      case 'indCycle':
+        if (this.physics.state.leftIndicator) {
+          this.toggleRightIndicator();
+        } else if (this.physics.state.rightIndicator) {
+          this.toggleRightIndicator();
+        } else {
+          this.toggleLeftIndicator();
+        }
+        break;
       case 'hazard':
         this.toggleHazardLights();
         break;
@@ -1591,13 +1907,31 @@ export class GameEngine {
       case 'mirrorAdjust':
         this.toggleMirrorView();
         break;
+      case 'gearUp':
+        if (this.physics.state.manualGearbox) {
+          this.shiftGearUp();
+        } else {
+          this.toggleReverse();
+        }
+        break;
+      case 'gearDown':
+        if (this.physics.state.manualGearbox) {
+          this.shiftGearDown();
+        } else {
+          this.toggleReverse();
+        }
+        break;
     }
     return true;
   }
 
   private updateCabinLightIntensity() {
     if (!this.busModel?.cabinLight) return;
-    this.busModel.cabinLight.intensity = this.cabinLightOn ? 2.1 : this.headlightsOn ? 1.25 : 0.5;
+    const targetIntensity = this.cabinLightOn ? 2.1 : this.headlightsOn ? 1.25 : 0.6;
+    this.busModel.cabinLight.intensity = targetIntensity;
+    if (this.busModel.rearCabinLight) {
+      this.busModel.rearCabinLight.intensity = targetIntensity * 0.92;
+    }
   }
 
   public setCondition(healthPct: number, dirtinessPct: number) {
@@ -1619,7 +1953,9 @@ export class GameEngine {
   }
 
   public restAtStop() {
-    const nearRest = this.nearFacilityPrompt?.type === 'rest_stop';
+    const nearRest =
+      this.nearFacilityPrompt?.type === 'rest_stop' ||
+      Boolean(this.lastTerminalOps?.isInTerminalZone);
     if (!nearRest && this.physics.state.fatiguePct < 45) {
       this.triggerRuleAlert('STOP AT REST AREA OR WAIT FOR FATIGUE (> 45%)', 0, false);
       return;
@@ -1635,12 +1971,22 @@ export class GameEngine {
       this.triggerRuleAlert('COACH CONDITION ALREADY OPTIMAL', 0, false);
       return;
     }
-    const cost = calculateRepairCost(this.physics.state.healthPct);
+    const isDepotBay = Boolean(
+      this.lastTerminalOps?.isInTerminalZone && this.lastTerminalOps?.hasMaintenanceBay
+    );
+    const baseCost = calculateRepairCost(this.physics.state.healthPct);
+    const cost = isDepotBay ? Math.round(baseCost * 0.75) : baseCost;
     this.fuelSpentTrip += cost;
     this.physics.repairBus();
     this.busModel.applyDamageVisuals?.(this.physics.condition);
     this.forceTelemetryFlush = true;
-    this.triggerRuleAlert(`MECHANIC REPAIR COMPLETE (-₹${cost})`, 0, false);
+    this.triggerRuleAlert(
+      isDepotBay
+        ? `DEPOT SERVICE BAY REPAIR COMPLETE (-₹${cost})`
+        : `MECHANIC REPAIR COMPLETE (-₹${cost})`,
+      0,
+      false
+    );
   }
 
   public repairServiceRoadside(
@@ -1667,11 +2013,21 @@ export class GameEngine {
       this.triggerRuleAlert('COACH BODYWORK ALREADY CLEAN', 0, false);
       return;
     }
-    const cost = calculateWashCost(this.physics.state.dirtinessPct);
+    const isDepotBay = Boolean(
+      this.lastTerminalOps?.isInTerminalZone && this.lastTerminalOps?.hasMaintenanceBay
+    );
+    const baseCost = calculateWashCost(this.physics.state.dirtinessPct);
+    const cost = isDepotBay ? Math.round(baseCost * 0.75) : baseCost;
     this.fuelSpentTrip += cost;
     this.physics.washBus();
     this.busModel.setDirtLevel?.(0);
-    this.triggerRuleAlert(`HIGH-PRESSURE BUS WASH (-₹${cost})`, 0, false);
+    this.triggerRuleAlert(
+      isDepotBay
+        ? `DEPOT HIGH-PRESSURE WASH (-₹${cost})`
+        : `HIGH-PRESSURE BUS WASH (-₹${cost})`,
+      0,
+      false
+    );
   }
 
   public announceNextStop() {
@@ -1679,7 +2035,7 @@ export class GameEngine {
     if (!stop) return;
     this.announcementText = `Next Stop: ${stop.nameEn} (${stop.nameTa})`;
     this.announcementTimer = 4.5;
-    busAudio.announceBusStop(stop.nameEn, false);
+    busAudio.announceBusStop(stop.nameEn, false, stop.nameTa);
   }
 
   public startReplay() {
@@ -1705,6 +2061,363 @@ export class GameEngine {
     this.replaySpeedMult = mult;
   }
 
+  public setReplayCameraMode(mode: ReplayCameraMode) {
+    this.replayCameraMode = mode;
+    this.forceTelemetryFlush = true;
+  }
+
+  public jumpToReplayBookmark(tSec: number) {
+    if (this.replayFrames.length === 0) return;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < this.replayFrames.length; i++) {
+      const diff = Math.abs(this.replayFrames[i].t - tSec);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    this.replayCursor = bestIdx;
+    this.replayElapsed = this.replayFrames[bestIdx].t;
+    this.forceTelemetryFlush = true;
+  }
+
+  private recordReplayIncident(
+    label: string,
+    severity: 'info' | 'warning' | 'critical'
+  ) {
+    const tSec =
+      this.replayFrames.length > 0
+        ? this.replayFrames[this.replayFrames.length - 1].t
+        : 0;
+    this.replayIncidents = [
+      {
+        id: `inc_${Date.now()}_${this.replayIncidents.length + 1}`,
+        tSec,
+        label,
+        severity,
+      },
+      ...this.replayIncidents,
+    ].slice(0, 12);
+  }
+
+  public setVehicleDocuments(docs: VehicleDocumentsState) {
+    this.vehicleDocuments = { ...docs };
+    this.forceTelemetryFlush = true;
+  }
+
+  public togglePreTripCheckItem(id: PreTripCheckId) {
+    if (this.preTripState.status !== 'pending') return;
+    const items = this.preTripState.items.map((item) =>
+      item.id === id ? { ...item, checked: !item.checked } : item
+    );
+    const done = items.filter((i) => i.checked).length;
+    this.preTripState = {
+      ...this.preTripState,
+      items,
+      scorePct: Math.round((done / Math.max(1, items.length)) * 100),
+    };
+    busAudio.playSwitchClick();
+    this.forceTelemetryFlush = true;
+  }
+
+  public completePreTripInspection() {
+    const items = this.preTripState.items.map((i) => ({ ...i, checked: true }));
+    const criticalCount = items.filter((i) => i.status === 'critical').length;
+    this.preTripState = {
+      status: 'passed',
+      items,
+      scorePct: 100,
+    };
+    this.reputationDelta += criticalCount === 0 ? 0.12 : 0.05;
+    busAudio.playControlRoomChime();
+    this.controlRoom.addLog(
+      'DRIVER',
+      `Pre-trip walkaround completed (${items.length}/7 checks signed off).`,
+      this.routeElapsedSec
+    );
+    this.triggerRuleAlert('PRE-TRIP INSPECTION SIGNED OFF (+0.1★ REP)', 0, false);
+    this.forceTelemetryFlush = true;
+  }
+
+  public skipPreTripInspection() {
+    this.preTripState = {
+      ...this.preTripState,
+      status: 'skipped',
+    };
+    this.reputationDelta -= 0.08;
+    this.satisfaction = Math.max(0, this.satisfaction - 3);
+    this.controlRoom.addLog(
+      'DRIVER',
+      'Departed terminal without completing 7-point pre-trip inspection.',
+      this.routeElapsedSec
+    );
+    this.triggerRuleAlert('PRE-TRIP CHECK SKIPPED — SAFETY RATING IMPACT', 0, false);
+    this.forceTelemetryFlush = true;
+  }
+
+  public rebalanceLuggage(balance: LuggageBalance) {
+    this.luggageManifest = {
+      ...this.luggageManifest,
+      balance,
+    };
+    this.physics.setLuggageLoad(this.luggageManifest.totalWeightKg, balance);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(`LUGGAGE TRIM SET: ${balance.toUpperCase()}`, 0, false);
+    this.forceTelemetryFlush = true;
+  }
+
+  public togglePassengerWindows() {
+    const windowsOpen = !this.cabinComfort.windowsOpen;
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      windowsOpen,
+      acOn: windowsOpen ? false : this.cabinComfort.acOn,
+    };
+    this.busModel.setCabinComfortState?.(this.cabinComfort);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      windowsOpen ? 'PASSENGER WINDOWS SLID OPEN' : 'PASSENGER WINDOWS CLOSED',
+      0,
+      false
+    );
+    this.forceTelemetryFlush = true;
+  }
+
+  public toggleCabinCurtains() {
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      curtainsClosed: !this.cabinComfort.curtainsClosed,
+    };
+    this.busModel.setCabinComfortState?.(this.cabinComfort);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      this.cabinComfort.curtainsClosed ? 'SUN CURTAINS DRAWN' : 'SUN CURTAINS TIED BACK',
+      0,
+      false
+    );
+    this.forceTelemetryFlush = true;
+  }
+
+  public toggleCabinAc() {
+    const acOn = !this.cabinComfort.acOn;
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      acOn,
+      windowsOpen: acOn ? false : this.cabinComfort.windowsOpen,
+    };
+    this.busModel.setCabinComfortState?.(this.cabinComfort);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(acOn ? 'COACH CABIN AC ACTIVE' : 'CABIN AC BLOWER OFF', 0, false);
+    this.forceTelemetryFlush = true;
+  }
+
+  public toggleReadingLights() {
+    const readingLightsOn = !this.cabinComfort.readingLightsOn;
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      readingLightsOn,
+    };
+    this.busModel.setCabinComfortState?.(this.cabinComfort);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      readingLightsOn ? 'PASSENGER READING LAMPS ON' : 'PASSENGER READING LAMPS OFF',
+      0,
+      false
+    );
+    this.forceTelemetryFlush = true;
+  }
+
+  public toggleSeatRecliners() {
+    const seatsReclined = !this.cabinComfort.seatsReclined;
+    this.cabinComfort = {
+      ...this.cabinComfort,
+      seatsReclined,
+    };
+    this.busModel.setCabinComfortState?.(this.cabinComfort);
+    busAudio.playSwitchClick();
+    this.triggerRuleAlert(
+      seatsReclined ? 'PUSH-BACK SEAT RECLINERS ENABLED' : 'SEATS RETURNED TO UPRIGHT',
+      0,
+      false
+    );
+    this.forceTelemetryFlush = true;
+  }
+
+  public respondToControlRoom(choiceId: string) {
+    const res = this.controlRoom.respondToCall(choiceId, this.routeElapsedSec);
+    if (!res) return;
+    if (res.moneyDelta !== 0) {
+      if (res.moneyDelta > 0) this.totalEarnings += res.moneyDelta;
+      else this.fuelSpentTrip += Math.abs(res.moneyDelta);
+    }
+    this.reputationDelta += res.reputationDelta;
+    this.scheduleGraceSec += res.scheduleGraceSec;
+
+    if (choiceId === 'dispatch_van') {
+      this.physics.recoverFromBreakdown(Math.min(100, this.physics.state.healthPct + 35));
+      this.busModel.applyDamageVisuals?.(this.physics.condition);
+    }
+    if (res.acceptMedicalEmergency) {
+      this.activateHospitalDiversion();
+    }
+    if (res.grantRestAllowance && this.breakRequest) {
+      this.breakRequest = {
+        ...this.breakRequest,
+        maxUrgencySec: this.breakRequest.maxUrgencySec + 45,
+        urgencySec: this.breakRequest.urgencySec + 45,
+      };
+    }
+
+    this.announcementText = res.announcementEn;
+    this.announcementTimer = 5.0;
+    busAudio.announceCustomNotice(res.announcementEn, res.announcementTa);
+    this.triggerRuleAlert(
+      `CONTROL ROOM: ${res.logText.slice(0, 46).toUpperCase()}`,
+      Math.max(0, res.moneyDelta),
+      false
+    );
+    this.forceTelemetryFlush = true;
+  }
+
+  private activateHospitalDiversion() {
+    const s = this.physics.state;
+    const hospitals = HIGHWAY_FACILITIES.filter((f) => f.type === 'hospital');
+    if (hospitals.length === 0) return;
+    let nearest = hospitals[0];
+    let bestD = Infinity;
+    for (const h of hospitals) {
+      const d = Math.hypot(s.x - h.x, s.z - h.z);
+      if (d < bestD) {
+        bestD = d;
+        nearest = h;
+      }
+    }
+    this.medicalEmergency = {
+      active: true,
+      passengerDesc: 'Senior passenger experiencing acute dizziness',
+      condition: 'Urgent medical stabilization',
+      hospitalId: nearest.id,
+      hospitalName: nearest.name,
+      hospitalX: nearest.x,
+      hospitalZ: nearest.z,
+      timeRemainingSec: 165,
+      severity: 'critical',
+    };
+    this.recordReplayIncident(`Hospital Diversion: ${nearest.name}`, 'warning');
+    this.refreshNavigation(this.clock.getElapsedTime());
+    this.forceTelemetryFlush = true;
+  }
+
+  public callControlRoom(actionId: DriverOutboundActionId) {
+    const s = this.physics.state;
+    switch (actionId) {
+      case 'report_road_damage': {
+        this.patchedRoadZones.push({ x: s.x, z: s.z });
+        this.dynamicPotholes = this.dynamicPotholes.filter((p) => Math.hypot(s.x - p.x, s.z - p.z) > 65);
+        this.cityEnvironment.setPatchedRoadZone?.(s.x, s.z);
+        this.controlRoom.addLog(
+          'DRIVER',
+          `Reported severe road damage at (${Math.round(s.x)}, ${Math.round(s.z)}). Highways crew dispatched.`,
+          this.routeElapsedSec
+        );
+        this.totalEarnings += 35;
+        this.reputationDelta += 0.1;
+        busAudio.playControlRoomChime();
+        this.triggerRuleAlert('HIGHWAYS CREW PATCHED ROAD (+₹35 CIVIC BONUS)', 35, false);
+        break;
+      }
+      case 'request_mechanic': {
+        if (this.breakdownState?.active) {
+          this.requestRoadsideRecovery('mechanic');
+        } else {
+          this.fuelSpentTrip += 85;
+          this.physics.recoverFromBreakdown(Math.min(100, this.physics.state.healthPct + 25));
+          this.busModel.applyDamageVisuals?.(this.physics.condition);
+          this.controlRoom.addLog(
+            'DRIVER',
+            'Requested mobile depot mechanic inspection en route (-₹85).',
+            this.routeElapsedSec
+          );
+          busAudio.playControlRoomChime();
+          this.triggerRuleAlert('MOBILE MECHANIC ASSISTED (+25% HEALTH · -₹85)', 0, false);
+        }
+        break;
+      }
+      case 'request_tow': {
+        if (this.breakdownState?.active) {
+          this.requestRoadsideRecovery('tow');
+        } else {
+          this.fuelSpentTrip += 140;
+          this.physics.recoverFromBreakdown(92);
+          this.busModel.applyDamageVisuals?.(this.physics.condition);
+          this.controlRoom.addLog(
+            'DRIVER',
+            'Requested heavy recovery unit & towed to safe layby (-₹140).',
+            this.routeElapsedSec
+          );
+          busAudio.playControlRoomChime();
+          this.triggerRuleAlert('HEAVY RECOVERY COMPLETED (-₹140)', 0, false);
+        }
+        break;
+      }
+      case 'request_hospital_corridor': {
+        this.activateHospitalDiversion();
+        this.controlRoom.addLog(
+          'DRIVER',
+          `Requested emergency green corridor to ${this.medicalEmergency?.hospitalName || 'nearest hospital'}.`,
+          this.routeElapsedSec
+        );
+        busAudio.announceCustomNotice(
+          'Emergency medical green corridor active. Diverting to nearest hospital.',
+          'அவசர மருத்துவ உதவி பாதை செயல்படுத்தப்பட்டது.'
+        );
+        this.triggerRuleAlert('GREEN CORRIDOR ACTIVE — FOLLOW GPS TO HOSPITAL', 0, false);
+        break;
+      }
+      case 'notify_delay': {
+        this.scheduleGraceSec += 40;
+        this.controlRoom.addLog(
+          'DRIVER',
+          'Notified Division Control of traffic / crossing delay (+40s timetable grace).',
+          this.routeElapsedSec
+        );
+        busAudio.announceCustomNotice(
+          'Control room updated on highway traffic delay. Thank you for riding with us.',
+          'கட்டுப்பாட்டு அறைக்கு தாமத தகவல் தெரிவிக்கப்பட்டது.'
+        );
+        this.triggerRuleAlert('CONTROL LOGGED DELAY (+40s GRACE)', 0, false);
+        break;
+      }
+    }
+    this.forceTelemetryFlush = true;
+  }
+
+  public requestRoadsideRecovery(mode: 'mechanic' | 'tow') {
+    if (!this.breakdownState?.active) return;
+    const eta = mode === 'tow' ? 8 : 5;
+    const cost = mode === 'tow' ? 140 : 90;
+    this.fuelSpentTrip += cost;
+    this.breakdownState = {
+      ...this.breakdownState,
+      recoveryMode: mode,
+      etaSeconds: eta,
+      totalEtaSeconds: eta,
+    };
+    this.controlRoom.addLog(
+      'DRIVER',
+      `Dispatched ${mode === 'tow' ? 'Heavy Recovery Tow' : 'Mobile Mechanic'} (ETA ${eta}s · -₹${cost}).`,
+      this.routeElapsedSec
+    );
+    busAudio.playControlRoomChime();
+    this.triggerRuleAlert(
+      `${mode === 'tow' ? 'TOW TRUCK' : 'MECHANIC'} DISPATCHED · ETA ${eta}s (-₹${cost})`,
+      0,
+      false
+    );
+    this.forceTelemetryFlush = true;
+  }
+
   public scrubReplay(pct: number) {
     if (this.replayFrames.length === 0) return;
     const clamped = Math.max(0, Math.min(100, pct));
@@ -1716,7 +2429,13 @@ export class GameEngine {
   }
 
   public refuelBus() {
-    const isNearPetrol = this.nearFacilityPrompt?.type === 'petrol';
+    this.refuelWithOption('full');
+  }
+
+  public refuelWithOption(mode: '500' | '1500' | '25pct' | '50pct' | 'full') {
+    const isNearPetrol =
+      this.nearFacilityPrompt?.type === 'petrol' ||
+      Boolean(this.lastTerminalOps?.isInTerminalZone && this.lastTerminalOps?.hasFuelBay);
     if (this.physics.state.fuelPct >= 98) {
       this.triggerRuleAlert('DIESEL TANK ALREADY FULL', 0, false);
       return;
@@ -1725,17 +2444,36 @@ export class GameEngine {
       this.triggerRuleAlert('VISIT PETROL BUNK TO REFUEL ABOVE 25%', 0, false);
       return;
     }
-    const est = calculateRefuelEstimate(this.physics.state.fuelPct, isNearPetrol);
-    const cost = est.cost || (isNearPetrol ? 65 : 140);
-    this.physics.refuel(100);
+
+    const ratePerLiter = isNearPetrol ? 94 : 118;
+    const tankLiters = 320;
+    const currentLiters = (this.physics.state.fuelPct / 100) * tankLiters;
+    const missingLiters = Math.max(0, tankLiters - currentLiters);
+
+    let addLiters = missingLiters;
+    if (mode === '500') addLiters = Math.min(missingLiters, 500 / ratePerLiter);
+    else if (mode === '1500') addLiters = Math.min(missingLiters, 1500 / ratePerLiter);
+    else if (mode === '25pct') addLiters = Math.min(missingLiters, tankLiters * 0.25);
+    else if (mode === '50pct') addLiters = Math.min(missingLiters, tankLiters * 0.5);
+
+    const addPct = (addLiters / tankLiters) * 100;
+    const targetPct = Math.min(100, Math.round(this.physics.state.fuelPct + Math.max(2, addPct)));
+    const estFull = calculateRefuelEstimate(this.physics.state.fuelPct, isNearPetrol);
+    const ratio = Math.max(0.1, Math.min(1, (targetPct - this.physics.state.fuelPct) / Math.max(1, 100 - this.physics.state.fuelPct)));
+    const cost = Math.max(20, Math.round((estFull.cost || 80) * ratio));
+    const litersDispensed = Math.max(1, Math.round(addLiters));
+
+    this.physics.refuel(targetPct);
     this.fuelSpentTrip += cost;
+    busAudio.playFareChime();
     this.triggerRuleAlert(
       isNearPetrol
-        ? `DIESEL +${est.liters}L FULL TANK (-₹${cost})`
-        : `ROADSIDE EMERGENCY +${est.liters}L (-₹${cost})`,
+        ? `IOCL BUNK +${litersDispensed}L DIESEL (${targetPct}% · -₹${cost})`
+        : `ROADSIDE EMERGENCY +${litersDispensed}L (-₹${cost})`,
       0,
       false
     );
+    this.forceTelemetryFlush = true;
   }
 
   public toggleLeftIndicator() {
@@ -1801,6 +2539,10 @@ export class GameEngine {
       this.highBeam = !this.highBeam;
     }
     busAudio.playSwitchClick();
+    if (this.highBeam) {
+      const s = this.physics.state;
+      this.trafficSystem?.notifyPlayerHorn(s.x, s.z, s.heading, true);
+    }
     const intensity = this.headlightsOn ? (this.highBeam ? 6.5 : 4.0) : 0;
     const z = this.physics.condition.zones;
     this.busModel.leftHeadlight.intensity = z.leftHeadlightBroken ? 0 : intensity;
@@ -1823,15 +2565,24 @@ export class GameEngine {
   }
 
   public cycleCamera() {
+    this.specialCameraView = 'none';
     this.cameraMode = (this.cameraMode + 1) % CAMERA_MODES.length;
     if (this.cameraMode === 0 || this.cameraMode === 1) this.dashRefreshTimer = 0;
     this.resetCameraLook();
   }
 
   public setCameraMode(mode: number) {
+    this.specialCameraView = 'none';
     this.cameraMode = Math.max(0, Math.min(CAMERA_MODES.length - 1, mode));
     if (this.cameraMode === 0 || this.cameraMode === 1) this.dashRefreshTimer = 0;
     this.resetCameraLook();
+  }
+
+  public setSpecialCameraView(view: SpecialCameraView) {
+    this.specialCameraView = view;
+    this.mirrorPeek = null;
+    this.resetCameraLook();
+    this.forceTelemetryFlush = true;
   }
 
   public setCameraLookDelta(dxNorm: number, dyNorm: number) {
@@ -1898,8 +2649,13 @@ export class GameEngine {
     }
     busAudio.setEngineProfile(livery.busCategory || 'gov_ordinary');
     this.busModel.updateLivery(livery, this.activeCustomization);
+    if (this.luggageOpen && !this.busModel.hasLuggageBays?.()) {
+      this.luggageOpen = false;
+      this.busModel.setLuggageOpen?.(false);
+    }
     this.syncBusLedBoard();
     this.activeHornId = livery.hornDefault;
+    this.forceTelemetryFlush = true;
   }
 
   public setTimeOfDay(id: TimeOfDayId) {
@@ -1978,7 +2734,21 @@ export class GameEngine {
   private pickNextDynamicWeather(): WeatherId {
     const altitude = this.physics.state.y;
     const isHillGhat = altitude > 16;
+    const seasonProf = SEASON_PROFILES[this.season];
     const curr = this.targetWeather;
+    if (this.season === 'monsoon') {
+      if (curr === 'sunny') return 'cloudy';
+      if (curr === 'cloudy') return Math.random() < 0.78 ? 'rain' : 'fog';
+      if (curr === 'rain') return Math.random() < 0.55 ? 'thunderstorm' : 'rain';
+      if (curr === 'thunderstorm') return 'rain';
+      return 'rain';
+    }
+    if (this.season === 'winter') {
+      if (curr === 'sunny') return Math.random() < 0.65 ? 'fog' : 'cloudy';
+      if (curr === 'fog') return Math.random() < 0.55 ? 'cloudy' : 'fog';
+      if (curr === 'cloudy') return Math.random() < 0.5 * seasonProf.fogProbabilityMult ? 'fog' : 'sunny';
+      return 'cloudy';
+    }
     if (isHillGhat) {
       if (curr === 'sunny') return 'cloudy';
       if (curr === 'cloudy') return Math.random() < 0.68 ? 'fog' : 'rain';
@@ -2041,6 +2811,19 @@ export class GameEngine {
     }
 
     this.physics.setWeatherBlend(this.weather, this.rainIntensity, this.mistIntensity, this.roadWetness);
+    const seasonProf = SEASON_PROFILES[this.season];
+    const floodLvl = Math.min(
+      1,
+      seasonProf.floodRiskBase * 0.45 + (this.rainIntensity > 0.35 ? this.rainIntensity * 0.65 : 0)
+    );
+    if (Math.abs(floodLvl - this.currentWeatherFloodLevel) > 0.04) {
+      this.currentWeatherFloodLevel = floodLvl;
+      this.cityEnvironment.setFloodLevel?.(floodLvl);
+      this.trafficSystem.setFestivalTrafficMult?.(
+        FESTIVAL_PROFILES[this.festival].trafficDensityMult,
+        floodLvl > 0.35
+      );
+    }
 
     this._fromSkyCol.setHex(fromM.skyHex);
     this._toSkyCol.setHex(toM.skyHex);
@@ -2116,6 +2899,7 @@ export class GameEngine {
     this.busModel.updateWetLook(m.wet);
     this.cityEnvironment.setAtmosphere(this.timeOfDay, this.weather, timePreset.isNight);
     this.trafficSystem.setTrafficLights(shouldHeadlights);
+    this.trafficSystem.setTrafficTimeOfDay?.(this.timeOfDay);
   }
 
   private updateDayNightProgression(dt: number) {
@@ -2136,6 +2920,51 @@ export class GameEngine {
     }
   }
 
+  private resetOperationalSystemsForRoute(route: RouteDefinition) {
+    this.controlRoom.reset(`${route.code} · ${route.titleEn}`);
+    this.preTripState = {
+      status: 'pending',
+      items: buildPreTripChecks(
+        this.physics.condition,
+        this.physics.state.fuelPct,
+        this.physics.state.airPressure
+      ),
+      scorePct: 0,
+    };
+    const maxCap = getLuggageCapacityByCategory(this.currentLivery.busCategory);
+    this.luggageManifest = {
+      smallCount: 4,
+      mediumCount: 2,
+      heavyCount: 1,
+      totalWeightKg: 95,
+      maxCapacityKg: maxCap,
+      balance: 'balanced',
+    };
+    this.physics.setLuggageLoad(this.luggageManifest.totalWeightKg, 'balanced');
+    this.physics.setFloodWaterDepth(0);
+    this.breakRequest = null;
+    this.breakSpawnTimer = 46;
+    this.medicalEmergency = null;
+    this.breakdownState = null;
+    this.overheatSustainedSec = 0;
+    this.blindSpotLeft = false;
+    this.blindSpotRight = false;
+    this.blindSpotWarning = null;
+    this.blindSpotCooldown = 0;
+    this.parkingAssist = null;
+    this.replayCameraMode = 'dashcam';
+    this.replayIncidents = [];
+    this.gpsRecalculating = false;
+    this.routeDeviationM = 0;
+    this.offRouteRecalcCooldown = 0;
+    this.crossingGraceSec = 0;
+    this.scheduleGraceSec = 0;
+    this.routeElapsedSec = 0;
+    this.schoolZoneCooldown = 0;
+    this.floodWarningCooldown = 0;
+    this.reputationDelta = 0;
+  }
+
   public setRoute(route: RouteDefinition) {
     this.activeRoute = route;
     this.currentStopIndex = 0;
@@ -2150,15 +2979,23 @@ export class GameEngine {
     this.tollsPaidTrip = 0;
     this.lastTollPaidId = '';
     this.lastPoliceCheckId = '';
+    this.lastSpeedCamId = '';
+    this.lastRailViolationId = '';
     this.lastRedLightJunction = '';
     this.lastVoiceNavStepKey = '';
     this.nearFacilityPrompt = null;
+    this.railGateClosed = false;
     this.wrongWayCooldown = 0;
     this.speedFineCooldown = 0;
     this.redLightCooldown = 0;
     this.ruleAlertTimer = 0;
     this.announcementTimer = 0;
     this.ignitionReminderCooldown = 0;
+    this.driveLockReminderCooldown = 0;
+    this.sustainedOverspeedTimer = 0;
+    this.luggageOpen = false;
+    this.busModel.setLuggageOpen?.(false);
+    this.passengerManifest.clear();
     this.replayFrames = [];
     this.replayRecordTimer = 0;
     this.damageInspectionActive = false;
@@ -2185,6 +3022,7 @@ export class GameEngine {
     this.announcementText = null;
     this.computeRouteLegDistances(route);
     this.positionBusAtRouteStart(route);
+    this.resetOperationalSystemsForRoute(route);
     this.syncBusLedBoard();
   }
 
@@ -2227,7 +3065,42 @@ export class GameEngine {
   private refreshNavigation(timeSec: number) {
     const s = this.physics.state;
     const activeStop = this.getActiveStop();
-    this.cachedAdvice = navigationGraph.computeAdvice(s.x, s.z, s.heading, activeStop, timeSec);
+    const targetStop: BusStop = this.medicalEmergency?.active
+      ? {
+          id: this.medicalEmergency.hospitalId,
+          nameEn: this.medicalEmergency.hospitalName,
+          nameTa: this.medicalEmergency.hospitalName,
+          city: 'Emergency Hospital',
+          x: this.medicalEmergency.hospitalX,
+          z: this.medicalEmergency.hospitalZ,
+          radius: 16,
+          idealHeading: s.heading,
+          passengerGroup: 'Commuters',
+          landmark: 'Hospital Emergency Bay',
+          roadAxis: 'vertical',
+          shelterOffsetX: 0,
+          shelterOffsetZ: 0,
+          shelterRotY: 0,
+          ticketRate: 0,
+          passengersWaiting: 0,
+          environment: 'city',
+          unlockLevel: 1,
+        }
+      : activeStop;
+    this.cachedAdvice = navigationGraph.computeAdvice(s.x, s.z, s.heading, targetStop, timeSec);
+    this.routeDeviationM = Math.round(
+      getDistanceFromRoutePolyline(s.x, s.z, this.cachedAdvice.waypoints)
+    );
+    const nowOffRoute =
+      this.routeDeviationM > 44 && !this.isBusAtActiveStop() && Math.abs(s.speedKmh) > 5;
+    if (nowOffRoute && !this.gpsRecalculating && this.offRouteRecalcCooldown <= 0) {
+      this.offRouteRecalcCooldown = 9;
+      if (this.voiceNavEnabled) {
+        busAudio.speakNavInstruction('Missed turn detected. Recalculating Tamil Nadu GPS route.', true);
+      }
+      this.triggerRuleAlert('OFF ROUTE — RECALCULATING GPS CORRIDOR', 0, false);
+    }
+    this.gpsRecalculating = nowOffRoute;
 
     const pts = this.cachedAdvice.waypoints;
     const posAttr = this.gpsGuideGeom.attributes.position as THREE.BufferAttribute;
@@ -2298,40 +3171,156 @@ export class GameEngine {
     }
   }
 
+  private distributeBoardingManifest(addedCount: number) {
+    if (addedCount <= 0) return;
+    const downstreamIds = this.activeRoute.stops.slice(this.currentStopIndex + 1);
+    const downstreamNames = downstreamIds
+      .map((sid) => BUS_STOPS.find((st) => st.id === sid)?.nameEn)
+      .filter((name): name is string => Boolean(name));
+    if (downstreamNames.length === 0) {
+      const currentStop = this.getActiveStop();
+      const fallbackName = currentStop ? currentStop.nameEn : 'Terminus';
+      this.passengerManifest.set(
+        fallbackName,
+        (this.passengerManifest.get(fallbackName) ?? 0) + addedCount
+      );
+      return;
+    }
+    for (let i = 0; i < addedCount; i++) {
+      const idx = Math.min(
+        downstreamNames.length - 1,
+        Math.floor(((i * 7 + this.ticketsIssued + 3) % (downstreamNames.length * 3)) / 3)
+      );
+      const destName = downstreamNames[idx];
+      this.passengerManifest.set(destName, (this.passengerManifest.get(destName) ?? 0) + 1);
+    }
+  }
+
+  private syncManifestTotal(targetTotal: number) {
+    let total = 0;
+    this.passengerManifest.forEach((v) => {
+      total += v;
+    });
+    if (targetTotal <= 0) {
+      this.passengerManifest.clear();
+      return;
+    }
+    while (total > targetTotal && this.passengerManifest.size > 0) {
+      const firstKey = this.passengerManifest.keys().next().value as string | undefined;
+      if (!firstKey) break;
+      const cur = this.passengerManifest.get(firstKey) ?? 0;
+      if (cur <= 1) this.passengerManifest.delete(firstKey);
+      else this.passengerManifest.set(firstKey, cur - 1);
+      total -= 1;
+    }
+    if (total < targetTotal) {
+      this.distributeBoardingManifest(targetTotal - total);
+    }
+  }
+
   private startBoardingSequence() {
     const stop = this.getActiveStop();
     const stopId = stop ? stop.id : 'stop';
-    // Partial realistic alighting at intermediate stops while keeping cumulative ticketed passengers accurate
+    // Realistic destination-based alighting at intermediate & terminus stops
     if (this.boardingStopId !== stopId) {
       const currentOnboard = this.physics.state.passengersOnboard;
-      if (currentOnboard > 2 && this.currentStopIndex > 0) {
-        const alighting = Math.max(1, Math.round(currentOnboard * 0.35));
-        this.physics.setPassengersCount(Math.max(0, currentOnboard - alighting));
+      const isFinalStop = this.currentStopIndex === this.activeRoute.stops.length - 1;
+      if (isFinalStop && currentOnboard > 0) {
+        this.physics.setPassengersCount(0);
+        this.busModel.setSeatedPassengerCount?.(0);
+        this.passengerManifest.clear();
+        this.triggerRuleAlert(`TERMINUS REACHED · ${currentOnboard} PASSENGERS ALIGHTED`, 0, false);
+      } else if (currentOnboard > 0 && this.currentStopIndex > 0) {
+        const stopName = stop?.nameEn ?? '';
+        const destCount = stopName ? (this.passengerManifest.get(stopName) ?? 0) : 0;
+        if (stopName && destCount > 0) {
+          this.passengerManifest.delete(stopName);
+        }
+        const alighting =
+          destCount > 0
+            ? destCount
+            : currentOnboard > 2
+              ? Math.max(1, Math.round(currentOnboard * 0.35))
+              : 0;
+        const afterAlight = Math.max(0, currentOnboard - alighting);
+        this.physics.setPassengersCount(afterAlight);
+        this.busModel.setSeatedPassengerCount?.(afterAlight);
+        this.syncManifestTotal(afterAlight);
+        if (alighting > 0) {
+          this.triggerRuleAlert(`${alighting} PASSENGERS ALIGHTED AT ${stop?.nameEn.toUpperCase() || 'STOP'}`, 0, false);
+        }
       }
       this.boardingStopId = stopId;
-      const demandMult = this.lastTerminalOps?.demandMultiplier ?? 1.0;
-      this.boardingTargetCount = Math.max(
-        2,
-        Math.round((stop ? stop.passengersWaiting : 4) * demandMult)
-      );
-      this.boardingDoneCount = 0;
-      this.boardingFareAccum = 0;
-    }
-    this.isBoardingActive = true;
-    this.boardingTimer = 0.28;
-    this.forceTelemetryFlush = true;
+    const demandMult =
+      (this.lastTerminalOps?.demandMultiplier ?? 1.0) *
+      FESTIVAL_PROFILES[this.festival].passengerSurgeMult;
+    this.boardingTargetCount = Math.max(
+      2,
+      Math.round((stop ? stop.passengersWaiting : 4) * demandMult)
+    );
+    this.boardingDoneCount = 0;
+    this.boardingFareAccum = 0;
+  }
+  this.isBoardingActive = true;
+  this.boardingTimer = 0.28;
+  this.forceTelemetryFlush = true;
+}
+
+  private getBusCapacityStats(): {
+    seatCap: number;
+    allowsStanding: boolean;
+    maxPassengers: number;
+  } {
+    const cat = this.currentLivery.busCategory;
+    const seatCap = this.busModel?.getSeatCapacity?.() ?? 36;
+    const allowsStanding =
+      this.busModel?.allowsStanding !== undefined
+        ? this.busModel.allowsStanding()
+        : !this.currentLivery.isSleeper &&
+          (cat === 'mini_bus' ||
+            cat === 'city_town' ||
+            cat === 'low_floor_city' ||
+            cat === 'gov_ordinary' ||
+            cat === 'gov_express' ||
+            cat === 'hill_bus');
+    const standingCap = cat === 'low_floor_city' ? 24 : cat === 'mini_bus' ? 8 : 16;
+    return {
+      seatCap,
+      allowsStanding,
+      maxPassengers: seatCap + (allowsStanding ? standingCap : 0),
+    };
   }
 
   private stepStopBoarding() {
     const stop = this.getActiveStop();
     const rate = stop ? stop.ticketRate : 25;
+    const { maxPassengers } = this.getBusCapacityStats();
+    const prevOnboard = this.physics.state.passengersOnboard;
+    const roomLeft = Math.max(0, maxPassengers - prevOnboard);
+    if (roomLeft <= 0) {
+      this.boardingDoneCount = this.boardingTargetCount;
+      this.triggerRuleAlert(
+        `COACH AT FULL CAPACITY (${maxPassengers}/${maxPassengers}) — READY TO DEPART`,
+        0,
+        false
+      );
+      this.completeStopBoarding(false);
+      return;
+    }
     const stepPax = this.boardingTargetCount > 10 ? 2 : 1;
-    const actualAdd = Math.min(stepPax, Math.max(0, this.boardingTargetCount - this.boardingDoneCount));
+    const actualAdd = Math.min(
+      stepPax,
+      roomLeft,
+      Math.max(0, this.boardingTargetCount - this.boardingDoneCount)
+    );
     if (actualAdd > 0) {
       this.boardingDoneCount += actualAdd;
+      this.boardingWalkProgress = 0;
       this.passengersBoardedTotal += actualAdd;
-      const nextOnboard = Math.min(62, this.physics.state.passengersOnboard + actualAdd);
+      const nextOnboard = Math.min(maxPassengers, prevOnboard + actualAdd);
       this.physics.setPassengersCount(nextOnboard);
+      this.busModel.setSeatedPassengerCount?.(nextOnboard);
+      this.distributeBoardingManifest(Math.max(0, nextOnboard - prevOnboard));
       this.ticketsIssued += actualAdd;
       const fare = Math.round(actualAdd * rate * this.fareBonusMult);
       this.boardingFareAccum += fare;
@@ -2339,7 +3328,7 @@ export class GameEngine {
       busAudio.playTicketPunch();
       this.forceTelemetryFlush = true;
     }
-    if (this.boardingDoneCount >= this.boardingTargetCount) {
+    if (this.boardingDoneCount >= this.boardingTargetCount || this.physics.state.passengersOnboard >= maxPassengers) {
       this.completeStopBoarding(false);
     } else {
       this.boardingTimer = 0.3;
@@ -2365,14 +3354,23 @@ export class GameEngine {
   private completeStopBoarding(earlyDeparture: boolean = false) {
     this.isBoardingActive = false;
     const stop = this.getActiveStop();
-    const count = this.boardingDoneCount > 0 ? this.boardingDoneCount : (stop ? stop.passengersWaiting : 4);
+    const { maxPassengers } = this.getBusCapacityStats();
+    let count = this.boardingDoneCount > 0 ? this.boardingDoneCount : (stop ? stop.passengersWaiting : 4);
     if (this.boardingDoneCount === 0) {
       const rate = stop ? stop.ticketRate : 25;
-      this.passengersBoardedTotal += count;
-      this.physics.setPassengersCount(Math.min(62, this.physics.state.passengersOnboard + count));
-      this.ticketsIssued += count;
-      this.totalEarnings += Math.round(count * rate * this.fareBonusMult);
-      busAudio.playTicketPunch();
+      const prevOnboard = this.physics.state.passengersOnboard;
+      const finalOnboard = Math.min(maxPassengers, prevOnboard + count);
+      const boardedNow = Math.max(0, finalOnboard - prevOnboard);
+      count = boardedNow;
+      if (boardedNow > 0) {
+        this.passengersBoardedTotal += boardedNow;
+        this.physics.setPassengersCount(finalOnboard);
+        this.busModel.setSeatedPassengerCount?.(finalOnboard);
+        this.distributeBoardingManifest(boardedNow);
+        this.ticketsIssued += boardedNow;
+        this.totalEarnings += Math.round(boardedNow * rate * this.fareBonusMult);
+        busAudio.playTicketPunch();
+      }
     }
     this.scheduleTimeout(() => busAudio.playFareChime(), 160);
 
@@ -2386,13 +3384,36 @@ export class GameEngine {
       }
     }
 
+    // Update dynamic baggage/luggage manifest per boarded stop
+    const maxCap = getLuggageCapacityByCategory(this.currentLivery.busCategory);
+    const festBagBonus = this.festival !== 'none' ? 2 : 0;
+    const nextSmall = Math.min(28, this.luggageManifest.smallCount + Math.max(1, Math.round(count * 0.45)));
+    const nextMed = Math.min(18, this.luggageManifest.mediumCount + Math.max(0, Math.round(count * 0.25)) + festBagBonus);
+    const nextHeavy = Math.min(12, this.luggageManifest.heavyCount + (count >= 6 ? 1 : 0));
+    const estWeight = Math.min(maxCap, nextSmall * 9 + nextMed * 20 + nextHeavy * 36);
+    this.luggageManifest = {
+      smallCount: nextSmall,
+      mediumCount: nextMed,
+      heavyCount: nextHeavy,
+      totalWeightKg: estWeight,
+      maxCapacityKg: maxCap,
+      balance: this.luggageManifest.balance,
+    };
+    this.physics.setLuggageLoad(estWeight, this.luggageManifest.balance);
+
+    if (this.breakRequest && !this.breakRequest.fulfilled) {
+      this.breakRequest = { ...this.breakRequest, fulfilled: true };
+      this.reputationDelta += 0.1;
+      this.triggerRuleAlert('PASSENGER BREAK FULFILLED AT STOP (+0.1★ REP)', 0, false);
+    }
+
     if (this.currentStopIndex < this.activeRoute.stops.length - 1) {
       this.currentStopIndex++;
       const nextStop = this.getActiveStop();
       if (nextStop) {
         this.announcementText = `Departing for ${nextStop.nameEn} (${nextStop.nameTa})`;
         this.announcementTimer = 4.5;
-        busAudio.announceBusStop(nextStop.nameEn, true);
+        busAudio.announceBusStop(nextStop.nameEn, true, nextStop.nameTa);
       }
       this.syncBusLedBoard();
       this.refreshNavigation(this.clock.getElapsedTime());
@@ -2411,6 +3432,104 @@ export class GameEngine {
     } else {
       this.freeRoamFinalStopCompleted = true;
       this.triggerRuleAlert('FREE ROAM DESTINATION REACHED!', 50, false);
+    }
+  }
+
+  private updateBoardingPassengerQueue(
+    dt: number,
+    elapsedTime: number,
+    activeStop: BusStop,
+    isAtStop: boolean
+  ) {
+    if (!this.boardingPaxPool || this.boardingPaxPool.length === 0) return;
+
+    if (this.boardingVisualStopId !== activeStop.id) {
+      this.boardingVisualStopId = activeStop.id;
+      this.boardingWalkProgress = 0;
+    }
+
+    const s = this.physics.state;
+    const dxS = s.x - activeStop.x;
+    const dzS = s.z - activeStop.z;
+    if (this.routeCompleted || dxS * dxS + dzS * dzS > 45 * 45) {
+      for (let i = 0; i < this.boardingPaxPool.length; i++) {
+        this.boardingPaxPool[i].group.visible = false;
+      }
+      return;
+    }
+
+    const sH = Math.sin(activeStop.idealHeading);
+    const cH = Math.cos(activeStop.idealHeading);
+    const stopRx = activeStop.x - this.renderOriginX;
+    const stopRz = activeStop.z - this.renderOriginZ;
+
+    const busCos = Math.cos(s.heading);
+    const busSin = Math.sin(s.heading);
+    const doorRx = s.x - this.renderOriginX + 1.38 * busCos + 3.35 * busSin;
+    const doorRz = s.z - this.renderOriginZ - 1.38 * busSin + 3.35 * busCos;
+    const doorGy = s.y;
+
+    const boardedSlots =
+      this.boardingTargetCount > 0 && this.boardingStopId === activeStop.id
+        ? Math.min(
+            this.boardingPaxPool.length,
+            Math.floor((this.boardingDoneCount / Math.max(1, this.boardingTargetCount)) * this.boardingPaxPool.length)
+          )
+        : 0;
+
+    if (this.isBoardingActive && s.doorOpen) {
+      this.boardingWalkProgress = Math.min(1, this.boardingWalkProgress + dt * 3.1);
+    } else {
+      this.boardingWalkProgress = 0;
+    }
+
+    for (let i = 0; i < this.boardingPaxPool.length; i++) {
+      const entry = this.boardingPaxPool[i];
+      if (i < boardedSlots) {
+        entry.group.visible = false;
+        continue;
+      }
+      const queueSlot = i - boardedSlots;
+      const qLocalX = 3.25;
+      const qLocalZ = 3.1 - queueSlot * 0.95;
+      const waitX = stopRx + qLocalX * cH + qLocalZ * sH;
+      const waitZ = stopRz - qLocalX * sH + qLocalZ * cH;
+      const waitY = getTerrainHeight(waitX + this.renderOriginX, waitZ + this.renderOriginZ);
+
+      entry.group.visible = true;
+      const limbs = entry.group.userData.limbs as
+        | {
+            leftArm: THREE.Object3D;
+            rightArm: THREE.Object3D;
+            leftLeg: THREE.Object3D;
+            rightLeg: THREE.Object3D;
+          }
+        | undefined;
+
+      if (this.isBoardingActive && s.doorOpen && queueSlot === 0) {
+        const t = this.boardingWalkProgress;
+        const px = THREE.MathUtils.lerp(waitX, doorRx, t);
+        const pz = THREE.MathUtils.lerp(waitZ, doorRz, t);
+        const py = THREE.MathUtils.lerp(waitY, doorGy + (t > 0.72 ? (t - 0.72) * 1.15 : 0), t);
+        entry.group.position.set(px, py, pz);
+        entry.group.rotation.y = Math.atan2(doorRx - waitX, doorRz - waitZ);
+        if (limbs) {
+          const swing = Math.sin(elapsedTime * 11 + entry.walkPhase) * 0.55;
+          limbs.leftLeg.rotation.x = swing;
+          limbs.rightLeg.rotation.x = -swing;
+          limbs.leftArm.rotation.x = -swing * 0.65;
+          limbs.rightArm.rotation.x = swing * 0.65;
+        }
+      } else {
+        entry.group.position.set(waitX, waitY, waitZ);
+        entry.group.rotation.y = activeStop.idealHeading - Math.PI * 0.5;
+        if (limbs) {
+          limbs.leftLeg.rotation.x = 0;
+          limbs.rightLeg.rotation.x = 0;
+          limbs.leftArm.rotation.x = isAtStop ? Math.sin(elapsedTime * 4 + entry.walkPhase) * 0.14 : 0;
+          limbs.rightArm.rotation.x = isAtStop ? -Math.sin(elapsedTime * 4 + entry.walkPhase) * 0.14 : 0;
+        }
+      }
     }
   }
 
@@ -2555,14 +3674,17 @@ export class GameEngine {
         this.renderer.setRenderTarget(this.busRightMirrorRT);
         this.renderer.render(this.scene, this.busRightMirrorCam);
       } else {
-        const cx = rx - 4.92 * sinH;
-        const cz = rz - 4.92 * cosH;
-        const lx = -this.mirrorYawOffset * 10;
-        const lz = -34;
+        // Interior rearview mirror cam sits at upper front cab looking down passenger aisle & out rear windshield
+        const localCamX = -0.04;
+        const localCamZ = 4.18;
+        const cx = rx + localCamX * cosH + localCamZ * sinH;
+        const cz = rz - localCamX * sinH + localCamZ * cosH;
+        const lx = localCamX - this.mirrorYawOffset * 8;
+        const lz = -24;
         const tx = rx + lx * cosH + lz * sinH;
         const tz = rz - lx * sinH + lz * cosH;
-        this.interiorMirrorCam.position.set(cx, s.y + 2.44, cz);
-        this.interiorMirrorCam.lookAt(tx, s.y + 1.36 + this.mirrorPitchOffset * 8, tz);
+        this.interiorMirrorCam.position.set(cx, s.y + 2.48, cz);
+        this.interiorMirrorCam.lookAt(tx, s.y + 1.92 + this.mirrorPitchOffset * 5, tz);
         this.renderer.setRenderTarget(this.interiorMirrorRT);
         this.renderer.render(this.scene, this.interiorMirrorCam);
       }
@@ -2660,6 +3782,50 @@ export class GameEngine {
           batteryVolts: 27.6,
           dashBrightness: 1.0,
         });
+        this.dashRefreshTimer -= dt;
+        if (this.dashRefreshTimer <= 0) {
+          this.dashRefreshTimer = 0.12;
+          this.busModel.updateDashboard?.({
+            speedKmh: 0,
+            rpm: Math.round(idleRpm),
+            fuelPct: 86,
+            engineTempC: 84,
+            airPressurePsi: 111,
+            airPressurePrimaryPsi: 112,
+            airPressureSecondaryPsi: 110,
+            oilPressureBar: 4.1,
+            batteryVolts: 27.6,
+            odometerKm: Math.round(s.odometerKm),
+            tripKm: 0,
+            gear: 'N',
+            leftInd: false,
+            rightInd: false,
+            hazardLights: false,
+            parkingLightsOn: true,
+            highBeam: showroomNight,
+            headlightsOn: true,
+            parkingBrake: true,
+            wipersOn: showroomRain,
+            wiperSpeed: showroomRain ? 2 : 0,
+            lowAir: false,
+            brakeOverheat: false,
+            isStalled: false,
+            checkEngine: false,
+            absActive: false,
+            doorsOpen: s.doorOpen,
+            seatbeltOn: true,
+            engineRunning: true,
+            dashBrightness: 1.0,
+            blinkOn: Math.sin(elapsedTime * 8.5) > 0,
+          });
+        }
+        if (this.forceTelemetryFlush) {
+          this.forceTelemetryFlush = false;
+          this.emitTelemetrySnapshot(s.gear, false, false, 60, elapsedTime);
+        }
+        this.cityEnvironment.updateEnvironment(elapsedTime, s.x, s.z, this.viewRadius, s.y);
+        this.cityEnvironment.updatePassengers(this.activeRoute.stops[0] || BUS_STOPS[0].id, false);
+        this.trafficSystem.updateTraffic(dt, s.x, s.z, s.heading, elapsedTime, this.viewRadius);
         if (this.weatherEffectsEnabled && this.rainIntensity > 0.14 && this.rainLines) {
           this.rainLines.visible = true;
           const isStormShowroom = this.weather === 'thunderstorm';
@@ -2692,44 +3858,59 @@ export class GameEngine {
           this.rainLines.visible = false;
         }
 
+        const safeDt = Math.min(0.05, dt);
         if (this.showcaseViewMode === 'interior') {
           const cosH = Math.cos(s.heading);
           const sinH = Math.sin(s.heading);
-          const localX = this.showcaseCockpitCloseup ? -0.64 : -0.05;
-          const localZ = this.showcaseCockpitCloseup ? 3.92 : 2.05;
+          const localX = this.showcaseCockpitCloseup ? -0.64 : -0.18;
+          const localZ = this.showcaseCockpitCloseup ? 3.92 : 2.35;
           const camX = rx + localX * cosH + localZ * sinH;
           const camZ = rz - localX * sinH + localZ * cosH;
-          const camY = s.y + (this.showcaseCockpitCloseup ? 1.88 : 1.98);
+          const camY = s.y + (this.showcaseCockpitCloseup ? 1.88 : 1.94);
           const lookHeading = s.heading + this.orbitAngle;
-          this.camera.position.set(camX, camY, camZ);
-          this.camera.lookAt(
+          this._showcaseTargetPos.set(camX, camY, camZ);
+          this._showcaseTargetLook.set(
             camX + Math.sin(lookHeading) * 8.5,
-            camY + (this.showcaseCockpitCloseup ? -1.65 : -0.35) + this.showcaseOrbitPitch * 4.5,
+            camY + (this.showcaseCockpitCloseup ? -1.65 : -0.52) + this.showcaseOrbitPitch * 4.5,
             camZ + Math.cos(lookHeading) * 8.5
           );
         } else {
-          if (this.showcaseHeroMode) {
-            this.orbitAngle = 0.58 + Math.sin(elapsedTime * 0.28) * 0.16;
-          } else {
+          if (this.showcaseAutoRotate) {
             const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-            if (nowMs - this.showcaseLastDragMs > 2800) {
-              this.orbitAngle += dt * 0.2;
+            if (nowMs - this.showcaseLastDragMs > 900) {
+              this.orbitAngle += dt * 0.42;
             }
+          } else if (this.showcaseHeroMode) {
+            this.orbitAngle = 0.58 + Math.sin(elapsedTime * 0.28) * 0.14;
           }
           const radius = this.showcaseOrbitZoom;
           const horiz = Math.cos(this.showcaseOrbitPitch) * radius;
           const elev = Math.max(1.4, Math.sin(this.showcaseOrbitPitch) * radius + 1.3);
-          this.camera.position.set(
+          this._showcaseTargetPos.set(
             rx + Math.sin(this.orbitAngle) * horiz,
             s.y + elev,
             rz + Math.cos(this.orbitAngle) * horiz
           );
-          this.camera.lookAt(
-            rx + (this.showcaseHeroMode ? 1.45 : 0),
+          this._showcaseTargetLook.set(
+            rx + (this.showcaseHeroMode ? 0.55 : 0),
             s.y + 1.48,
-            rz + (this.showcaseHeroMode ? 0.55 : 0)
+            rz + (this.showcaseHeroMode ? 0.25 : 0)
           );
         }
+
+        if (this.camera.position.distanceToSquared(this._showcaseTargetPos) > 900) {
+          this.camera.position.copy(this._showcaseTargetPos);
+          this._showcaseCamLook.copy(this._showcaseTargetLook);
+        } else {
+          const dampLambda = this.showcaseViewMode === 'interior' ? 9 : 7.5;
+          this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this._showcaseTargetPos.x, dampLambda, safeDt);
+          this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this._showcaseTargetPos.y, dampLambda, safeDt);
+          this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this._showcaseTargetPos.z, dampLambda, safeDt);
+          this._showcaseCamLook.x = THREE.MathUtils.damp(this._showcaseCamLook.x, this._showcaseTargetLook.x, dampLambda, safeDt);
+          this._showcaseCamLook.y = THREE.MathUtils.damp(this._showcaseCamLook.y, this._showcaseTargetLook.y, dampLambda, safeDt);
+          this._showcaseCamLook.z = THREE.MathUtils.damp(this._showcaseCamLook.z, this._showcaseTargetLook.z, dampLambda, safeDt);
+        }
+        this.camera.lookAt(this._showcaseCamLook);
       } else {
         this.updateCamera(dt);
       }
@@ -2772,9 +3953,29 @@ export class GameEngine {
     const effectiveInputThrottle = effThrottle;
 
     if (this.ignitionReminderCooldown > 0) this.ignitionReminderCooldown -= dt;
+    if (this.driveLockReminderCooldown > 0) this.driveLockReminderCooldown -= dt;
     if (effectiveInputThrottle > 0 && !this.physics.state.engineRunning && this.ignitionReminderCooldown <= 0) {
       this.ignitionReminderCooldown = 3.0;
       this.triggerRuleAlert('PRESS [I] TO TURN IGNITION KEY & START ENGINE!', 0, false);
+    } else if (
+      effectiveInputThrottle > 0.1 &&
+      this.physics.state.engineRunning &&
+      this.physics.state.doorOpen &&
+      this.driveLockReminderCooldown <= 0
+    ) {
+      this.driveLockReminderCooldown = 3.0;
+      busAudio.playWarningBeep();
+      this.triggerRuleAlert('DOOR INTERLOCK ACTIVE — CLOSE DOORS [E] BEFORE DRIVING!', 0, false);
+    } else if (
+      effectiveInputThrottle > 0.1 &&
+      this.physics.state.engineRunning &&
+      this.physics.state.parkingBrake &&
+      Math.abs(this.physics.state.speedKmh) < 2 &&
+      this.driveLockReminderCooldown <= 0
+    ) {
+      this.driveLockReminderCooldown = 3.0;
+      busAudio.playWarningBeep();
+      this.triggerRuleAlert('PARKING BRAKE ENGAGED — RELEASE (P) TO MOVE!', 0, false);
     }
 
     this.physics.setInputs(
@@ -2816,9 +4017,11 @@ export class GameEngine {
       const vehLabel =
         vehType === 'school_bus'
           ? 'School Bus'
-          : vehType === 'auto'
-            ? 'Auto Rickshaw'
-            : vehType.charAt(0).toUpperCase() + vehType.slice(1);
+          : vehType === 'delivery_van'
+            ? 'Delivery Van'
+            : vehType === 'auto'
+              ? 'Auto Rickshaw'
+              : vehType.charAt(0).toUpperCase() + vehType.slice(1);
       const outcome = this.physics.handleLocalizedCollision({
         targetType: vehType,
         targetLabel: vehLabel,
@@ -2887,6 +4090,50 @@ export class GameEngine {
     this.busModel.busGroup.rotation.x = s.pitchTilt - s.terrainPitch;
     this.busModel.busGroup.rotation.z = s.rollTilt + windGustRoll;
 
+    if (this.luggageOpen && Math.abs(s.speedKmh) > 5) {
+      this.luggageOpen = false;
+      this.busModel.setLuggageOpen?.(false);
+      this.triggerRuleAlert('UNDERFLOOR LUGGAGE BOOT AUTO-CLOSED', 0, false);
+    }
+
+    const isPatchedStretch = this.patchedRoadZones.some(
+      (p) => Math.hypot(s.x - p.x, s.z - p.z) < 28
+    );
+    // Dynamic road deterioration during monsoon / heavy rain & heavy axle load
+    if (Math.abs(s.speedKmh) > 22 && !isPatchedStretch) {
+      const wearRate = SEASON_PROFILES[this.season].roadWearRateMult * (1 + this.rainIntensity * 1.4);
+      this.potholeWearAccum += simDt * wearRate;
+      if (this.potholeWearAccum >= 38 && this.dynamicPotholes.length < 18) {
+        this.potholeWearAccum = 0;
+        const aheadX = s.x + Math.sin(s.heading) * 64;
+        const aheadZ = s.z + Math.cos(s.heading) * 64;
+        this.dynamicPotholes.push({
+          x: aheadX,
+          z: aheadZ,
+          severity: this.season === 'monsoon' ? 1.0 : 0.7,
+        });
+      }
+    }
+    const onDynamicPothole =
+      !isPatchedStretch &&
+      this.dynamicPotholes.some((p) => Math.hypot(s.x - p.x, s.z - p.z) < 9.5);
+    if (isPatchedStretch && s.surfaceType === 'pothole') {
+      s.surfaceType = 'smooth_asphalt';
+      s.surfaceLabel = 'Repaired Bitumen';
+    } else if (onDynamicPothole && s.surfaceType !== 'pothole') {
+      s.surfaceType = 'pothole';
+      s.surfaceLabel = this.season === 'monsoon' ? 'Monsoon Pothole' : 'Worn Asphalt';
+      s.roughnessVib = Math.max(s.roughnessVib, 0.72);
+    }
+
+    this.physics.setAmbientTempC(
+      computeAmbientTempC(
+        this.timeOfDay,
+        this.weather,
+        s.y,
+        SEASON_PROFILES[this.season].tempOffsetC
+      )
+    );
     this.updateDayNightProgression(dt);
     const activeTimePreset =
       TIME_OF_DAY_PRESETS.find((p) => p.id === this.timeOfDay) || TIME_OF_DAY_PRESETS[0];
@@ -2972,63 +4219,11 @@ export class GameEngine {
       if (this.announcementTimer <= 0) this.announcementText = null;
     }
 
-    // Highway Facility Interactions (Tolls, Petrol Bunks, Rail Gates, Bridges, Rest Stops, Police, Construction)
-    let foundFacility: FacilityPrompt | null = null;
-    for (let fIdx = 0; fIdx < HIGHWAY_FACILITIES.length; fIdx++) {
-      const fac = HIGHWAY_FACILITIES[fIdx];
-      const dxF = s.x - fac.x;
-      const dzF = s.z - fac.z;
-      if (Math.abs(dxF) > fac.radius + 4 || Math.abs(dzF) > fac.radius + 4) continue;
-      if (dxF * dxF + dzF * dzF <= fac.radius * fac.radius) {
-        foundFacility = { type: fac.type, name: fac.name };
-        if (fac.type === 'toll' && this.lastTollPaidId !== fac.id) {
-          this.lastTollPaidId = fac.id;
-          const fee = fac.fee || 35;
-          this.tollsPaidTrip += fee;
-          busAudio.playTollBeep();
-          this.triggerRuleAlert(`FASTag TOLL PAID: ₹${fee}`, 0, false);
-        } else if (fac.type === 'police_check' && this.lastPoliceCheckId !== fac.id) {
-          this.lastPoliceCheckId = fac.id;
-          const nightLightsMissing = isNightNow && !this.headlightsOn;
-          if (s.speedKmh > 65 || nightLightsMissing || s.healthPct < 35) {
-            this.triggerRuleAlert(
-              nightLightsMissing ? 'POLICE CHALLAN: NO HEADLIGHTS AT NIGHT!' : 'POLICE CHECK: SPEED/SAFETY FINE!',
-              TRAFFIC_RULES.policeCheckFine,
-              true
-            );
-          } else {
-            this.triggerRuleAlert('TN POLICE INSPECTION PASSED (+₹50)', TRAFFIC_RULES.policeCleanBonus, false);
-          }
-        }
-        break;
-      }
-    }
-    this.nearFacilityPrompt = foundFacility;
-
-    const activeZoneLimit =
-      foundFacility?.type === 'construction' ? Math.min(zoneLimit, 40) : zoneLimit;
-
-    // Sync Mud/Dirtiness Visual & Record Replay Keyframes
-    this.busModel.setDirtLevel?.(s.dirtinessPct);
-    this.replayRecordTimer += dt;
-    if (this.replayRecordTimer >= 0.16 && this.replayFrames.length < 2400) {
-      this.replayRecordTimer = 0;
-      const baseT = this.replayFrames.length === 0 ? 0 : this.replayFrames[this.replayFrames.length - 1].t + 0.16;
-      this.replayFrames.push({
-        t: baseT,
-        x: s.x,
-        y: s.y,
-        z: s.z,
-        heading: s.heading,
-        speedKmh: Math.round(Math.abs(s.speedKmh)),
-        gear: s.gear,
-      });
-    }
-
-    // 6. Stop, GPS, Terminal Operations & Passengers
+    // Stop, Terminal Operations & Facility Proximity Evaluation
     const activeStop = this.getActiveStop();
     const isAtStop = this.isBusAtActiveStop();
     this.cityEnvironment.updatePassengers(activeStop.id, isAtStop && s.doorOpen);
+    this.updateBoardingPassengerQueue(dt, elapsedTime, activeStop, isAtStop);
 
     if (this.terminalGateFineCooldown > 0) {
       this.terminalGateFineCooldown = Math.max(0, this.terminalGateFineCooldown - dt);
@@ -3046,6 +4241,10 @@ export class GameEngine {
       doorsOpen: s.doorOpen,
       isBoardingActive: this.isBoardingActive,
     });
+    if (this.lastTerminalOps.isInTerminalZone !== this.prevInTerminalZone) {
+      this.prevInTerminalZone = this.lastTerminalOps.isInTerminalZone;
+      busAudio.setTerminalAmbience(this.lastTerminalOps.isInTerminalZone);
+    }
     if (this.lastTerminalOps.isGateSpeedViolation && this.terminalGateFineCooldown <= 0) {
       this.terminalGateFineCooldown = 8.0;
       this.triggerRuleAlert(
@@ -3053,6 +4252,236 @@ export class GameEngine {
         20,
         true
       );
+    }
+
+    // Highway Facility Interactions (Tolls, Petrol Bunks, Rail Gates, Speed Cameras, Police, Construction, School Zones, Hospitals, Floods)
+    let foundFacility: FacilityPrompt | null = null;
+    let railGateClosedNow = false;
+    let activeWaterDepthCm = 0;
+    const isInterstateRoute =
+      this.activeRoute.id.includes('interstate') ||
+      /palakkad|mysuru|bangalore|hosur/i.test(this.activeRoute.titleEn);
+
+    for (let fIdx = 0; fIdx < HIGHWAY_FACILITIES.length; fIdx++) {
+      const fac = HIGHWAY_FACILITIES[fIdx];
+      const dxF = s.x - fac.x;
+      const dzF = s.z - fac.z;
+      if (Math.abs(dxF) > fac.radius + 8 || Math.abs(dzF) > fac.radius + 8) continue;
+      if (dxF * dxF + dzF * dzF <= fac.radius * fac.radius) {
+        if (fac.type === 'rail_crossing') {
+          const railState = getRailCrossingState(fac.id, elapsedTime);
+          const gateClosed = railState.phase !== 'open';
+          railGateClosedNow = railGateClosedNow || gateClosed;
+          foundFacility = { type: fac.type, name: fac.name, gateClosed };
+          if (gateClosed && Math.abs(s.speedKmh) < 4) {
+            this.crossingGraceSec += dt;
+          }
+          if (
+            railState.phase === 'closed' &&
+            Math.hypot(dxF, dzF) < 7 &&
+            Math.abs(s.speedKmh) > 8 &&
+            this.lastRailViolationId !== fac.id
+          ) {
+            this.lastRailViolationId = fac.id;
+            this.recordReplayIncident('Railway Barrier Violation', 'critical');
+            this.triggerRuleAlert('CLOSED RAILWAY BARRIER VIOLATION!', 100, true);
+          }
+        } else if (fac.type === 'speed_camera') {
+          foundFacility = { type: fac.type, name: fac.name, maxSpeedKmh: fac.maxSpeedKmh ?? zoneLimit };
+          if (this.lastSpeedCamId !== fac.id) {
+            this.lastSpeedCamId = fac.id;
+            const camLimit = fac.maxSpeedKmh ?? zoneLimit;
+            if (Math.abs(s.speedKmh) > camLimit + 4) {
+              this.recordReplayIncident(`ANPR Speeding >${camLimit} km/h`, 'warning');
+              this.triggerRuleAlert(`ANPR RADAR CHALLAN (>${camLimit} KM/H)!`, 150, true);
+            } else {
+              this.triggerRuleAlert('ANPR RADAR CLEAR — SAFE SPEED', 0, false);
+            }
+          }
+        } else if (fac.type === 'school_zone') {
+          foundFacility = { type: fac.type, name: fac.name, maxSpeedKmh: fac.maxSpeedKmh ?? 30 };
+          if (Math.abs(s.speedKmh) > 34 && this.schoolZoneCooldown <= 0) {
+            this.schoolZoneCooldown = 7.5;
+            this.reputationDelta -= 0.08;
+            this.recordReplayIncident(`School Zone Speeding (${fac.name})`, 'warning');
+            this.triggerRuleAlert('SCHOOL ZONE OVERSPEEDING (>30 KM/H)!', 80, true);
+          }
+        } else if (fac.type === 'flood_zone') {
+          const isWetSeasonOrRain = this.rainIntensity > 0.25 || this.season === 'monsoon';
+          if (isWetSeasonOrRain) {
+            activeWaterDepthCm = Math.min(
+              38,
+              Math.round(14 + (this.season === 'monsoon' ? 11 : 4) + this.rainIntensity * 12)
+            );
+            foundFacility = {
+              type: fac.type,
+              name: fac.name,
+              waterDepthCm: activeWaterDepthCm,
+            };
+            if (activeWaterDepthCm > 24 && Math.abs(s.speedKmh) > 35 && this.floodWarningCooldown <= 0) {
+              this.floodWarningCooldown = 6.5;
+              this.recordReplayIncident(`Deep Flood Surge (${activeWaterDepthCm}cm)`, 'critical');
+              this.triggerRuleAlert(
+                `DEEP WATERLOGGING (${activeWaterDepthCm}CM)! SLOW DOWN <25 KM/H`,
+                0,
+                false
+              );
+            }
+          } else {
+            foundFacility = { type: fac.type, name: fac.name, waterDepthCm: 0 };
+          }
+        } else if (fac.type === 'hospital') {
+          foundFacility = { type: fac.type, name: fac.name };
+          if (this.medicalEmergency?.active) {
+            this.medicalEmergency = null;
+            this.totalEarnings += 250;
+            this.reputationDelta += 0.25;
+            this.scheduleGraceSec += 90;
+            this.controlRoom.addLog(
+              'DRIVER',
+              `Patient safely handed over at ${fac.name} (+₹250 Hero Bonus).`,
+              this.routeElapsedSec
+            );
+            busAudio.announceCustomNotice(
+              `Arrived at ${fac.name}. Medical emergency handover complete.`,
+              'மருத்துவமனையை அடைந்துவிட்டோம். பயணி பாதுகாப்பாக ஒப்படைக்கப்பட்டார்.'
+            );
+            this.triggerRuleAlert(`HOSPITAL HANDOVER COMPLETE (+₹250 HERO BONUS)`, 250, false);
+            this.refreshNavigation(elapsedTime);
+          }
+        } else {
+          foundFacility = { type: fac.type, name: fac.name };
+        }
+
+        if (fac.type === 'toll' && this.lastTollPaidId !== fac.id) {
+          this.lastTollPaidId = fac.id;
+          const fee = fac.fee || 35;
+          this.tollsPaidTrip += fee;
+          busAudio.playTollBeep();
+          this.triggerRuleAlert(`FASTag TOLL PAID: ₹${fee}`, 0, false);
+        } else if (fac.type === 'police_check' && this.lastPoliceCheckId !== fac.id) {
+          this.lastPoliceCheckId = fac.id;
+          const nightLightsMissing = isNightNow && !this.headlightsOn;
+          const docCheck = evaluateDocumentCompliance(this.vehicleDocuments, isInterstateRoute);
+          if (!docCheck.allValid) {
+            this.reputationDelta -= 0.12;
+            this.recordReplayIncident(`Expired Docs: ${docCheck.expiredDocs.join(', ')}`, 'warning');
+            this.triggerRuleAlert(
+              `RTO FINE: EXPIRED ${docCheck.expiredDocs[0].toUpperCase()}!`,
+              Math.max(TRAFFIC_RULES.policeCheckFine, docCheck.totalFineRisk),
+              true
+            );
+          } else if (s.speedKmh > 65 || nightLightsMissing || s.healthPct < 35) {
+            this.triggerRuleAlert(
+              nightLightsMissing ? 'POLICE CHALLAN: NO HEADLIGHTS AT NIGHT!' : 'POLICE CHECK: SPEED/SAFETY FINE!',
+              TRAFFIC_RULES.policeCheckFine,
+              true
+            );
+          } else {
+            this.reputationDelta += 0.05;
+            this.triggerRuleAlert('TN POLICE & DOCS PASSED (+₹50)', TRAFFIC_RULES.policeCleanBonus, false);
+          }
+        }
+        break;
+      }
+    }
+    this.physics.setFloodWaterDepth(activeWaterDepthCm);
+    this.railGateClosed = railGateClosedNow;
+    if (!foundFacility && this.lastTerminalOps?.isInTerminalZone) {
+      if (s.fuelPct < 75 && this.lastTerminalOps.hasFuelBay) {
+        foundFacility = {
+          type: 'petrol',
+          name: `${this.lastTerminalOps.terminalNameEn} Diesel Bay`,
+        };
+      } else if (s.fatiguePct >= 25) {
+        foundFacility = {
+          type: 'rest_stop',
+          name: `${this.lastTerminalOps.terminalNameEn} Canteen`,
+        };
+      }
+    }
+    this.nearFacilityPrompt = foundFacility;
+
+    const activeZoneLimit =
+      foundFacility?.type === 'school_zone'
+        ? Math.min(zoneLimit, foundFacility.maxSpeedKmh ?? 30)
+        : foundFacility?.type === 'construction'
+          ? Math.min(zoneLimit, 40)
+          : foundFacility?.type === 'speed_camera' && foundFacility.maxSpeedKmh
+            ? Math.min(zoneLimit, foundFacility.maxSpeedKmh)
+            : zoneLimit;
+
+    // Onboard Passenger Comfort & Smooth Cruise Satisfaction Feedback
+    const absSpeedKmh = Math.abs(s.speedKmh);
+    const speedDrop = this.lastComfortSampleSpeedKmh - absSpeedKmh;
+    this.lastComfortSampleSpeedKmh = absSpeedKmh;
+    this.passengerComfortCooldown = Math.max(0, this.passengerComfortCooldown - simDt);
+    if (s.passengersOnboard > 0) {
+      if (absSpeedKmh > activeZoneLimit + 6) {
+        this.sustainedOverspeedTimer += simDt;
+      } else if (absSpeedKmh <= activeZoneLimit + 2) {
+        this.sustainedOverspeedTimer = Math.max(0, this.sustainedOverspeedTimer - simDt * 1.5);
+      }
+
+      const decelRate = simDt > 0.001 ? speedDrop / simDt : 0;
+      if (this.passengerComfortCooldown <= 0) {
+        if (decelRate > 22 && absSpeedKmh > 14) {
+          this.passengerComfortCooldown = 7.0;
+          this.smoothnessRecoverAccum = 0;
+          this.satisfaction = Math.max(0, this.satisfaction - 2);
+          this.triggerRuleAlert('HARSH BRAKING — PASSENGER COMFORT -2%', 0, false);
+        } else if (this.sustainedOverspeedTimer >= 4.5) {
+          this.sustainedOverspeedTimer = 0;
+          this.passengerComfortCooldown = 7.0;
+          this.smoothnessRecoverAccum = 0;
+          this.satisfaction = Math.max(0, this.satisfaction - 2);
+          this.triggerRuleAlert('SUSTAINED OVERSPEEDING — PASSENGER COMFORT -2%', 0, false);
+        } else if (s.surfaceType === 'pothole' && absSpeedKmh > 38) {
+          this.passengerComfortCooldown = 7.0;
+          this.smoothnessRecoverAccum = 0;
+          this.satisfaction = Math.max(0, this.satisfaction - 1);
+          this.triggerRuleAlert('ROUGH POTHOLE IMPACT — SLOW DOWN FOR PASSENGERS', 0, false);
+        } else if (Math.abs(s.rollTilt) > 0.048 && absSpeedKmh > 32) {
+          this.passengerComfortCooldown = 7.0;
+          this.smoothnessRecoverAccum = 0;
+          this.satisfaction = Math.max(0, this.satisfaction - 1);
+          this.triggerRuleAlert('SHARP CORNERING — PASSENGER COMFORT -1%', 0, false);
+        }
+      }
+      if (
+        absSpeedKmh >= 22 &&
+        absSpeedKmh <= activeZoneLimit &&
+        Math.abs(s.rollTilt) < 0.024 &&
+        !s.isBraking &&
+        s.surfaceType !== 'pothole'
+      ) {
+        this.smoothnessRecoverAccum += simDt;
+        if (this.smoothnessRecoverAccum >= 4.5) {
+          this.smoothnessRecoverAccum = 0;
+          this.satisfaction = Math.min(100, this.satisfaction + 1);
+        }
+      } else {
+        this.smoothnessRecoverAccum = 0;
+      }
+    } else {
+      this.sustainedOverspeedTimer = 0;
+    }
+
+    // Sync Mud/Dirtiness Visual & Record Replay Keyframes
+    this.busModel.setDirtLevel?.(s.dirtinessPct);
+    this.replayRecordTimer += dt;
+    if (this.replayRecordTimer >= 0.16 && this.replayFrames.length < 2400) {
+      this.replayRecordTimer = 0;
+      const baseT = this.replayFrames.length === 0 ? 0 : this.replayFrames[this.replayFrames.length - 1].t + 0.16;
+      this.replayFrames.push({
+        t: baseT,
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        heading: s.heading,
+        speedKmh: Math.round(Math.abs(s.speedKmh)),
+        gear: s.gear,
+      });
     }
 
     this.navRefreshTimer -= dt;
@@ -3090,6 +4519,312 @@ export class GameEngine {
     }
 
     this.distanceTraveledMeters += Math.abs(s.speedKmh) * (1000 / 3600) * dt;
+    this.routeElapsedSec += simDt;
+    if (this.offRouteRecalcCooldown > 0) this.offRouteRecalcCooldown = Math.max(0, this.offRouteRecalcCooldown - dt);
+    if (this.schoolZoneCooldown > 0) this.schoolZoneCooldown = Math.max(0, this.schoolZoneCooldown - dt);
+    if (this.floodWarningCooldown > 0) this.floodWarningCooldown = Math.max(0, this.floodWarningCooldown - dt);
+    if (this.blindSpotCooldown > 0) this.blindSpotCooldown = Math.max(0, this.blindSpotCooldown - dt);
+
+    // 6b. Control Room Live Dispatch, Blind-Spot, Parking Assist, Rest Breaks, Medical & Breakdown Loops
+    const bs = this.trafficSystem.getBlindSpotOccupants?.(s.x, s.z, s.heading);
+    this.blindSpotLeft = Boolean(bs?.left);
+    this.blindSpotRight = Boolean(bs?.right);
+    const mirrorZones = this.physics.condition.zones;
+    if (mirrorZones.leftMirrorDamaged || mirrorZones.rightMirrorDamaged) {
+      this.blindSpotWarning = mirrorZones.leftMirrorDamaged
+        ? 'LEFT MIRROR DAMAGED — BLIND-SPOT RISK'
+        : 'RIGHT MIRROR DAMAGED — BLIND-SPOT RISK';
+    } else if (
+      this.blindSpotLeft &&
+      (s.leftIndicator || s.steerInput > 0.35) &&
+      Math.abs(s.speedKmh) > 8
+    ) {
+      this.blindSpotWarning = 'BLIND SPOT VEHICLE ON LEFT KERB!';
+      if (this.blindSpotCooldown <= 0) {
+        this.blindSpotCooldown = 5.0;
+        this.triggerRuleAlert('LEFT BLIND-SPOT VEHICLE! CHECK MIRROR', 0, false);
+      }
+    } else if (
+      this.blindSpotRight &&
+      (s.rightIndicator || s.steerInput < -0.35) &&
+      Math.abs(s.speedKmh) > 8
+    ) {
+      this.blindSpotWarning = 'BLIND SPOT VEHICLE ON OVERTAKING RIGHT!';
+      if (this.blindSpotCooldown <= 0) {
+        this.blindSpotCooldown = 5.0;
+        this.triggerRuleAlert('RIGHT BLIND-SPOT VEHICLE! CHECK MIRROR', 0, false);
+      }
+    } else {
+      this.blindSpotWarning = null;
+    }
+
+    // Ultrasonic Parking Assistant during reverse gear or terminal bay approach
+    const inParkingAssist =
+      s.gear === 'R' ||
+      this.lastTerminalOps?.gatePhase === 'bay_approach' ||
+      this.lastTerminalOps?.gatePhase === 'bay_aligned';
+    if (inParkingAssist) {
+      const targetX = activeStop.x;
+      const targetZ = activeStop.z;
+      const rearDist = Math.max(0.3, Math.min(8.5, Math.hypot(s.x - targetX, s.z - targetZ) - 3.2));
+      const cosStop = Math.cos(activeStop.idealHeading);
+      const sinStop = Math.sin(activeStop.idealHeading);
+      const lateralOff = (s.x - targetX) * cosStop - (s.z - targetZ) * sinStop;
+      let hErr = ((s.heading - activeStop.idealHeading) * 180) / Math.PI;
+      while (hErr > 180) hErr -= 360;
+      while (hErr < -180) hErr += 360;
+      const zone: ParkingAssistState['zone'] =
+        rearDist < 0.85
+          ? 'danger'
+          : rearDist < 1.9
+            ? 'caution'
+            : Math.abs(lateralOff) < 1.3 && Math.abs(hErr) < 14
+              ? 'aligned'
+              : 'clear';
+      this.parkingAssist = {
+        active: true,
+        rearDistanceM: Number(rearDist.toFixed(1)),
+        lateralOffsetM: Number(lateralOff.toFixed(1)),
+        headingErrorDeg: Math.round(hErr),
+        zone,
+      };
+      if (s.gear === 'R' && rearDist < 4.0) {
+        busAudio.playParkingSensorBeep(rearDist);
+      }
+    } else {
+      this.parkingAssist = null;
+    }
+
+    // Roadside Mechanical Breakdown & Recovery Countdown
+    if (s.engineOverheat && s.engineTempC >= 106) {
+      this.overheatSustainedSec += simDt;
+    } else {
+      this.overheatSustainedSec = Math.max(0, this.overheatSustainedSec - simDt * 1.5);
+    }
+    if (!this.breakdownState?.active && (this.overheatSustainedSec >= 6.5 || s.healthPct < 22)) {
+      const reason =
+        this.overheatSustainedSec >= 6.5
+          ? 'Severe Radiator Overheat Lockout'
+          : 'Critical Chassis & Engine Fault';
+      this.physics.triggerMechanicalBreakdown();
+      this.breakdownState = {
+        active: true,
+        reason,
+        recoveryMode: 'none',
+        etaSeconds: 0,
+        totalEtaSeconds: 0,
+      };
+      this.recordReplayIncident(`Breakdown: ${reason}`, 'critical');
+      this.controlRoom.triggerScenario('breakdown_support', this.routeElapsedSec, {});
+      busAudio.playControlRoomChime();
+      this.triggerRuleAlert(`BREAKDOWN: ${reason.toUpperCase()} — CALL CONTROL!`, 0, false);
+    } else if (this.breakdownState?.active && this.breakdownState.recoveryMode !== 'none') {
+      const nextEta = Math.max(0, this.breakdownState.etaSeconds - dt);
+      if (nextEta <= 0) {
+        const modeLabel = this.breakdownState.recoveryMode === 'tow' ? 'Heavy Tow' : 'Mobile Mechanic';
+        this.physics.recoverFromBreakdown(this.breakdownState.recoveryMode === 'tow' ? 88 : 70);
+        this.busModel.applyDamageVisuals?.(this.physics.condition);
+        this.breakdownState = null;
+        this.overheatSustainedSec = 0;
+        this.triggerRuleAlert(`${modeLabel.toUpperCase()} COMPLETE — COACH READY TO CRANK`, 0, false);
+      } else {
+        this.breakdownState = {
+          ...this.breakdownState,
+          etaSeconds: Number(nextEta.toFixed(1)),
+        };
+      }
+    }
+
+    // Passenger Rest Stop Break Requests
+    if (s.passengersOnboard > 0 && !this.breakRequest) {
+      this.breakSpawnTimer -= simDt;
+      if (this.breakSpawnTimer <= 0) {
+        this.breakSpawnTimer = 95;
+        const types: Array<{ type: 'toilet' | 'tea' | 'food'; label: string; labelTa: string }> = [
+          { type: 'tea', label: 'Highway Tea & Coffee Halt', labelTa: 'தேநீர் நிறுத்தம்' },
+          { type: 'toilet', label: 'Restroom Bio-Break Needed', labelTa: 'கழிப்பறை நிறுத்தம்' },
+          { type: 'food', label: 'Highway Motel Meal Break', labelTa: 'உணவு இடைவேளை' },
+        ];
+        const picked = types[Math.floor(Math.random() * types.length)];
+        this.breakRequest = {
+          id: `brk_${Date.now()}`,
+          type: picked.type,
+          label: picked.label,
+          labelTa: picked.labelTa,
+          urgencySec: 95,
+          maxUrgencySec: 95,
+          fulfilled: false,
+        };
+        busAudio.playControlRoomChime();
+      }
+    } else if (this.breakRequest && !this.breakRequest.fulfilled) {
+      const rem = this.breakRequest.urgencySec - simDt;
+      if (rem <= 0) {
+        this.satisfaction = Math.max(0, this.satisfaction - 4);
+        this.reputationDelta -= 0.08;
+        this.breakRequest = null;
+        this.triggerRuleAlert('PASSENGER REST BREAK MISSED (-4% COMFORT)', 0, false);
+      } else {
+        this.breakRequest = { ...this.breakRequest, urgencySec: Math.round(rem) };
+      }
+    }
+
+    // Medical Emergency Countdown
+    if (this.medicalEmergency?.active) {
+      const rem = Math.max(0, this.medicalEmergency.timeRemainingSec - dt);
+      if (rem <= 0) {
+        this.medicalEmergency = null;
+        this.reputationDelta -= 0.15;
+        this.triggerRuleAlert('HOSPITAL DIVERSION EXPIRED — 108 PARAMEDICS INTERCEPTED', 0, false);
+        this.refreshNavigation(elapsedTime);
+      } else {
+        this.medicalEmergency = { ...this.medicalEmergency, timeRemainingSec: Math.round(rem) };
+      }
+    }
+
+    // Control Room Periodic Incoming Calls & Urgency Countdown
+    if (this.controlRoom.activeCall && !this.controlRoom.activeCall.resolved) {
+      const nextUrg = this.controlRoom.activeCall.urgencySec - dt;
+      if (nextUrg <= 0) {
+        this.respondToControlRoom(this.controlRoom.activeCall.choices[0].id);
+      } else {
+        this.controlRoom.activeCall = {
+          ...this.controlRoom.activeCall,
+          urgencySec: Math.round(nextUrg),
+        };
+      }
+    } else if (Math.abs(s.speedKmh) > 8 && !this.routeCompleted && !this.missionFailed) {
+      this.controlRoom.nextCallCooldown -= simDt;
+      if (this.controlRoom.nextCallCooldown <= 0) {
+        this.controlRoom.nextCallCooldown = 48 + Math.random() * 24;
+        const nearHosp = HIGHWAY_FACILITIES.find(
+          (f) => f.type === 'hospital' && Math.hypot(s.x - f.x, s.z - f.z) < 4200
+        );
+        const nearFlood = HIGHWAY_FACILITIES.find(
+          (f) => f.type === 'flood_zone' && Math.hypot(s.x - f.x, s.z - f.z) < 3500
+        );
+        const cat = this.controlRoom.pickNextScenarioCategory({
+          weather: this.weather,
+          isFloodRisk: this.season === 'monsoon' || Boolean(nearFlood),
+          healthPct: s.healthPct,
+          scheduleDeltaSec: Math.round(this.routeTimeLeft - this.activeRoute.targetSeconds * 0.5),
+          hasFestival: this.festival !== 'none',
+          hasHospitalNearby: Boolean(nearHosp) && !this.medicalEmergency?.active,
+          hasBreakPending: Boolean(this.breakRequest && !this.breakRequest.fulfilled),
+        });
+        const triggered = this.controlRoom.triggerScenario(cat, this.routeElapsedSec, {
+          stopName: activeStop.nameEn,
+          hospitalName: nearHosp?.name || 'Coimbatore Medical College Hospital',
+          floodName: nearFlood?.name || 'Avinashi Underpass',
+          festivalName: FESTIVAL_PROFILES[this.festival].name,
+          delaySec: 30,
+        });
+        if (triggered) {
+          busAudio.playControlRoomChime();
+          this.forceTelemetryFlush = true;
+        }
+      }
+    }
+
+    // Rural / Ghat Roadside Wildlife Crossing Events (cattle, spotted deer, wild elephants)
+    if (!this.wildlifeState?.active) {
+      this.wildlifeSpawnCooldown = Math.max(0, this.wildlifeSpawnCooldown - simDt);
+      const isRuralOrGhat = Math.abs(s.x) > 360 || Math.abs(s.z) > 360;
+      if (
+        this.wildlifeSpawnCooldown <= 0 &&
+        isRuralOrGhat &&
+        Math.abs(s.speedKmh) > 18 &&
+        !this.routeCompleted &&
+        !this.missionFailed
+      ) {
+        const nearCorr = getNearestHighwayCorridor(s.x, s.z, 2);
+        const zoneKind = nearCorr?.corridor.zone || (s.y > 18 ? 'hill' : 'village');
+        const picked = pickWildlifeSpecies(zoneKind);
+        const fwdX = Math.sin(s.heading);
+        const fwdZ = Math.cos(s.heading);
+        const sideX = Math.cos(s.heading);
+        const sideZ = -Math.sin(s.heading);
+        const dirSign = Math.random() < 0.5 ? 1 : -1;
+        const spawnX = s.x + fwdX * 62 - sideX * dirSign * 9.5;
+        const spawnZ = s.z + fwdZ * 62 - sideZ * dirSign * 9.5;
+        const moveSpeed = picked.species === 'spotted_deer' ? 3.2 : picked.species === 'elephant' ? 1.8 : 2.1;
+        this.wildlifeMoveVx = sideX * dirSign * moveSpeed;
+        this.wildlifeMoveVz = sideZ * dirSign * moveSpeed;
+        this.wildlifePhase = 0;
+        this.wildlifeState = {
+          active: true,
+          species: picked.species,
+          label: picked.label,
+          labelTa: picked.labelTa,
+          x: spawnX,
+          z: spawnZ,
+          heading: Math.atan2(this.wildlifeMoveVx, this.wildlifeMoveVz),
+          distanceM: 62,
+          clearedByHorn: false,
+        };
+        this.wildlifeSpawnCooldown = 68 + Math.random() * 28;
+        this.triggerRuleAlert(`${picked.label.toUpperCase()} AHEAD — SLOW OR HORN!`, 0, false);
+        this.forceTelemetryFlush = true;
+      }
+      this.cityEnvironment.setWildlifeCrossing?.(null);
+    } else {
+      this.wildlifePhase += dt;
+      const scatterMult = this.wildlifeState.clearedByHorn ? 3.4 : 1.0;
+      const nx = this.wildlifeState.x + this.wildlifeMoveVx * scatterMult * dt;
+      const nz = this.wildlifeState.z + this.wildlifeMoveVz * scatterMult * dt;
+      const distW = Math.hypot(nx - s.x, nz - s.z);
+      const clearedByHorn = this.wildlifeState.clearedByHorn;
+      this.wildlifeState = {
+        ...this.wildlifeState,
+        x: nx,
+        z: nz,
+        distanceM: Math.round(distW),
+        clearedByHorn,
+      };
+      this.cityEnvironment.setWildlifeCrossing?.({
+        active: true,
+        species: this.wildlifeState.species,
+        x: nx,
+        z: nz,
+        heading: this.wildlifeState.heading,
+        phase: this.wildlifePhase,
+      });
+
+      if (!clearedByHorn && distW < 4.2 && Math.abs(s.speedKmh) > 12) {
+        this.reputationDelta -= 0.22;
+        this.satisfaction = Math.max(0, this.satisfaction - 10);
+        this.recordReplayIncident(`Wildlife Collision: ${this.wildlifeState.label}`, 'critical');
+        this.triggerRuleAlert('WILDLIFE CROSSING IMPACT! SLOW DOWN ON RURAL ROADS', 150, true);
+        this.wildlifeState = null;
+        this.cityEnvironment.setWildlifeCrossing?.(null);
+      } else if (this.wildlifePhase > 11 || distW > 95) {
+        this.wildlifeState = null;
+        this.cityEnvironment.setWildlifeCrossing?.(null);
+      }
+    }
+
+    // Scheduled AI Route Bus Convoy (leading -6 min & trailing +9 min intercity coaches on active route)
+    const activeRoutePoints = this.activeRoute.stops
+      .map((id: string) => BUS_STOPS.find((st) => st.id === id))
+      .filter((st): st is BusStop => Boolean(st))
+      .map((st) => ({ x: st.x, z: st.z }));
+    this.aiRouteConvoy = computeRouteConvoySchedule(
+      this.activeRoute.id,
+      activeRoutePoints,
+      s.x,
+      s.z,
+      this.routeElapsedSec
+    );
+
+    // Passive Cabin Comfort Boost (Reading Lights at Night & Seat Recliners on Intercity Runs)
+    if (s.passengersOnboard > 0) {
+      let comfortRate = 0;
+      if (isNightNow && this.cabinComfort.readingLightsOn) comfortRate += 0.14;
+      if (this.cabinComfort.seatsReclined && Math.abs(s.speedKmh) > 25) comfortRate += 0.12;
+      if (comfortRate > 0) {
+        this.satisfaction = Math.min(100, this.satisfaction + comfortRate * dt);
+      }
+    }
 
     if (this.gameMode === 'career' && !this.routeCompleted && !this.missionFailed) {
       this.routeTimeLeft -= dt;
@@ -3207,13 +4942,19 @@ export class GameEngine {
       this.triggerRuleAlert('LOW VISIBILITY — TAP WIPERS [P]', 0, false);
     }
 
-    busAudio.setCameraInterior(this.cameraMode === 0 || this.cameraMode === 1);
+    busAudio.setCameraInterior(
+      this.cameraMode === 0 ||
+        this.cameraMode === 1 ||
+        this.specialCameraView === 'cabin' ||
+        this.specialCameraView === 'cabin_front' ||
+        this.specialCameraView === 'cabin_rear'
+    );
     this.busModel.updateWipers(wipersActive, s.wiperSweepPhase, true);
     this.busModel.setSignalStates?.({
       headlights: this.headlightsOn,
       parkingLights: this.parkingLightsOn,
       highBeam: this.highBeam,
-      braking: s.isBraking,
+      braking: s.isBraking || s.retarderActive,
       serviceBrakePedal: s.serviceBrakePedal,
       parkingBrake: s.parkingBrake,
       engineRunning: s.engineRunning,
@@ -3241,7 +4982,12 @@ export class GameEngine {
     }
 
     // 60 FPS Smooth Physical 3D Analog Gauge Needles + ~15 Hz Canvas Tell-Tale/MID Refresh
-    if (this.cameraMode === 0 || this.cameraMode === 1) {
+    if (
+      this.cameraMode === 0 ||
+      this.cameraMode === 1 ||
+      this.specialCameraView === 'cabin' ||
+      this.specialCameraView === 'cabin_front'
+    ) {
       this.busModel.updateDashNeedles?.(dt, {
         speedKmh: Math.abs(s.speedKmh),
         rpm: s.rpm,
@@ -3302,6 +5048,19 @@ export class GameEngine {
       s.speedKmh
     );
     busAudio.updateSurfaceAcoustics(s.surfaceType, s.speedKmh);
+    busAudio.updatePassengerCabinAmbience(s.passengersOnboard, s.speedKmh);
+    const coachCat = this.currentLivery.busCategory;
+    const hasAcCoach =
+      coachCat === 'low_floor_city' ||
+      coachCat === 'setc_long' ||
+      coachCat === 'private_operator' ||
+      this.currentLivery.id === 'tnstc_deluxe';
+    busAudio.setCabinAcActive(
+      s.engineRunning &&
+        (hasAcCoach || this.cabinComfort.acOn) &&
+        !s.doorOpen &&
+        !this.cabinComfort.windowsOpen
+    );
     this.syncConvoyMeshes();
 
     // Exhaust smoke puffs from rear-right tailpipe
@@ -3426,6 +5185,7 @@ export class GameEngine {
       missionFailed: this.missionFailed,
       activeRoute: this.activeRoute,
       cameraMode: this.cameraMode,
+      specialCameraView: this.specialCameraView,
       timeOfDay: this.timeOfDay,
       weather: this.weather,
       targetWeather: this.targetWeather,
@@ -3462,13 +5222,22 @@ export class GameEngine {
       nextRoadName: this.cachedAdvice.nextRoadName,
       routePolyline: this.cachedAdvice.waypoints,
       trafficDots: activeTraffic.map((v) => ({ x: v.x, z: v.z })),
-      convoyPeers: this.convoyPeers.map((p) => ({
-        peerId: p.peerId,
-        driverName: p.driverName,
-        x: p.x,
-        z: p.z,
-        speedKmh: p.speedKmh,
-      })),
+      convoyPeers: [
+        ...this.convoyPeers.map((p) => ({
+          peerId: p.peerId,
+          driverName: p.driverName,
+          x: p.x,
+          z: p.z,
+          speedKmh: p.speedKmh,
+        })),
+        ...this.aiRouteConvoy.map((c) => ({
+          peerId: c.id,
+          driverName: `${c.serviceCode} (${c.intervalLabel})`,
+          x: c.x,
+          z: c.z,
+          speedKmh: c.speedKmh,
+        })),
+      ],
       isWrongWay,
       isSpeeding,
       zoneSpeedLimitKmh: zoneLimit,
@@ -3492,6 +5261,8 @@ export class GameEngine {
       surfaceType: s.surfaceType,
       surfaceLabel: s.surfaceLabel,
       turboBoostBar: Number(s.turboBoostBar.toFixed(2)),
+      retarderOn: s.retarderOn,
+      retarderActive: s.retarderActive,
       mirrorPeek: this.mirrorPeek,
       dayNightCycleSpeed: this.dayNightCycleSpeed,
       wiperSpeed: s.wiperSpeed,
@@ -3525,13 +5296,78 @@ export class GameEngine {
         : null,
       refuelCostEstimate: calculateRefuelEstimate(
         s.fuelPct,
-        this.nearFacilityPrompt?.type === 'petrol'
+        this.nearFacilityPrompt?.type === 'petrol' ||
+          Boolean(this.lastTerminalOps?.isInTerminalZone && this.lastTerminalOps?.hasFuelBay)
       ).cost,
-      repairCostEstimate: calculateRepairCost(s.healthPct),
+      repairCostEstimate:
+        this.lastTerminalOps?.isInTerminalZone && this.lastTerminalOps?.hasMaintenanceBay
+          ? Math.round(calculateRepairCost(s.healthPct) * 0.75)
+          : calculateRepairCost(s.healthPct),
       vehicleCondition: this.physics.condition,
       latestCrashReport: this.latestCrashReport,
       damageInspectionMode: this.damageInspectionActive,
       terminalOps: this.lastTerminalOps,
+      seatedPassengers: Math.min(this.getBusCapacityStats().seatCap, s.passengersOnboard),
+      standingPassengers: this.getBusCapacityStats().allowsStanding
+        ? Math.max(0, s.passengersOnboard - this.getBusCapacityStats().seatCap)
+        : 0,
+      seatCapacity: this.getBusCapacityStats().seatCap,
+      passengerDestinations: Array.from(this.passengerManifest.entries()).map(([stopName, count]) => ({
+        stopName,
+        count,
+      })),
+      luggageOpen: this.luggageOpen,
+      hasLuggageBays: Boolean(this.busModel.hasLuggageBays?.()),
+      ambientTempC: s.ambientTempC,
+      railGateClosed: this.railGateClosed,
+      preTripState: this.preTripState,
+      controlRoomCall: this.controlRoom.activeCall,
+      controlRoomLogs: this.controlRoom.logs,
+      controlRoomUnread: this.controlRoom.unreadCount,
+      gpsRecalculating: this.gpsRecalculating,
+      routeDeviationM: this.routeDeviationM,
+      hospitalDiversionTarget: this.medicalEmergency?.active
+        ? {
+            name: this.medicalEmergency.hospitalName,
+            x: this.medicalEmergency.hospitalX,
+            z: this.medicalEmergency.hospitalZ,
+          }
+        : null,
+      luggageManifest: this.luggageManifest,
+      breakRequest: this.breakRequest,
+      blindSpotLeft: this.blindSpotLeft,
+      blindSpotRight: this.blindSpotRight,
+      blindSpotWarning: this.blindSpotWarning,
+      waterDepthCm: s.waterDepthCm,
+      replayCameraMode: this.replayCameraMode,
+      replayIncidents: this.replayIncidents,
+      parkingAssist: this.parkingAssist,
+      breakdownState: this.breakdownState,
+      season: this.season,
+      festival: this.festival,
+      scheduleStatus: (() => {
+        const expectedRem = Math.round(
+          Math.max(
+            0,
+            this.activeRoute.targetSeconds * (routeRemainingMeters / Math.max(1, routeTotalDist))
+          )
+        );
+        const deltaSec = Math.round(
+          this.routeTimeLeft + this.crossingGraceSec + this.scheduleGraceSec - expectedRem
+        );
+        return {
+          status: deltaSec >= 25 ? 'EARLY' : deltaSec <= -25 ? 'DELAYED' : 'ON TIME',
+          deltaSec,
+          scheduledStopLabel: activeStop.nameEn,
+          crossingGraceSec: Math.round(this.crossingGraceSec),
+        };
+      })(),
+      vehicleDocuments: this.vehicleDocuments,
+      cabinComfort: this.cabinComfort,
+      wildlifeAlert: this.wildlifeState,
+      aiRouteConvoy: this.aiRouteConvoy,
+      dynamicPotholeCount: this.dynamicPotholes.length,
+      reputationDelta: Number(this.reputationDelta.toFixed(2)),
       perfStats: {
         fps: Math.round(this.emaFps),
         frameTimeMs: Number(this.emaFrameMs.toFixed(1)),
@@ -3547,7 +5383,27 @@ export class GameEngine {
   }
 
   private syncConvoyMeshes() {
-    const activeIds = new Set(this.convoyPeers.map((p) => p.peerId));
+    const s = this.physics.state;
+    const combinedPeers: Array<{ peerId: string; liveryId: string; x: number; z: number; heading: number }> = [
+      ...this.convoyPeers.map((p) => ({
+        peerId: p.peerId,
+        liveryId: p.liveryId,
+        x: p.x,
+        z: p.z,
+        heading: p.heading,
+      })),
+      ...this.aiRouteConvoy
+        .filter((c) => Math.hypot(c.x - s.x, c.z - s.z) < 480)
+        .map((c) => ({
+          peerId: c.id,
+          liveryId: c.positionRelation === 'ahead' ? 'tnstc_express' : 'setc_ultradeluxe',
+          x: c.x,
+          z: c.z,
+          heading: c.heading,
+        })),
+    ];
+
+    const activeIds = new Set(combinedPeers.map((p) => p.peerId));
     this.convoyMeshes.forEach((entry, id) => {
       if (!activeIds.has(id)) {
         this.scene.remove(entry.group);
@@ -3555,7 +5411,7 @@ export class GameEngine {
       }
     });
 
-    this.convoyPeers.forEach((peer) => {
+    combinedPeers.forEach((peer) => {
       let entry = this.convoyMeshes.get(peer.peerId);
       if (!entry) {
         const liv = BUS_LIVERIES.find((l) => l.id === peer.liveryId) || BUS_LIVERIES[4];
@@ -3583,8 +5439,14 @@ export class GameEngine {
     const sinH = Math.sin(s.heading);
     const speedRatio = Math.min(Math.abs(s.speedKmh) / 85, 1);
 
+    const isCabinSpecial =
+      this.specialCameraView === 'cabin' ||
+      this.specialCameraView === 'cabin_front' ||
+      this.specialCameraView === 'cabin_rear';
     const baseFov =
-      this.cameraMode === 0
+      isCabinSpecial
+        ? 70
+        : this.cameraMode === 0
         ? (this.cockpitFov ?? 72) + (this.mirrorWide ? 6 : 0)
         : this.cameraMode === 1
         ? 56
@@ -3603,8 +5465,40 @@ export class GameEngine {
         : 1.0;
     const targetFov = baseFov * aspectScale;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 5 * dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
       this.camera.updateProjectionMatrix();
+    }
+
+    if (this.isReplaying) {
+      if (this.replayCameraMode === 'dashcam') {
+        const localX = -0.32;
+        const localZ = 3.85;
+        const camX = rx + localX * cosH + localZ * sinH;
+        const camZ = rz - localX * sinH + localZ * cosH;
+        this.camera.position.set(camX, s.y + 2.38, camZ);
+        this.camera.lookAt(camX + forwardX * 28, s.y + 1.65, camZ + forwardZ * 28);
+        return;
+      }
+      if (this.replayCameraMode === 'wheel') {
+        const localX = 2.05;
+        const localZ = -1.65;
+        const camX = rx + localX * cosH + localZ * sinH;
+        const camZ = rz - localX * sinH + localZ * cosH;
+        this.camera.position.set(camX, s.y + 0.72, camZ);
+        this.camera.lookAt(rx + 1.15 * cosH + 3.8 * sinH, s.y + 0.6, rz - 1.15 * sinH + 3.8 * cosH);
+        return;
+      }
+      if (this.replayCameraMode === 'overhead') {
+        this.camera.position.set(rx - forwardX * 4, s.y + 22, rz - forwardZ * 4);
+        this.camera.lookAt(rx + forwardX * 4, s.y + 0.8, rz + forwardZ * 4);
+        return;
+      }
+      // 'chase' angle
+      const camX = rx - forwardX * 14.2;
+      const camZ = rz - forwardZ * 14.2;
+      this.camera.position.set(camX, s.y + 4.8, camZ);
+      this.camera.lookAt(rx + forwardX * 4, s.y + 1.9, rz + forwardZ * 4);
+      return;
     }
 
     if (this.damageInspectionActive) {
@@ -3621,14 +5515,106 @@ export class GameEngine {
       return;
     }
 
+    if (this.specialCameraView === 'cabin') {
+      const localX = 0.0;
+      const localZ = 1.85;
+      const camX = rx + localX * cosH + localZ * sinH;
+      const camZ = rz - localX * sinH + localZ * cosH;
+      const eyeY = s.y + Math.max(1.42, Math.min(2.66, 2.24 + s.suspensionBounce * 0.45));
+      const lookHeading = s.heading + Math.PI + Math.max(-1.8, Math.min(1.8, this.cameraYawOffset * 0.85));
+      const lookY = Math.max(s.y + 1.15, Math.min(s.y + 2.72, eyeY - 0.34 + this.cameraPitchOffset * 3.6));
+      this.camera.position.set(camX, eyeY, camZ);
+      this.camera.lookAt(
+        camX + Math.sin(lookHeading) * 8.5,
+        lookY,
+        camZ + Math.cos(lookHeading) * 8.5
+      );
+      return;
+    } else if (this.specialCameraView === 'cabin_front') {
+      const localX = 0.22;
+      const localZ = 2.48;
+      const camX = rx + localX * cosH + localZ * sinH;
+      const camZ = rz - localX * sinH + localZ * cosH;
+      const eyeY = s.y + Math.max(1.42, Math.min(2.66, 2.18 + s.suspensionBounce * 0.45));
+      const lookHeading = s.heading + Math.max(-2.0, Math.min(2.0, this.cameraYawOffset * 0.9));
+      const lookY = Math.max(s.y + 0.95, Math.min(s.y + 2.75, eyeY - 0.52 + this.cameraPitchOffset * 4.0));
+      this.camera.position.set(camX, eyeY, camZ);
+      this.camera.lookAt(
+        camX + Math.sin(lookHeading) * 9.0,
+        lookY,
+        camZ + Math.cos(lookHeading) * 9.0
+      );
+      return;
+    } else if (this.specialCameraView === 'cabin_rear') {
+      const localX = 0.0;
+      const localZ = -3.55;
+      const camX = rx + localX * cosH + localZ * sinH;
+      const camZ = rz - localX * sinH + localZ * cosH;
+      const eyeY = s.y + Math.max(1.45, Math.min(2.66, 2.20 + s.suspensionBounce * 0.45));
+      const lookHeading = s.heading + Math.max(-1.6, Math.min(1.6, this.cameraYawOffset * 0.8));
+      const lookY = Math.max(s.y + 1.05, Math.min(s.y + 2.72, eyeY - 0.32 + this.cameraPitchOffset * 3.6));
+      this.camera.position.set(camX, eyeY, camZ);
+      this.camera.lookAt(
+        camX + Math.sin(lookHeading) * 10.5,
+        lookY,
+        camZ + Math.cos(lookHeading) * 10.5
+      );
+      return;
+    } else if (this.specialCameraView === 'wheel') {
+      const localX = 1.98;
+      const localZ = -1.65;
+      const camX = rx + localX * cosH + localZ * sinH;
+      const camZ = rz - localX * sinH + localZ * cosH;
+      const lookX = 1.28 + this.cameraYawOffset * 1.4;
+      const lookZ = 3.15;
+      this.camera.position.set(camX, s.y + 0.68, camZ);
+      this.camera.lookAt(
+        rx + lookX * cosH + lookZ * sinH,
+        s.y + 0.56 + this.cameraPitchOffset * 2.2,
+        rz - lookX * sinH + lookZ * cosH
+      );
+      return;
+    } else if (this.specialCameraView === 'reverse') {
+      const localX = 0.0;
+      const localZ = -5.68;
+      const camX = rx + localX * cosH + localZ * sinH;
+      const camZ = rz - localX * sinH + localZ * cosH;
+      const lookX = this.cameraYawOffset * 6;
+      const lookZ = -22;
+      this.camera.position.set(camX, s.y + 2.68, camZ);
+      this.camera.lookAt(
+        rx + lookX * cosH + lookZ * sinH,
+        s.y + 0.42 + this.cameraPitchOffset * 5,
+        rz - lookX * sinH + lookZ * cosH
+      );
+      return;
+    } else if (this.specialCameraView === 'cinematic') {
+      this.cinematicAngle += dt * 0.28;
+      const camDist = 15.2 + speedRatio * 2.2;
+      const orbitHeading = s.heading + 0.42 + Math.sin(this.cinematicAngle) * 0.48 + this.cameraYawOffset;
+      const orbX = Math.sin(orbitHeading);
+      const orbZ = Math.cos(orbitHeading);
+      const targetCamX = rx - orbX * camDist;
+      const targetCamZ = rz - orbZ * camDist;
+      const targetCamY = s.y + Math.max(2.1, 4.1 + Math.cos(this.cinematicAngle * 0.7) * 0.9 - this.cameraPitchOffset * 3.0);
+      this._camCurrent.x = THREE.MathUtils.damp(this._camCurrent.x, targetCamX, 5.5, dt);
+      this._camCurrent.y = THREE.MathUtils.damp(this._camCurrent.y, targetCamY, 5.5, dt);
+      this._camCurrent.z = THREE.MathUtils.damp(this._camCurrent.z, targetCamZ, 5.5, dt);
+      this.camera.position.copy(this._camCurrent);
+      this._camLookAt.set(rx + forwardX * 2.4, s.y + 1.85, rz + forwardZ * 2.4);
+      this.camera.lookAt(this._camLookAt);
+      return;
+    }
+
     if (this.cameraMode === 0) {
-      // 0: Driver Cockpit View (1st-person RHD eye behind steering wheel & live gauges + touch look)
+      // 0: Driver Cockpit View (1st-person RHD eye behind steering wheel & live gauges, clamped against headrest/roof/partition)
       const localX = -0.66;
-      const localZ = 3.24 - this.cockpitCamDistance;
+      const localZ = Math.max(3.16, Math.min(3.55, 3.28 - this.cockpitCamDistance));
       const cabinX = rx + localX * cosH + localZ * sinH;
       const cabinZ = rz - localX * sinH + localZ * cosH;
-      const lookHeading = s.heading + s.steerAngle * 0.35 + this.cameraYawOffset;
-      const eyeY = s.y + 2.04 + this.seatOffsetY + this.cockpitCamHeight + s.suspensionBounce * 0.6;
+      const lookHeading = s.heading + s.steerAngle * 0.35 + Math.max(-1.65, Math.min(1.65, this.cameraYawOffset));
+      const clampedEyeOffset = Math.max(1.86, Math.min(2.54, 2.06 + this.seatOffsetY + this.cockpitCamHeight));
+      const eyeY = s.y + clampedEyeOffset + s.suspensionBounce * 0.6;
       this.camera.position.set(cabinX, eyeY, cabinZ);
       this.camera.lookAt(
         cabinX + Math.sin(lookHeading) * 26,
@@ -3636,17 +5622,18 @@ export class GameEngine {
         cabinZ + Math.cos(lookHeading) * 26
       );
     } else if (this.cameraMode === 1) {
-      // 1: Dashboard Close-up (Focused view of Ashok Leyland analog dials, switches & wheel)
+      // 1: Dashboard Close-up (Unobstructed focused view of Ashok Leyland analog dials, switches & wheel)
       const localX = -0.66;
-      const localZ = 3.44 - this.cockpitCamDistance * 0.5;
+      const localZ = Math.max(3.32, Math.min(3.64, 3.46 - this.cockpitCamDistance * 0.5));
       const dashX = rx + localX * cosH + localZ * sinH;
       const dashZ = rz - localX * sinH + localZ * cosH;
-      const lookHeading = s.heading + this.cameraYawOffset * 0.45;
-      const eyeY = s.y + 1.82 + this.seatOffsetY * 0.6 + this.cockpitCamHeight * 0.5;
+      const lookHeading = s.heading + Math.max(-1.1, Math.min(1.1, this.cameraYawOffset * 0.45));
+      const clampedDashEye = Math.max(1.76, Math.min(2.42, 1.90 + this.seatOffsetY * 0.6 + this.cockpitCamHeight * 0.5));
+      const eyeY = s.y + clampedDashEye;
       this.camera.position.set(dashX, eyeY, dashZ);
       this.camera.lookAt(
         dashX + Math.sin(lookHeading) * 16,
-        eyeY - 4.4 + this.cameraPitchOffset * 5 - (s.pitchTilt - s.terrainPitch) * 10,
+        eyeY - 3.6 + this.cameraPitchOffset * 5 - (s.pitchTilt - s.terrainPitch) * 10,
         dashZ + Math.cos(lookHeading) * 16
       );
     } else if (this.cameraMode === 2) {
@@ -3671,8 +5658,8 @@ export class GameEngine {
       );
       this.camera.lookAt(rx, s.y + 1.55, rz);
     } else if (this.cameraMode === 4) {
-      // 4: Exterior Rear Chase Cam (Smooth third-person highway follow camera)
-      const camDist = 13.5 + speedRatio * 1.2;
+      // 4: Exterior Rear Chase Cam (Smooth frame-rate-independent damped follow camera)
+      const camDist = 13.5 + speedRatio * 1.25;
       const orbitHeading = s.heading + this.cameraYawOffset;
       const orbX = Math.sin(orbitHeading);
       const orbZ = Math.cos(orbitHeading);
@@ -3680,12 +5667,16 @@ export class GameEngine {
       const targetCamZ = rz - orbZ * camDist;
       const targetCamY = s.y + Math.max(1.8, 4.75 - this.cameraPitchOffset * 3.5);
 
-      this._camCurrent.x += (targetCamX - this._camCurrent.x) * Math.min(1, 8 * dt);
-      this._camCurrent.y += (targetCamY - this._camCurrent.y) * Math.min(1, 8 * dt);
-      this._camCurrent.z += (targetCamZ - this._camCurrent.z) * Math.min(1, 8 * dt);
+      this._camCurrent.x = THREE.MathUtils.damp(this._camCurrent.x, targetCamX, 8.5, dt);
+      this._camCurrent.y = THREE.MathUtils.damp(this._camCurrent.y, targetCamY, 8.5, dt);
+      this._camCurrent.z = THREE.MathUtils.damp(this._camCurrent.z, targetCamZ, 8.5, dt);
 
       this.camera.position.copy(this._camCurrent);
-      this._camLookAt.set(rx + forwardX * 4.5, s.y + 2.15, rz + forwardZ * 4.5);
+      this._camLookAt.set(
+        rx + forwardX * 4.5 + cosH * s.steerAngle * 1.35,
+        s.y + 2.15 - (s.pitchTilt - s.terrainPitch) * 2.5,
+        rz + forwardZ * 4.5 - sinH * s.steerAngle * 1.35
+      );
       this.camera.lookAt(this._camLookAt);
     } else if (this.cameraMode === 5) {
       // 5: Left-Side Cam (Kerbside +X door/curb clearance view looking back along flank)
@@ -3774,6 +5765,11 @@ export class GameEngine {
     const alertMsg = isPedestrian
       ? 'PEDESTRIAN COLLISION! FINE & SAFETY PENALTY'
       : `${r.severity.toUpperCase()} ${r.direction.toUpperCase()} IMPACT (${r.collisionType.toUpperCase()})`;
+    this.recordReplayIncident(
+      isPedestrian ? 'Pedestrian Incident' : `${r.severity} ${r.collisionType} Impact`,
+      r.severity === 'critical' || r.severity === 'severe' ? 'critical' : 'warning'
+    );
+    this.reputationDelta -= r.severity === 'critical' ? 0.35 : r.severity === 'severe' ? 0.22 : 0.1;
     this.triggerRuleAlert(alertMsg, r.penaltyFine, true);
     this.busModel.applyDamageVisuals?.(this.physics.condition);
     this.forceTelemetryFlush = true;
@@ -3975,6 +5971,11 @@ export class GameEngine {
     this.convoyMeshes.clear();
 
     disposeObjectTree(this.busModel?.busGroup);
+    if (this.boardingPaxGroup) {
+      this.scene.remove(this.boardingPaxGroup);
+      disposeObjectTree(this.boardingPaxGroup);
+      this.boardingPaxPool = [];
+    }
 
     this.gpsGuideGeom?.dispose();
     this.gpsGuideMat?.dispose();

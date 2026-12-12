@@ -53,13 +53,17 @@ test('Thunderstorm weather preset, grip derating, sky dome texture, and audio ra
   busAudio.setWeather('sunny');
 });
 
-test('All 10 fleet coaches expose realistic torqueNm and fuelCapacityLiters specs', () => {
-  assert.equal(BUS_SHOP_SPECS.length, 10);
+test('All 12 fleet coaches expose realistic torqueNm and fuelCapacityLiters specs', () => {
+  assert.equal(BUS_SHOP_SPECS.length, 12);
   for (const spec of BUS_SHOP_SPECS) {
+    const isMini = spec.liveryId === 'tnstc_mini_bus';
     assert.ok(spec.torqueNm >= 400, `${spec.liveryId} torqueNm must be >= 400`);
-    assert.ok(spec.fuelCapacityLiters >= 200, `${spec.liveryId} fuelCapacityLiters must be >= 200`);
+    assert.ok(
+      spec.fuelCapacityLiters >= (isMini ? 130 : 200),
+      `${spec.liveryId} fuelCapacityLiters must be realistic`
+    );
     assert.ok(spec.engineHp >= 140, `${spec.liveryId} engineHp must be >= 140`);
-    assert.ok(spec.topSpeedKmh >= 70, `${spec.liveryId} topSpeedKmh must be >= 70`);
+    assert.ok(spec.topSpeedKmh >= (isMini ? 65 : 70), `${spec.liveryId} topSpeedKmh must be realistic`);
   }
 });
 

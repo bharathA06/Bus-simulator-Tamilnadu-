@@ -28,6 +28,7 @@ import {
   TYRE_STYLES,
   UPHOLSTERY_STYLES,
   WHEEL_STYLES,
+  getBusDesignSpec,
 } from '../game/constants';
 import {
   BUS_SHOP_SPECS,
@@ -61,8 +62,12 @@ interface GarageScreenProps {
   onShowcaseOrbitDrag?: (dxNorm: number, dyNorm: number, zoomDelta?: number) => void;
   onShowcaseViewModeChange?: (mode: 'exterior' | 'interior') => void;
   onShowcasePreset?: (
-    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'engine' | 'showroom_hero'
   ) => void;
+  doorsOpen?: boolean;
+  luggageOpen?: boolean;
+  onToggleDoors?: () => void;
+  onToggleLuggage?: () => void;
 }
 
 export function GarageScreen({
@@ -79,6 +84,10 @@ export function GarageScreen({
   onShowcaseOrbitDrag,
   onShowcaseViewModeChange,
   onShowcasePreset,
+  doorsOpen = false,
+  luggageOpen = false,
+  onToggleDoors,
+  onToggleLuggage,
 }: GarageScreenProps) {
   const [rightTab, setRightTab] = useState<GarageTabId>(initialTab);
   const [viewMode, setViewMode] = useState<'exterior' | 'interior'>('exterior');
@@ -117,6 +126,12 @@ export function GarageScreen({
   const repairCost = calculateRepairCost(vehicleCondition.overall);
   const washCost = calculateWashCost(progress.dirtinessPct);
 
+  const designSpec = getBusDesignSpec(selectedLivery);
+  const hasLuggageBays =
+    selectedLivery.busCategory === 'setc_long' ||
+    selectedLivery.busCategory === 'private_operator' ||
+    selectedLivery.id === 'tnstc_deluxe';
+
   const patchCustom = (partial: Partial<BusCustomization>) => {
     onUpdateCustomization(selectedLivery.id, {
       ...currentCustom,
@@ -130,7 +145,7 @@ export function GarageScreen({
   };
 
   const handlePresetAngle = (
-    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'showroom_hero'
+    preset: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'cockpit' | 'engine' | 'showroom_hero'
   ) => {
     const isInt = preset === 'interior' || preset === 'cockpit';
     setViewMode(isInt ? 'interior' : 'exterior');
@@ -382,6 +397,32 @@ export function GarageScreen({
               <Eye className="w-3 h-3" />
               Driver Cabin
             </button>
+            {onToggleDoors && (
+              <div className="flex items-center gap-1 pl-1 border-l border-white/10">
+                <button
+                  onClick={onToggleDoors}
+                  className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer transition-colors ${
+                    doorsOpen
+                      ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+                      : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                  }`}
+                >
+                  {doorsOpen ? 'Close Doors' : 'Open Doors'}
+                </button>
+                {hasLuggageBays && onToggleLuggage && (
+                  <button
+                    onClick={onToggleLuggage}
+                    className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer transition-colors ${
+                      luggageOpen
+                        ? 'bg-amber-500/25 border border-amber-400/50 text-amber-200'
+                        : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                    }`}
+                  >
+                    {luggageOpen ? 'Close Boot' : 'Luggage Boot'}
+                  </button>
+                )}
+              </div>
+            )}
             {viewMode === 'exterior' && (
               <div className="flex items-center gap-1 pl-1 border-l border-white/10">
                 <button
@@ -412,6 +453,7 @@ export function GarageScreen({
                   { id: 'left', label: 'Door Side' },
                   { id: 'right', label: 'Driver Side' },
                   { id: 'rear', label: 'Rear' },
+                  { id: 'engine', label: 'Rear Engine' },
                   { id: 'cockpit', label: 'Cockpit' },
                   { id: 'interior', label: 'Cabin' },
                 ] as const
@@ -425,8 +467,8 @@ export function GarageScreen({
                 </button>
               ))}
             </div>
-            <div className="px-3 py-0.5 rounded-lg hud-panel text-[9px] lg:text-[10px] text-[#A6A6A6] pointer-events-none">
-              Drag to orbit 3D coach · {selectedSpec.lengthMeters}m · {(selectedSpec.weightKg / 1000).toFixed(1)}T · {selectedSpec.seats} Seats
+            <div className="px-3 py-0.5 rounded-lg hud-panel text-[9px] lg:text-[10px] text-[#A6A6A6] pointer-events-none tabular-nums">
+              {designSpec.chassisTag} · {designSpec.axleConfig} · {designSpec.seatingLayoutLabel} · {selectedSpec.lengthMeters}m · {(selectedSpec.weightKg / 1000).toFixed(1)}T
             </div>
           </div>
         </div>

@@ -351,6 +351,21 @@ export function InteractiveMapScreen({
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-sky-400" /> Coast
               </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm bg-rose-500" /> Cam
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm bg-orange-500" /> Work
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm bg-yellow-400" /> School
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm bg-emerald-500" /> Hosp
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm bg-sky-500" /> Flood
+              </span>
             </div>
 
             <div className="flex items-center gap-1 pointer-events-auto ml-auto">
@@ -582,7 +597,17 @@ export function InteractiveMapScreen({
                       ? '#38bdf8'
                       : fac.type === 'rail_crossing'
                         ? '#ef4444'
-                        : '#a78bfa';
+                        : fac.type === 'speed_camera'
+                          ? '#f43f5e'
+                          : fac.type === 'construction'
+                            ? '#f97316'
+                            : fac.type === 'school_zone'
+                              ? '#eab308'
+                              : fac.type === 'hospital'
+                                ? '#10b981'
+                                : fac.type === 'flood_zone'
+                                  ? '#0284c7'
+                                  : '#a78bfa';
                 const tag =
                   fac.type === 'petrol'
                     ? 'F'
@@ -590,7 +615,17 @@ export function InteractiveMapScreen({
                       ? 'T'
                       : fac.type === 'rail_crossing'
                         ? 'R'
-                        : 'B';
+                        : fac.type === 'speed_camera'
+                          ? 'C'
+                          : fac.type === 'construction'
+                            ? 'W'
+                            : fac.type === 'school_zone'
+                              ? 'S'
+                              : fac.type === 'hospital'
+                                ? 'H'
+                                : fac.type === 'flood_zone'
+                                  ? 'FL'
+                                  : 'B';
                 const sz = 2800 * symScale;
                 return (
                   <g key={fac.id} transform={`translate(${fac.x}, ${fac.z})`}>

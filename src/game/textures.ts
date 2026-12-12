@@ -80,12 +80,18 @@ export function createAsphaltTextures(anisotropy: number = 4): {
     ctx.stroke();
   }
 
-  // Yellow shoulder edge lines & subtle center double-yellow / dashed guide
+  // Yellow shoulder edge lines & subtle shoulder rumble guide ticks
   ctx.fillStyle = '#eab308';
   ctx.fillRect(10, 0, 7, size);
   ctx.fillRect(size - 17, 0, 7, size);
 
-  // 2. Bump & Roughness Map
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.55)';
+  for (let y = 16; y < size; y += 64) {
+    ctx.fillRect(24, y, 4, 28);
+    ctx.fillRect(size - 28, y, 4, 28);
+  }
+
+  // 2. Bump & Roughness Map (with smooth wheel tracks + organic rain-puddle specular pools)
   const dataCanvas = document.createElement('canvas');
   dataCanvas.width = size;
   dataCanvas.height = size;
@@ -101,13 +107,31 @@ export function createAsphaltTextures(anisotropy: number = 4): {
     dctx.fillRect(x, y, 2, 2);
   }
 
-  // Tire tracks are slightly smoother (darker in roughness map)
+  // Tire tracks are smoother (darker in roughness map)
   const trackGrad = dctx.createLinearGradient(0, 0, size, 0);
-  trackGrad.addColorStop(0.2, 'rgba(90,90,90,0.3)');
+  trackGrad.addColorStop(0.2, 'rgba(85,85,85,0.34)');
   trackGrad.addColorStop(0.5, 'rgba(200,200,200,0)');
-  trackGrad.addColorStop(0.8, 'rgba(90,90,90,0.3)');
+  trackGrad.addColorStop(0.8, 'rgba(85,85,85,0.34)');
   dctx.fillStyle = trackGrad;
   dctx.fillRect(0, 0, size, size);
+
+  // Realistic low-roughness puddle depressions that catch specular sunlight/headlights in rain
+  const puddleCenters = [
+    { x: 118, y: 120, r: 44 },
+    { x: 378, y: 210, r: 48 },
+    { x: 158, y: 390, r: 40 },
+    { x: 344, y: 420, r: 36 },
+  ];
+  for (const p of puddleCenters) {
+    const pg = dctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.r);
+    pg.addColorStop(0, 'rgba(28, 28, 28, 0.72)');
+    pg.addColorStop(0.55, 'rgba(48, 48, 48, 0.42)');
+    pg.addColorStop(1, 'rgba(180, 180, 180, 0)');
+    dctx.fillStyle = pg;
+    dctx.beginPath();
+    dctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    dctx.fill();
+  }
 
   return {
     map: configureRepeatTexture(colorCanvas, 1, 1, true, anisotropy),
@@ -498,7 +522,9 @@ export function createBusSideLiveryTexture(
 
 export type CockpitVariantId =
   | 'tnstc_classic'
+  | 'mini_shuttle'
   | 'town_metro'
+  | 'low_floor_urban'
   | 'hill_ghat'
   | 'express_deluxe'
   | 'setc_highway'
@@ -526,50 +552,82 @@ export const COCKPIT_VARIANTS: Record<CockpitVariantId, CockpitVariantProfile> =
   tnstc_classic: {
     id: 'tnstc_classic',
     label: 'TNSTC / Ashok Leyland Classic',
-    cowlColorHex: 0x1e2024,
+    cowlColorHex: 0x1a1d22,
     trimAccentHex: 0x374151,
-    bezelColorHex: 0x27272a,
+    bezelColorHex: 0x52525b,
     steeringStyle: 'classic_2spoke',
     shifterKnobColorHex: 0x18181b,
-    faceBg: '#0b0e14',
-    bezelStroke: '#4b5563',
-    primaryArc: '#34d399',
-    rpmArc: '#fbbf24',
-    backlightColor: '#fde68a',
-    accentText: '#fbbf24',
-    midBg: '#09111a',
+    faceBg: '#07090d',
+    bezelStroke: '#64748b',
+    primaryArc: '#e2e8f0',
+    rpmArc: '#e2e8f0',
+    backlightColor: '#ffffff',
+    accentText: '#f8fafc',
+    midBg: '#0c1017',
+  },
+  mini_shuttle: {
+    id: 'mini_shuttle',
+    label: 'Gramiya Compact Shuttle Pod',
+    cowlColorHex: 0x1d2422,
+    trimAccentHex: 0xd97706,
+    bezelColorHex: 0x71717a,
+    steeringStyle: 'classic_2spoke',
+    shifterKnobColorHex: 0x292524,
+    faceBg: '#080a0c',
+    bezelStroke: '#a8a29e',
+    primaryArc: '#fde68a',
+    rpmArc: '#fcd34d',
+    backlightColor: '#ffffff',
+    accentText: '#fde047',
+    midBg: '#111513',
   },
   town_metro: {
     id: 'town_metro',
-    label: 'Kovai Metro Low-Floor Urban Cockpit',
-    cowlColorHex: 0x1b1e28,
-    trimAccentHex: 0xbe185d,
-    bezelColorHex: 0x334155,
+    label: 'Kovai Metro Twin-Door Urban Cockpit',
+    cowlColorHex: 0x1b1e26,
+    trimAccentHex: 0x475569,
+    bezelColorHex: 0x64748b,
     steeringStyle: 'classic_2spoke',
-    shifterKnobColorHex: 0x831843,
-    faceBg: '#090d16',
-    bezelStroke: '#ec4899',
-    primaryArc: '#f472b6',
-    rpmArc: '#facc15',
-    backlightColor: '#fbcfe8',
+    shifterKnobColorHex: 0x27272a,
+    faceBg: '#07090d',
+    bezelStroke: '#94a3b8',
+    primaryArc: '#e2e8f0',
+    rpmArc: '#e2e8f0',
+    backlightColor: '#ffffff',
     accentText: '#f472b6',
-    midBg: '#180c1b',
+    midBg: '#0e1118',
+  },
+  low_floor_urban: {
+    id: 'low_floor_urban',
+    label: 'MTC Low-Floor Kneeling TFT Cockpit',
+    cowlColorHex: 0x101c2c,
+    trimAccentHex: 0x0ea5e9,
+    bezelColorHex: 0x94a3b8,
+    steeringStyle: 'sport_3spoke',
+    shifterKnobColorHex: 0x0369a1,
+    faceBg: '#050a12',
+    bezelStroke: '#38bdf8',
+    primaryArc: '#7dd3fc',
+    rpmArc: '#38bdf8',
+    backlightColor: '#ffffff',
+    accentText: '#38bdf8',
+    midBg: '#091526',
   },
   hill_ghat: {
     id: 'hill_ghat',
     label: 'Nilgiri Ghat Short-Wheelbase Climb Pod',
-    cowlColorHex: 0x1a221d,
-    trimAccentHex: 0xd97706,
-    bezelColorHex: 0x78350f,
+    cowlColorHex: 0x1c1f24,
+    trimAccentHex: 0xb45309,
+    bezelColorHex: 0x71717a,
     steeringStyle: 'classic_2spoke',
-    shifterKnobColorHex: 0x14532d,
-    faceBg: '#07110b',
+    shifterKnobColorHex: 0x1f2937,
+    faceBg: '#07090d',
     bezelStroke: '#f59e0b',
-    primaryArc: '#22c55e',
-    rpmArc: '#f59e0b',
-    backlightColor: '#bbf7d0',
-    accentText: '#facc15',
-    midBg: '#07180d',
+    primaryArc: '#fcd34d',
+    rpmArc: '#fbbf24',
+    backlightColor: '#ffffff',
+    accentText: '#fbbf24',
+    midBg: '#12110d',
   },
   express_deluxe: {
     id: 'express_deluxe',
@@ -579,76 +637,80 @@ export const COCKPIT_VARIANTS: Record<CockpitVariantId, CockpitVariantProfile> =
     bezelColorHex: 0xcbd5e1,
     steeringStyle: 'sport_3spoke',
     shifterKnobColorHex: 0x334155,
-    faceBg: '#070b14',
-    bezelStroke: '#94a3b8',
-    primaryArc: '#38bdf8',
-    rpmArc: '#fb923c',
-    backlightColor: '#7dd3fc',
-    accentText: '#38bdf8',
-    midBg: '#071324',
+    faceBg: '#07090d',
+    bezelStroke: '#cbd5e1',
+    primaryArc: '#bae6fd',
+    rpmArc: '#e2e8f0',
+    backlightColor: '#ffffff',
+    accentText: '#e0f2fe',
+    midBg: '#0c121b',
   },
   setc_highway: {
     id: 'setc_highway',
     label: 'SETC Ultra Deluxe Teak Console',
-    cowlColorHex: 0x221712,
-    trimAccentHex: 0x78350f,
-    bezelColorHex: 0xd97706,
+    cowlColorHex: 0x2b1810,
+    trimAccentHex: 0xb45309,
+    bezelColorHex: 0xd4af37,
     steeringStyle: 'executive_4spoke',
     shifterKnobColorHex: 0x78350f,
-    faceBg: '#091118',
+    faceBg: '#08090c',
     bezelStroke: '#d97706',
-    primaryArc: '#2dd4bf',
+    primaryArc: '#fde68a',
     rpmArc: '#f59e0b',
-    backlightColor: '#5eead4',
-    accentText: '#2dd4bf',
-    midBg: '#051a1e',
+    backlightColor: '#ffffff',
+    accentText: '#fbbf24',
+    midBg: '#160e0a',
   },
   sleeper_coach: {
     id: 'sleeper_coach',
     label: 'AC Sleeper Touring Cockpit',
-    cowlColorHex: 0x171a26,
-    trimAccentHex: 0x6366f1,
+    cowlColorHex: 0x141b2d,
+    trimAccentHex: 0x14b8a6,
     bezelColorHex: 0x94a3b8,
     steeringStyle: 'executive_4spoke',
-    shifterKnobColorHex: 0x1e1b4b,
-    faceBg: '#090d1b',
-    bezelStroke: '#64748b',
-    primaryArc: '#60a5fa',
-    rpmArc: '#f59e0b',
-    backlightColor: '#93c5fd',
-    accentText: '#93c5fd',
-    midBg: '#0c152e',
+    shifterKnobColorHex: 0x1e293b,
+    faceBg: '#060910',
+    bezelStroke: '#38bdf8',
+    primaryArc: '#7dd3fc',
+    rpmArc: '#38bdf8',
+    backlightColor: '#ffffff',
+    accentText: '#38bdf8',
+    midBg: '#0a1220',
   },
   luxury_volvo: {
     id: 'luxury_volvo',
     label: 'Volvo / BharatBenz TFT Glass Cockpit',
-    cowlColorHex: 0x11151d,
-    trimAccentHex: 0x475569,
+    cowlColorHex: 0x0d1117,
+    trimAccentHex: 0x64748b,
     bezelColorHex: 0xe2e8f0,
     steeringStyle: 'luxury_flat',
     shifterKnobColorHex: 0x0f172a,
-    faceBg: '#030712',
-    bezelStroke: '#38bdf8',
-    primaryArc: '#22d3ee',
-    rpmArc: '#a78bfa',
-    backlightColor: '#e0f2fe',
-    accentText: '#38bdf8',
-    midBg: '#041226',
+    faceBg: '#04070d',
+    bezelStroke: '#e2e8f0',
+    primaryArc: '#38bdf8',
+    rpmArc: '#a5f3fc',
+    backlightColor: '#ffffff',
+    accentText: '#7dd3fc',
+    midBg: '#080e1a',
   },
 };
 
 export function getCockpitVariantProfile(livery?: BusLivery | string): CockpitVariantProfile {
   const id = typeof livery === 'string' ? livery : livery?.id || 'tnstc_ordinary';
+  const cat = typeof livery === 'string' ? undefined : livery?.busCategory;
   if (id === 'private_luxury_volvo') return COCKPIT_VARIANTS.luxury_volvo;
   if (id === 'private_ac_sleeper' || id === 'setc_ac_sleeper' || id === 'private_semi_sleeper') {
     return COCKPIT_VARIANTS.sleeper_coach;
   }
-  if (id === 'setc_ultra_deluxe') return COCKPIT_VARIANTS.setc_highway;
-  if (id === 'tnstc_express' || id === 'tnstc_deluxe' || id === 'private_intercity_deluxe') {
+  if (id === 'setc_ultra_deluxe' || cat === 'setc_long') return COCKPIT_VARIANTS.setc_highway;
+  if (id === 'tnstc_express' || id === 'tnstc_deluxe' || id === 'private_intercity_deluxe' || cat === 'gov_express') {
     return COCKPIT_VARIANTS.express_deluxe;
   }
-  if (id === 'tnstc_town_metro') return COCKPIT_VARIANTS.town_metro;
-  if (id === 'tnstc_nilgiri_hill') return COCKPIT_VARIANTS.hill_ghat;
+  if (id === 'mtc_low_floor' || cat === 'low_floor_city') return COCKPIT_VARIANTS.low_floor_urban;
+  if (id === 'tnstc_mini_bus' || cat === 'mini_bus') return COCKPIT_VARIANTS.mini_shuttle;
+  if (id === 'tnstc_town_metro' || cat === 'city_town') return COCKPIT_VARIANTS.town_metro;
+  if (id === 'tnstc_nilgiri_hill' || cat === 'hill_bus') return COCKPIT_VARIANTS.hill_ghat;
+  if (cat === 'private_operator') return COCKPIT_VARIANTS.luxury_volvo;
   return COCKPIT_VARIANTS.tnstc_classic;
 }
 
@@ -773,15 +835,15 @@ export const DASH_DIAL_LAYOUT = {
   canvasH: 384,
   planeW: 1.04,
   planeH: 0.39,
-  rpm: { cx: 138, cy: 178, r: 92 },
-  speedo: { cx: 356, cy: 174, r: 108 },
-  temp: { cx: 694, cy: 124, r: 44 },
-  fuel: { cx: 814, cy: 124, r: 44 },
-  batt: { cx: 934, cy: 124, r: 44 },
-  airPrimary: { cx: 748, cy: 274, r: 52 },
-  airSecondary: { cx: 888, cy: 274, r: 52 },
+  rpm: { cx: 174, cy: 198, r: 102 },
+  speedo: { cx: 432, cy: 198, r: 120 },
+  fuel: { cx: 766, cy: 132, r: 58 },
+  temp: { cx: 916, cy: 132, r: 58 },
+  airPrimary: { cx: 742, cy: 278, r: 44 },
+  airSecondary: { cx: 842, cy: 278, r: 44 },
+  batt: { cx: 942, cy: 278, r: 44 },
   // Backward-compatible alias for primary air dial center
-  air: { cx: 748, cy: 274, r: 52 },
+  air: { cx: 742, cy: 278, r: 44 },
 } as const;
 
 export interface LiveCockpitMetrics {
@@ -836,104 +898,107 @@ export function createLiveDashboardController(): {
     cy: number,
     r: number,
     profile: CockpitVariantProfile,
-    arcColor: string,
+    _arcColor: string,
     maxTickLabel: number,
     stepLabel: number,
     redStartRatio: number,
     unitLabel: string,
     digitalVal: string,
     dimMult: number,
-    greenBand?: [number, number]
+    _unusedBand?: [number, number]
   ) => {
     ctx.save();
+    // Deep matte black dial face with brushed-metal outer bezel
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = profile.faceBg;
     ctx.fill();
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 4.5;
     ctx.strokeStyle = profile.bezelStroke;
+    ctx.stroke();
+
+    // Subtle inner rim ring for crisp separation
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 4, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     const startA = Math.PI * 0.75;
     const endA = Math.PI * 2.25;
     const span = endA - startA;
 
-    // Base colored arc
+    // Clean high-contrast outer scale track using per-bus variant color
     ctx.beginPath();
     ctx.arc(cx, cy, r - 11, startA, startA + span * redStartRatio);
-    ctx.strokeStyle = arcColor;
-    ctx.globalAlpha = 0.25 + 0.55 * dimMult;
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = _arcColor || profile.primaryArc;
+    ctx.globalAlpha = 0.55 + 0.4 * dimMult;
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
-    // Ashok Leyland green economy RPM / cruise zone arc
-    if (greenBand) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r - 11, startA + span * greenBand[0], startA + span * greenBand[1]);
-      ctx.strokeStyle = '#10b981';
-      ctx.globalAlpha = 0.45 + 0.45 * dimMult;
-      ctx.lineWidth = 7;
-      ctx.stroke();
-    }
-
-    // Redline arc
+    // Bold Redline / Overspeed warning zone arc
     ctx.beginPath();
     ctx.arc(cx, cy, r - 11, startA + span * redStartRatio, endA);
     ctx.strokeStyle = '#ef4444';
-    ctx.globalAlpha = 0.9;
-    ctx.lineWidth = 6;
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 6.5;
     ctx.stroke();
     ctx.globalAlpha = 1;
 
+    // Major & minor graduated tick marks
     const totalSubTicks = 24;
     for (let i = 0; i <= totalSubTicks; i++) {
       const ratio = i / totalSubTicks;
       const a = startA + span * ratio;
       const major = i % 2 === 0;
-      const innerR = major ? r - 22 : r - 14;
+      const innerR = major ? r - 23 : r - 15;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
       ctx.lineTo(cx + Math.cos(a) * (r - 5), cy + Math.sin(a) * (r - 5));
       ctx.strokeStyle =
         ratio >= redStartRatio
-          ? '#f87171'
+          ? '#ef4444'
           : major
-          ? profile.backlightColor
-          : 'rgba(148, 163, 184, 0.55)';
-      ctx.lineWidth = major ? 2.8 : 1.4;
+          ? '#ffffff'
+          : 'rgba(226, 232, 240, 0.58)';
+      ctx.lineWidth = major ? 3.0 : 1.5;
       ctx.stroke();
     }
 
-    // Scale numerals
-    ctx.fillStyle = profile.backlightColor;
-    ctx.globalAlpha = 0.68 + 0.32 * dimMult;
-    ctx.font = 'bold 15px "Plus Jakarta Sans", sans-serif';
+    // Crisp High-Contrast White Scale Numerals
+    ctx.globalAlpha = 0.85 + 0.15 * dimMult;
+    const isLarge = r >= 112;
+    ctx.font = `800 ${isLarge ? 18 : 16}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const labelCount = Math.round(maxTickLabel / stepLabel);
     for (let i = 0; i <= labelCount; i++) {
       const ratio = i / labelCount;
       const a = startA + span * ratio;
-      const tx = cx + Math.cos(a) * (r - 36);
-      const ty = cy + Math.sin(a) * (r - 36);
+      const tx = cx + Math.cos(a) * (r - (isLarge ? 39 : 35));
+      const ty = cy + Math.sin(a) * (r - (isLarge ? 39 : 35));
+      ctx.fillStyle = ratio >= redStartRatio ? '#f87171' : '#ffffff';
       ctx.fillText(String(i * stepLabel), tx, ty);
     }
 
-    // Digital inset window on lower dial quadrant
+    // Digital inset window cleanly below center hub
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#020617';
-    ctx.fillRect(cx - 36, cy + 28, 72, 28);
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(cx - 36, cy + 28, 72, 28);
+    const boxW = isLarge ? 84 : 74;
+    const boxH = isLarge ? 30 : 26;
+    const boxY = cy + (isLarge ? 34 : 28);
+    ctx.fillStyle = '#030509';
+    ctx.fillRect(cx - boxW / 2, boxY, boxW, boxH);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(cx - boxW / 2, boxY, boxW, boxH);
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText(digitalVal, cx, cy + 43);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${isLarge ? 21 : 17}px monospace`;
+    ctx.fillText(digitalVal, cx, boxY + boxH / 2 + 1);
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 10px monospace';
-    ctx.fillText(unitLabel, cx, cy + 68);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 11px monospace';
+    ctx.fillText(unitLabel, cx, boxY + boxH + 13);
     ctx.restore();
   };
 
@@ -947,44 +1012,96 @@ export function createLiveDashboardController(): {
     highWarn: boolean,
     valText: string,
     minTick: string,
-    maxTick: string
+    maxTick: string,
+    zoneStyle: 'fuel' | 'temp' | 'neutral' = 'neutral'
   ) => {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = profile.faceBg;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = highWarn || lowWarn ? '#ef4444' : profile.bezelStroke;
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = highWarn
+      ? '#ef4444'
+      : lowWarn
+      ? zoneStyle === 'fuel'
+        ? '#facc15'
+        : '#ef4444'
+      : profile.bezelStroke;
     ctx.stroke();
 
     const startA = Math.PI * 0.75;
     const endA = Math.PI * 2.25;
-    for (let i = 0; i <= 8; i++) {
-      const a = startA + ((endA - startA) * i) / 8;
+    const span = endA - startA;
+
+    // White scale base arc
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 8, startA, endA);
+    ctx.strokeStyle = 'rgba(241, 245, 249, 0.55)';
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    // Dedicated semantic zone arc: yellow low-fuel zone or red overheat zone
+    if (zoneStyle === 'fuel') {
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (r - 10), cy + Math.sin(a) * (r - 10));
-      ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
-      ctx.strokeStyle =
-        i <= 1 && lowWarn ? '#ef4444' : i >= 7 && highWarn ? '#ef4444' : '#cbd5e1';
-      ctx.lineWidth = i % 2 === 0 ? 2.2 : 1.2;
+      ctx.arc(cx, cy, r - 8, startA, startA + span * 0.24);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+    } else if (zoneStyle === 'temp') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 8, startA + span * 0.76, endA);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 8, startA, startA + span * 0.22);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 3.6;
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 9px monospace';
+    for (let i = 0; i <= 8; i++) {
+      const a = startA + (span * i) / 8;
+      const major = i % 2 === 0;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (r - (major ? 12 : 9)), cy + Math.sin(a) * (r - (major ? 12 : 9)));
+      ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
+      ctx.strokeStyle =
+        zoneStyle === 'fuel' && i <= 2
+          ? '#facc15'
+          : zoneStyle === 'temp' && i >= 6
+          ? '#ef4444'
+          : major
+          ? '#ffffff'
+          : 'rgba(226, 232, 240, 0.65)';
+      ctx.lineWidth = major ? 2.4 : 1.3;
+      ctx.stroke();
+    }
+
+    const isMedium = r >= 52;
+    ctx.font = `800 ${isMedium ? 11 : 9}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(minTick, cx - r * 0.48, cy + r * 0.44);
-    ctx.fillText(maxTick, cx + r * 0.48, cy + r * 0.44);
+    ctx.fillStyle = zoneStyle === 'fuel' ? '#fde047' : '#e2e8f0';
+    ctx.fillText(minTick, cx - r * 0.46, cy + r * 0.42);
+    ctx.fillStyle = zoneStyle === 'temp' ? '#f87171' : '#e2e8f0';
+    ctx.fillText(maxTick, cx + r * 0.46, cy + r * 0.42);
 
-    ctx.fillStyle = highWarn || lowWarn ? '#fca5a5' : '#e2e8f0';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(valText, cx, cy + r * 0.48);
+    ctx.fillStyle = highWarn
+      ? '#f87171'
+      : lowWarn
+      ? zoneStyle === 'fuel'
+        ? '#fde047'
+        : '#f87171'
+      : '#ffffff';
+    ctx.font = `900 ${isMedium ? 14 : 12}px monospace`;
+    ctx.fillText(valText, cx, cy + r * 0.56);
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 10px monospace';
-    ctx.fillText(label, cx, cy - r * 0.34);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `800 ${isMedium ? 12 : 10}px monospace`;
+    ctx.fillText(label, cx, cy - r * 0.36);
     ctx.restore();
   };
 
@@ -998,13 +1115,13 @@ export function createLiveDashboardController(): {
     activeBg: string,
     activeText: string
   ) => {
-    ctx.fillStyle = active ? activeBg : '#0d131f';
+    ctx.fillStyle = active ? activeBg : '#0b0e14';
     ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = active ? activeText : '#1e293b';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = active ? activeText : '#27303f';
+    ctx.lineWidth = 1.6;
     ctx.strokeRect(x, y, w, h);
-    ctx.fillStyle = active ? activeText : '#334155';
-    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = active ? activeText : '#475569';
+    ctx.font = '800 11px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
@@ -1012,16 +1129,16 @@ export function createLiveDashboardController(): {
 
   const update = (m: LiveCockpitMetrics) => {
     const profile = COCKPIT_VARIANTS[m.variantId || 'tnstc_classic'];
-    const dim = Math.max(0.25, Math.min(1, m.dashBrightness ?? 0.9));
+    const dim = Math.max(0.35, Math.min(1, m.dashBrightness ?? 0.9));
 
-    // Console housing backing
-    ctx.fillStyle = '#090b10';
+    // Deep charcoal / black console housing backing
+    ctx.fillStyle = '#07090d';
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // Subtle fascia frame
-    ctx.fillStyle = '#111622';
+    // Subtle metallic fascia frame themed per coach cockpit
+    ctx.fillStyle = profile.midBg;
     ctx.fillRect(10, 10, canvasW - 20, canvasH - 20);
-    ctx.strokeStyle = '#1e293b';
+    ctx.strokeStyle = profile.bezelStroke;
     ctx.lineWidth = 3;
     ctx.strokeRect(10, 10, canvasW - 20, canvasH - 20);
 
@@ -1034,35 +1151,35 @@ export function createLiveDashboardController(): {
 
     const oilWarn = !engOn || oilBar < 1.8;
     const battWarn = !engOn || battV < 24.8;
-    const tempWarn = m.engineTempC >= 99;
-    const fuelWarn = m.fuelPct <= 18;
+    const tempWarn = m.engineTempC >= 98;
+    const fuelWarn = m.fuelPct <= 20;
     const airWarn = Boolean(m.lowAir) || minAir < 88;
     const checkWarn = Boolean(m.checkEngine || m.isStalled);
 
-    // Top 16-Window Tell-Tale Annunciator Bar (L..R)
+    // Dedicated Top 16-Window Warning Tell-Tale Bar (strict semantic colors)
     const tellTales: Array<[string, boolean, string, string]> = [
-      ['◀ L', m.leftInd && m.blinkOn, '#064e3b', '#34d399'],
+      ['◀ L', m.leftInd && m.blinkOn, '#052e16', '#4ade80'],
       ['HAZ', Boolean(m.hazardLights) && m.blinkOn, '#7f1d1d', '#f87171'],
-      ['POS', Boolean(m.parkingLightsOn || m.headlightsOn), '#064e3b', '#6ee7b7'],
-      ['HEAD', Boolean(m.headlightsOn), '#065f46', '#34d399'],
+      ['POS', Boolean(m.parkingLightsOn || m.headlightsOn), '#052e16', '#86efac'],
+      ['HEAD', Boolean(m.headlightsOn), '#052e16', '#4ade80'],
       ['≡D HI', m.highBeam, '#0c4a6e', '#38bdf8'],
       ['(P)', m.parkingBrake, '#7f1d1d', '#fca5a5'],
       ['ABS', Boolean(m.absActive), '#78350f', '#fde047'],
-      ['DOOR', Boolean(m.doorsOpen), '#7f1d1d', '#fca5a5'],
+      ['DOOR', Boolean(m.doorsOpen), '#78350f', '#fbbf24'],
       ['BELT', m.seatbeltOn === false, '#7f1d1d', '#fca5a5'],
       ['CHK', checkWarn && (!m.isStalled || m.blinkOn), '#78350f', '#fbbf24'],
       ['OIL', oilWarn, '#7f1d1d', '#fca5a5'],
       ['TEMP', tempWarn, '#7f1d1d', '#fca5a5'],
       ['FUEL', fuelWarn, '#78350f', '#fde047'],
       ['AIR', airWarn && m.blinkOn, '#7f1d1d', '#fca5a5'],
-      ['BAT', battWarn, '#7f1d1d', '#fca5a5'],
-      ['R ▶', m.rightInd && m.blinkOn, '#064e3b', '#34d399'],
+      ['BAT', battWarn, '#78350f', '#fbbf24'],
+      ['R ▶', m.rightInd && m.blinkOn, '#052e16', '#4ade80'],
     ];
     tellTales.forEach(([label, active, bg, fg], idx) => {
-      drawTellTale(34 + idx * 60, 18, 55, 26, label, active, bg, fg);
+      drawTellTale(34 + idx * 60, 16, 55, 28, label, active, bg, fg);
     });
 
-    // Ashok Leyland Traditional Left Dial: RPM Tachometer (0-30 x100 RPM)
+    // Left Large Dial: RPM Tachometer (0-30 x100 RPM, crisp white scale + redline)
     const dispRpm = engOn ? Math.round(m.rpm) : 0;
     drawMainDialFace(
       DASH_DIAL_LAYOUT.rpm.cx,
@@ -1075,11 +1192,10 @@ export function createLiveDashboardController(): {
       0.77,
       'RPM x100',
       String(dispRpm),
-      dim,
-      [0.24, 0.58]
+      dim
     );
 
-    // Center-Left Primary Large Dial: Speedometer (0-120 km/h, works even when rolling with engine OFF)
+    // Main Central Instrument: Large High-Contrast Speedometer (0-120 km/h)
     drawMainDialFace(
       DASH_DIAL_LAYOUT.speedo.cx,
       DASH_DIAL_LAYOUT.speedo.cy,
@@ -1088,51 +1204,51 @@ export function createLiveDashboardController(): {
       profile.primaryArc,
       120,
       20,
-      0.72,
+      0.75,
       'KM/H',
       String(Math.round(m.speedKmh)).padStart(2, '0'),
       dim
     );
 
-    // Center Multi-Information Display (MID) Screen (x: 484..626, y: 60..340)
+    // Compact Multi-Information Display (MID) Column (x: 572..684, y: 64..332)
     ctx.fillStyle = profile.midBg;
-    ctx.fillRect(484, 60, 142, 278);
-    ctx.strokeStyle = profile.bezelStroke;
+    ctx.fillRect(572, 64, 112, 268);
+    ctx.strokeStyle = '#475569';
     ctx.lineWidth = 2;
-    ctx.strokeRect(484, 60, 142, 278);
+    ctx.strokeRect(572, 64, 112, 268);
 
     ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 11px monospace';
+    ctx.font = '800 11px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('GEAR', 555, 76);
+    ctx.fillText('GEAR', 628, 80);
 
-    ctx.fillStyle = m.gear === 'R' ? '#fb7185' : m.gear === 'N' ? '#cbd5e1' : '#34d399';
-    ctx.font = 'bold 46px monospace';
-    ctx.fillText(m.gear, 555, 114);
+    ctx.fillStyle = m.gear === 'R' ? '#f87171' : m.gear === 'P' ? '#fbbf24' : '#ffffff';
+    ctx.font = '900 44px monospace';
+    ctx.fillText(m.gear, 628, 118);
 
     // N / R quick tell-tale pills inside MID
-    drawTellTale(494, 142, 56, 20, 'N', m.gear === 'N', '#1e293b', '#e2e8f0');
-    drawTellTale(560, 142, 56, 20, 'R', m.gear === 'R', '#7f1d1d', '#fda4af');
+    drawTellTale(580, 146, 44, 20, 'N', m.gear === 'N', '#1e293b', '#ffffff');
+    drawTellTale(632, 146, 44, 20, 'R', m.gear === 'R', '#7f1d1d', '#fca5a5');
 
-    // Odometer & Trip Meter
-    ctx.fillStyle = '#020617';
-    ctx.fillRect(492, 170, 126, 48);
-    ctx.strokeStyle = '#1e293b';
-    ctx.strokeRect(492, 170, 126, 48);
+    // Odometer & Trip Meter (Crisp White on Black)
+    ctx.fillStyle = '#030509';
+    ctx.fillRect(578, 174, 100, 44);
+    ctx.strokeStyle = '#334155';
+    ctx.strokeRect(578, 174, 100, 44);
     ctx.textAlign = 'left';
-    ctx.fillStyle = profile.backlightColor;
-    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 11px monospace';
     const odoStr = String(Math.floor(m.odometerKm ?? 48210)).padStart(6, '0');
     const tripStr = (m.tripKm ?? 0).toFixed(1).padStart(5, '0');
-    ctx.fillText(`ODO ${odoStr}`, 498, 187);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillText(`TRP ${tripStr}k`, 498, 207);
+    ctx.fillText(`OD ${odoStr}`, 583, 190);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(`TR ${tripStr}k`, 583, 208);
 
     // Battery Voltage, Oil Pressure & Wiper readout
-    ctx.fillStyle = battWarn ? '#fca5a5' : '#cbd5e1';
-    ctx.fillText(`BAT ${battV.toFixed(1)}V`, 498, 236);
-    ctx.fillStyle = oilWarn ? '#fca5a5' : '#34d399';
-    ctx.fillText(`OIL ${oilBar.toFixed(1)}b`, 498, 255);
+    ctx.fillStyle = battWarn ? '#fbbf24' : '#f8fafc';
+    ctx.fillText(`BT ${battV.toFixed(1)}V`, 583, 236);
+    ctx.fillStyle = oilWarn ? '#f87171' : '#f8fafc';
+    ctx.fillText(`OL ${oilBar.toFixed(1)}b`, 583, 255);
 
     const wiperLabel =
       m.wiperSpeed === 3
@@ -1144,40 +1260,53 @@ export function createLiveDashboardController(): {
         : m.wipersOn
         ? 'WPR ON'
         : 'WPR OFF';
-    ctx.fillStyle = m.wipersOn || (m.wiperSpeed ?? 0) > 0 ? '#38bdf8' : '#64748b';
-    ctx.fillText(wiperLabel, 498, 276);
+    ctx.fillStyle = m.wipersOn || (m.wiperSpeed ?? 0) > 0 ? '#ffffff' : '#64748b';
+    ctx.fillText(wiperLabel, 583, 274);
 
     if (m.brakeOverheat) {
-      ctx.fillStyle = m.blinkOn ? '#ef4444' : '#991b1b';
-      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillStyle = m.blinkOn ? '#dc2626' : '#7f1d1d';
+      ctx.fillRect(578, 294, 100, 28);
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText('BRAKE OVERHEAT', 555, 313);
+      ctx.font = '800 10px monospace';
+      ctx.fillText('BRAKE HOT', 628, 309);
     } else if (m.isStalled) {
-      ctx.fillStyle = m.blinkOn ? '#b91c1c' : '#7f1d1d';
-      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillStyle = m.blinkOn ? '#dc2626' : '#7f1d1d';
+      ctx.fillRect(578, 294, 100, 28);
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText('ENGINE STALLED', 555, 313);
+      ctx.font = '800 10px monospace';
+      ctx.fillText('STALLED', 628, 309);
     } else if (minAir < 68) {
       ctx.fillStyle = m.blinkOn ? '#dc2626' : '#7f1d1d';
-      ctx.fillRect(492, 298, 126, 28);
+      ctx.fillRect(578, 294, 100, 28);
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText('LOW AIR BRAKE!', 555, 313);
+      ctx.font = '800 10px monospace';
+      ctx.fillText('LOW AIR!', 628, 309);
     } else {
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(492, 298, 126, 28);
-      ctx.fillStyle = profile.accentText;
+      ctx.fillRect(578, 294, 100, 28);
+      ctx.fillStyle = engOn ? '#f8fafc' : '#94a3b8';
       ctx.textAlign = 'center';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText(engOn ? 'SYSTEMS NORMAL' : 'IGNITION OFF', 555, 313);
+      ctx.font = '800 10px monospace';
+      ctx.fillText(engOn ? 'READY' : 'IGN OFF', 628, 309);
     }
 
-    // Right Top Sub-Dials: Coolant Temp, Diesel Fuel, Battery Voltage
+    // Dedicated Upper-Right Fuel & Coolant Temperature Gauges (Enlarged & High-Contrast)
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.fuel.cx,
+      DASH_DIAL_LAYOUT.fuel.cy,
+      DASH_DIAL_LAYOUT.fuel.r,
+      profile,
+      'FUEL',
+      fuelWarn,
+      false,
+      `${Math.round(m.fuelPct)}%`,
+      'E',
+      'F',
+      'fuel'
+    );
     drawSubDialFace(
       DASH_DIAL_LAYOUT.temp.cx,
       DASH_DIAL_LAYOUT.temp.cy,
@@ -1186,36 +1315,13 @@ export function createLiveDashboardController(): {
       'TEMP',
       false,
       tempWarn,
-      `${Math.round(m.engineTempC)}C`,
+      `${Math.round(m.engineTempC)}°C`,
       'C',
-      'H'
-    );
-    drawSubDialFace(
-      DASH_DIAL_LAYOUT.fuel.cx,
-      DASH_DIAL_LAYOUT.fuel.cy,
-      DASH_DIAL_LAYOUT.fuel.r,
-      profile,
-      'DIESEL',
-      fuelWarn,
-      false,
-      `${Math.round(m.fuelPct)}%`,
-      'E',
-      'F'
-    );
-    drawSubDialFace(
-      DASH_DIAL_LAYOUT.batt.cx,
-      DASH_DIAL_LAYOUT.batt.cy,
-      DASH_DIAL_LAYOUT.batt.r,
-      profile,
-      'VOLT',
-      battV < 23.8,
-      false,
-      `${battV.toFixed(1)}V`,
-      '20',
-      '32'
+      'H',
+      'temp'
     );
 
-    // Right Lower Dual Air Pressure Sub-Dials: Primary & Secondary Reservoirs
+    // Lower-Right Auxiliary Sub-Dials: Air Primary, Air Secondary, Battery Voltage
     drawSubDialFace(
       DASH_DIAL_LAYOUT.airPrimary.cx,
       DASH_DIAL_LAYOUT.airPrimary.cy,
@@ -1226,7 +1332,8 @@ export function createLiveDashboardController(): {
       false,
       `${airP}`,
       '30',
-      '130'
+      '130',
+      'neutral'
     );
     drawSubDialFace(
       DASH_DIAL_LAYOUT.airSecondary.cx,
@@ -1238,14 +1345,28 @@ export function createLiveDashboardController(): {
       false,
       `${airS}`,
       '30',
-      '130'
+      '130',
+      'neutral'
+    );
+    drawSubDialFace(
+      DASH_DIAL_LAYOUT.batt.cx,
+      DASH_DIAL_LAYOUT.batt.cy,
+      DASH_DIAL_LAYOUT.batt.r,
+      profile,
+      'VOLT',
+      battV < 23.8,
+      false,
+      `${battV.toFixed(1)}V`,
+      '20',
+      '32',
+      'neutral'
     );
 
     // Bottom fascia legend
-    ctx.fillStyle = '#64748b';
-    ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`${profile.label.toUpperCase()}  ·  DUAL AIR PNEUMATIC CIRCUIT`, 34, 356);
+    ctx.fillText(`${profile.label.toUpperCase()}  ·  BS6 INSTRUMENT CLUSTER`, 34, 358);
 
     tex.needsUpdate = true;
   };
@@ -1674,5 +1795,197 @@ export function createDamageTextures(anisotropy: number = 4): {
   sideWindowCrackTex.anisotropy = anisotropy;
 
   return { dentScratchMap, windshieldCrackTex, sideWindowCrackTex };
+}
+
+export function createBusFloorTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+
+  // Heavy-duty charcoal anti-slip PVC commercial bus flooring
+  ctx.fillStyle = '#1b1f26';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#707070';
+  bctx.fillRect(0, 0, size, size);
+
+  // Subtle mineral vinyl flecks (authentic Tarabus/Tarkett commercial flooring look)
+  let seed = 9187;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 2200; i++) {
+    const x = Math.floor(rand() * size);
+    const y = Math.floor(rand() * size);
+    ctx.fillStyle = rand() > 0.65 ? '#2d333f' : rand() > 0.3 ? '#3b4252' : '#111419';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Raised circular coin / diamond anti-slip traction studs
+  for (let y = 8; y < size; y += 16) {
+    const offset = ((y / 16) % 2) * 8;
+    for (let x = 8; x < size; x += 16) {
+      const px = (x + offset) % size;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.beginPath();
+      ctx.arc(px, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      bctx.fillStyle = '#b8b8b8';
+      bctx.beginPath();
+      bctx.arc(px, y, 3.4, 0, Math.PI * 2);
+      bctx.fill();
+    }
+  }
+
+  const map = configureRepeatTexture(canvas, 3, 10, true, anisotropy);
+  const bumpMap = configureRepeatTexture(bumpCanvas, 3, 10, false, anisotropy);
+  return { map, bumpMap };
+}
+
+export function createSeatFabricTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+
+  // Neutral white/silver base so Three.js material.color multiplies cleanly for any upholstery
+  ctx.fillStyle = '#e5e7eb';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  // Ribbed quilted diamond stitch pattern + commercial jacquard grain
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.lineWidth = 1.6;
+  bctx.strokeStyle = '#505050';
+  bctx.lineWidth = 2.0;
+
+  for (let i = -size; i < size * 2; i += 24) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i + size, 0);
+    ctx.lineTo(i, size);
+    ctx.stroke();
+
+    bctx.beginPath();
+    bctx.moveTo(i, 0);
+    bctx.lineTo(i + size, size);
+    bctx.stroke();
+    bctx.beginPath();
+    bctx.moveTo(i + size, 0);
+    bctx.lineTo(i, size);
+    bctx.stroke();
+  }
+
+  // Subtle vertical pleated stitching ribs
+  for (let x = 0; x < size; x += 32) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+    ctx.fillRect(x, 0, 2, size);
+  }
+
+  const map = configureRepeatTexture(canvas, 2, 2, true, anisotropy);
+  const bumpMap = configureRepeatTexture(bumpCanvas, 2, 2, false, anisotropy);
+  return { map, bumpMap };
+}
+
+export function createInteriorPanelTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+
+  // Clean light pearl-ivory commercial ABS / FRP bus ceiling & side trim paneling
+  ctx.fillStyle = '#dde3ea';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  // Subtle modular panel joints
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+  ctx.beginPath();
+  ctx.moveTo(0, size / 2);
+  ctx.lineTo(size, size / 2);
+  ctx.stroke();
+
+  bctx.strokeStyle = '#484848';
+  bctx.lineWidth = 2.5;
+  bctx.strokeRect(2, 2, size - 4, size - 4);
+  bctx.beginPath();
+  bctx.moveTo(0, size / 2);
+  bctx.lineTo(size, size / 2);
+  bctx.stroke();
+
+  // Micro acoustic perforations
+  ctx.fillStyle = 'rgba(71, 85, 105, 0.14)';
+  for (let y = 14; y < size; y += 18) {
+    for (let x = 14; x < size; x += 18) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  const map = configureRepeatTexture(canvas, 2, 6, true, anisotropy);
+  const bumpMap = configureRepeatTexture(bumpCanvas, 2, 6, false, anisotropy);
+  return { map, bumpMap };
+}
+
+export function createEmergencyExitSignTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(3, 3, 250, 58);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 18px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('EMERGENCY EXIT', 128, 22);
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('அவசர வழி', 128, 45);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
 }
 

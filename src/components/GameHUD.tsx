@@ -5,9 +5,11 @@ import {
   ArrowRight,
   ArrowUp,
   Bell,
+  Briefcase,
   Building2,
   Bus,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -33,11 +35,14 @@ import {
   Moon,
   Navigation,
   Pause,
+  PhoneCall,
   Play,
   Radio,
   RotateCcw,
   RotateCw,
+  Send,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sun,
@@ -47,6 +52,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Waves,
   Wind,
   Wrench,
   X,
@@ -68,7 +74,15 @@ import {
   WeatherId,
   getCorridorSamples,
 } from '../game/constants';
-import { GameTelemetry } from '../game/gameEngine';
+import {
+  DriverOutboundActionId,
+  FESTIVAL_PROFILES,
+  LuggageBalance,
+  PreTripCheckId,
+  ReplayCameraMode,
+  SEASON_PROFILES,
+} from '../game/controlRoomSystem';
+import { GameTelemetry, SpecialCameraView } from '../game/gameEngine';
 import {
   CockpitHudMode,
   HudLayoutMode,
@@ -81,6 +95,125 @@ import {
   HudEditorConfig,
   HudElementId,
 } from '../game/hudLayoutConfig';
+
+interface HudDialTick {
+  key: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  lx: number;
+  ly: number;
+  major: boolean;
+  redZone: boolean;
+  label?: string;
+}
+
+function polarDialPoint(cx: number, cy: number, r: number, angleDeg: number): [number, number] {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return [
+    Number((cx + Math.cos(rad) * r).toFixed(2)),
+    Number((cy + Math.sin(rad) * r).toFixed(2)),
+  ];
+}
+
+function buildDialArcPath(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const [sx, sy] = polarDialPoint(cx, cy, r, startDeg);
+  const [ex, ey] = polarDialPoint(cx, cy, r, endDeg);
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+  return `M ${sx} ${sy} A ${r} ${r} 0 ${largeArc} 1 ${ex} ${ey}`;
+}
+
+function buildHudDialTicks(opts: {
+  cx: number;
+  cy: number;
+  outerR: number;
+  innerMajor: number;
+  innerMinor: number;
+  labelR: number;
+  maxVal: number;
+  step: number;
+  majorStep: number;
+  redFrom: number;
+}): HudDialTick[] {
+  const ticks: HudDialTick[] = [];
+  const count = Math.round(opts.maxVal / opts.step);
+  for (let i = 0; i <= count; i++) {
+    const val = i * opts.step;
+    const pct = val / opts.maxVal;
+    const angleDeg = -135 + pct * 270;
+    const major = Math.abs(val % opts.majorStep) < 0.001;
+    const [x1, y1] = polarDialPoint(opts.cx, opts.cy, opts.outerR, angleDeg);
+    const [x2, y2] = polarDialPoint(
+      opts.cx,
+      opts.cy,
+      major ? opts.innerMajor : opts.innerMinor,
+      angleDeg,
+    );
+    const [lx, ly] = polarDialPoint(opts.cx, opts.cy, opts.labelR, angleDeg);
+    ticks.push({
+      key: `${val}`,
+      x1,
+      y1,
+      x2,
+      y2,
+      lx,
+      ly,
+      major,
+      redZone: val >= opts.redFrom,
+      label: major ? `${Math.round(val)}` : undefined,
+    });
+  }
+  return ticks;
+}
+
+const HUD_RPM_TICKS = buildHudDialTicks({
+  cx: 50,
+  cy: 50,
+  outerR: 42,
+  innerMajor: 35,
+  innerMinor: 38.5,
+  labelR: 27.5,
+  maxVal: 30,
+  step: 2.5,
+  majorStep: 5,
+  redFrom: 23,
+});
+const HUD_RPM_SCALE_ARC = buildDialArcPath(50, 50, 42, -135, 135);
+const HUD_RPM_REDLINE_ARC = buildDialArcPath(50, 50, 40.5, -135 + (23 / 30) * 270, 135);
+
+const HUD_SPEEDO_TICKS_KMH = buildHudDialTicks({
+  cx: 56,
+  cy: 56,
+  outerR: 48,
+  innerMajor: 40.5,
+  innerMinor: 44,
+  labelR: 32,
+  maxVal: 120,
+  step: 10,
+  majorStep: 20,
+  redFrom: 90,
+});
+const HUD_SPEEDO_TICKS_MPH = buildHudDialTicks({
+  cx: 56,
+  cy: 56,
+  outerR: 48,
+  innerMajor: 40.5,
+  innerMinor: 44,
+  labelR: 32,
+  maxVal: 80,
+  step: 10,
+  majorStep: 20,
+  redFrom: 60,
+});
+const HUD_SPEEDO_SCALE_ARC = buildDialArcPath(56, 56, 48, -135, 135);
+const HUD_SPEEDO_RED_ARC = buildDialArcPath(56, 56, 46.5, -135 + 0.75 * 270, 135);
 
 interface GameHUDProps {
   telemetry: GameTelemetry;
@@ -102,8 +235,10 @@ interface GameHUDProps {
   onStopAirHorn: () => void;
   onConductorWhistle: () => void;
   onToggleDoors: () => void;
+  onToggleLuggage?: () => void;
   onToggleReverse: () => void;
   onToggleParkingBrake: () => void;
+  onToggleRetarder?: () => void;
   onShiftGearUp: () => void;
   onShiftGearDown: () => void;
   onRefuel: () => void;
@@ -133,8 +268,24 @@ interface GameHUDProps {
   onScrubReplay: (pct: number) => void;
   onSetReplaySpeed: (mult: 1 | 2) => void;
   onExitReplay: () => void;
+  onSetReplayCameraMode?: (mode: ReplayCameraMode) => void;
+  onJumpReplayBookmark?: (tSec: number) => void;
+  onTogglePreTripItem?: (id: PreTripCheckId) => void;
+  onCompletePreTrip?: () => void;
+  onSkipPreTrip?: () => void;
+  onRespondControlRoom?: (choiceId: string) => void;
+  onCallControlRoom?: (actionId: DriverOutboundActionId) => void;
+  onRebalanceLuggage?: (balance: LuggageBalance) => void;
+  onToggleWindows?: () => void;
+  onToggleCurtains?: () => void;
+  onToggleAc?: () => void;
+  onToggleReadingLights?: () => void;
+  onToggleSeatRecliners?: () => void;
+  onRequestRecovery?: (mode: 'mechanic' | 'tow') => void;
+  onRefuelOption?: (mode: '500' | '1500' | '25pct' | '50pct' | 'full') => void;
   onCycleCamera: () => void;
   onSetCameraMode: (mode: number) => void;
+  onSetSpecialCameraView?: (view: SpecialCameraView) => void;
   onCameraLookDelta: (dxNorm: number, dyNorm: number) => void;
   onResetCameraLook: () => void;
   onSetTimeOfDay: (t: TimeOfDayId) => void;
@@ -199,6 +350,7 @@ export function GameHUD({
   onStopAirHorn,
   onConductorWhistle,
   onToggleDoors,
+  onToggleLuggage,
   onToggleReverse,
   onToggleParkingBrake,
   onShiftGearUp,
@@ -230,8 +382,24 @@ export function GameHUD({
   onScrubReplay,
   onSetReplaySpeed,
   onExitReplay,
+  onSetReplayCameraMode,
+  onJumpReplayBookmark,
+  onTogglePreTripItem,
+  onCompletePreTrip,
+  onSkipPreTrip,
+  onRespondControlRoom,
+  onCallControlRoom,
+  onRebalanceLuggage,
+  onToggleWindows,
+  onToggleCurtains,
+  onToggleAc,
+  onToggleReadingLights,
+  onToggleSeatRecliners,
+  onRequestRecovery,
+  onRefuelOption,
   onCycleCamera,
   onSetCameraMode,
+  onSetSpecialCameraView,
   onCameraLookDelta,
   onResetCameraLook,
   onSetTimeOfDay,
@@ -249,11 +417,15 @@ export function GameHUD({
   isMuted,
   onToggleMute,
   onPause,
+  onToggleRetarder,
   onMobileInput,
 }: GameHUDProps) {
   const [isMapZoomed, setIsMapZoomed] = useState(false);
   const [showBusInfoSheet, setShowBusInfoSheet] = useState(false);
   const [showDepartureBoard, setShowDepartureBoard] = useState(false);
+  const [showControlRoomModal, setShowControlRoomModal] = useState(false);
+  const [showPreTripModal, setShowPreTripModal] = useState(true);
+  const [showFuelPumpModal, setShowFuelPumpModal] = useState(false);
   const [activeMenu, setActiveMenu] = useState<'none' | 'camera' | 'drawer' | 'horn' | 'radio' | 'cab'>('none');
   const toggleMenu = (menu: 'camera' | 'drawer' | 'horn' | 'radio' | 'cab') => {
     setActiveMenu((prev) => (prev === menu ? 'none' : menu));
@@ -426,9 +598,14 @@ export function GameHUD({
       onStopAirHorn();
       pushTouchInputs();
     };
+    const onVisChange = () => {
+      if (document.hidden) clearAll();
+    };
     window.addEventListener('blur', clearAll);
+    document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('blur', clearAll);
+      document.removeEventListener('visibilitychange', onVisChange);
       if (wheelReleaseRafRef.current !== null) {
         window.cancelAnimationFrame(wheelReleaseRafRef.current);
         wheelReleaseRafRef.current = null;
@@ -436,8 +613,10 @@ export function GameHUD({
     };
   }, [onStopAirHorn, pushTouchInputs]);
 
-  // Windshield Weather & Wiper Visibility Overlay (active only in cockpit/dash cams when wet/misty)
-  const isInteriorView = telemetry.cameraMode === 0 || telemetry.cameraMode === 1;
+  // Windshield Weather & Wiper Visibility Overlay (active only in standard cockpit/dash cams when wet/misty)
+  const isInteriorView =
+    (telemetry.cameraMode === 0 || telemetry.cameraMode === 1) &&
+    (!telemetry.specialCameraView || telemetry.specialCameraView === 'none');
   const hasWindshieldFx =
     telemetry.windshieldOcclusion > 0.015 ||
     telemetry.rainIntensity > 0.02 ||
@@ -697,7 +876,8 @@ export function GameHUD({
         const now = performance.now();
         const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
         if (moved < 7 && now - start.t < 280) {
-          if (isInteriorView && onCockpitTap?.(e.clientX, e.clientY)) {
+          const canTapCockpit = isInteriorView || telemetry.specialCameraView === 'cabin_front';
+          if (canTapCockpit && onCockpitTap?.(e.clientX, e.clientY)) {
             haptic(10);
             lastLookTapRef.current = 0;
             return;
@@ -758,10 +938,17 @@ export function GameHUD({
         ] as Array<[string, number]>
       ).sort((a, b) => a[1] - b[1])[0]
     : null;
-  const rpmPct = Math.max(0, Math.min(1, telemetry.rpm / 3000));
+  const liveRpm = telemetry.engineRunning ? Math.max(0, telemetry.rpm) : 0;
+  const rpmPct = Math.max(0, Math.min(1, liveRpm / 3000));
   const rpmNeedleAngleDeg = -135 + rpmPct * 270;
   const speedNeedlePct = Math.max(0, Math.min(1, displaySpeed / (telemetry.speedUnit === 'mph' ? 80 : 120)));
   const speedNeedleAngleDeg = -135 + speedNeedlePct * 270;
+  const fuelGaugePct = Math.max(0, Math.min(100, telemetry.fuelPct));
+  const isLowFuel = telemetry.fuelPct <= 20;
+  const tempGaugePct = Math.max(0, Math.min(100, ((telemetry.engineTempC - 55) / 60) * 100));
+  const isHotTemp = telemetry.engineOverheat || telemetry.engineTempC >= 100;
+  const isWarmTemp = !isHotTemp && telemetry.engineTempC >= 95;
+  const speedoDialTicks = telemetry.speedUnit === 'mph' ? HUD_SPEEDO_TICKS_MPH : HUD_SPEEDO_TICKS_KMH;
   const airPrimaryPsi = Math.round(telemetry.airPressurePrimary ?? telemetry.airPressure);
   const airSecondaryPsi = Math.round(telemetry.airPressureSecondary ?? telemetry.airPressure);
   const showMinimalCockpitHud = cockpitHudMode === 'full_cockpit' && isInteriorView;
@@ -877,7 +1064,24 @@ export function GameHUD({
               {displaySpeed} {speedUnitLabel} · Gear {telemetry.gear}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onSetReplayCameraMode && (
+              <div className="flex items-center p-0.5 rounded-xl bg-black/40 border border-white/10">
+                {(['dashcam', 'chase', 'wheel', 'overhead'] as ReplayCameraMode[]).map((rm) => (
+                  <button
+                    key={rm}
+                    onClick={() => onSetReplayCameraMode(rm)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase cursor-pointer ${
+                      (telemetry.replayCameraMode ?? 'chase') === rm
+                        ? 'sim-btn-amber font-black'
+                        : 'text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {rm}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               onClick={onCycleCamera}
               className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
@@ -894,34 +1098,57 @@ export function GameHUD({
           </div>
         </div>
 
-        <div className="pointer-events-auto hud-panel max-w-2xl w-full mx-auto rounded-2xl p-3.5 flex items-center gap-3">
-          <button
-            onClick={onToggleReplayPause}
-            className="w-11 h-11 rounded-xl sim-btn-amber flex items-center justify-center shrink-0 cursor-pointer"
-            title="Play / Pause [Space]"
-          >
-            {telemetry.replayPaused ? <Play className="w-4 h-4 fill-current" /> : <Pause className="w-4 h-4" />}
-          </button>
+        <div className="pointer-events-auto max-w-2xl w-full mx-auto space-y-1.5">
+          {telemetry.replayIncidents && telemetry.replayIncidents.length > 0 && onJumpReplayBookmark && (
+            <div className="hud-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+              <span className="text-[10px] font-mono uppercase text-amber-300 shrink-0">Bookmarks:</span>
+              {telemetry.replayIncidents.map((bm) => (
+                <button
+                  key={bm.id}
+                  onClick={() => onJumpReplayBookmark(bm.tSec)}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border shrink-0 cursor-pointer ${
+                    bm.severity === 'critical'
+                      ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/35'
+                      : bm.severity === 'warning'
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/35'
+                        : 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/35'
+                  }`}
+                >
+                  {bm.label} ({Math.round(bm.tSec)}s)
+                </button>
+              ))}
+            </div>
+          )}
 
-          <button
-            onClick={() => onSetReplaySpeed(telemetry.replaySpeedMult === 1 ? 2 : 1)}
-            className="min-h-[40px] px-3 py-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-mono font-black shrink-0 cursor-pointer"
-          >
-            {telemetry.replaySpeedMult}x
-          </button>
+          <div className="hud-panel rounded-2xl p-3.5 flex items-center gap-3">
+            <button
+              onClick={onToggleReplayPause}
+              className="w-11 h-11 rounded-xl sim-btn-amber flex items-center justify-center shrink-0 cursor-pointer"
+              title="Play / Pause [Space]"
+            >
+              {telemetry.replayPaused ? <Play className="w-4 h-4 fill-current" /> : <Pause className="w-4 h-4" />}
+            </button>
 
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={telemetry.replayProgressPct}
-            onChange={(e) => onScrubReplay(Number(e.target.value))}
-            className="flex-1 accent-amber-400 cursor-pointer"
-          />
+            <button
+              onClick={() => onSetReplaySpeed(telemetry.replaySpeedMult === 1 ? 2 : 1)}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-mono font-black shrink-0 cursor-pointer"
+            >
+              {telemetry.replaySpeedMult}x
+            </button>
 
-          <span className="text-xs font-mono font-bold text-slate-300 w-10 text-right tabular-nums">
-            {telemetry.replayProgressPct}%
-          </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={telemetry.replayProgressPct}
+              onChange={(e) => onScrubReplay(Number(e.target.value))}
+              className="flex-1 accent-amber-400 cursor-pointer"
+            />
+
+            <span className="text-xs font-mono font-bold text-slate-300 w-10 text-right tabular-nums">
+              {telemetry.replayProgressPct}%
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -1116,6 +1343,41 @@ export function GameHUD({
         aria-hidden="true"
       />
 
+      {/* Reverse Camera Parking Guide Lines Overlay */}
+      {telemetry.specialCameraView === 'reverse' && (
+        <div className="absolute inset-0 z-[2] pointer-events-none flex items-end justify-center pb-14">
+          <div className="relative w-[min(78vw,460px)] h-[36vh] flex flex-col items-center justify-end">
+            <div className="mb-auto px-2.5 py-0.5 rounded-lg bg-[#0b0e14]/90 border border-red-400/50 text-[10px] font-mono font-bold tracking-wider text-red-300">
+              REAR BACKUP CAM · {telemetry.gear}
+            </div>
+            <svg viewBox="0 0 320 150" className="w-full h-full opacity-85">
+              <path
+                d="M 55 142 L 96 42 M 265 142 L 224 42"
+                stroke="#22c55e"
+                strokeWidth="3"
+                strokeDasharray="10 6"
+                fill="none"
+              />
+              <path
+                d="M 68 112 L 82 78 M 252 112 L 238 78"
+                stroke="#f59e0b"
+                strokeWidth="3.2"
+                fill="none"
+              />
+              <path
+                d="M 56 142 L 66 116 M 264 142 L 254 116"
+                stroke="#ef4444"
+                strokeWidth="3.5"
+                fill="none"
+              />
+              <line x1="96" y1="42" x2="224" y2="42" stroke="#22c55e" strokeWidth="2" strokeDasharray="6 6" />
+              <line x1="78" y1="84" x2="242" y2="84" stroke="#f59e0b" strokeWidth="2" strokeDasharray="6 6" />
+              <line x1="60" y1="128" x2="260" y2="128" stroke="#ef4444" strokeWidth="2.5" />
+            </svg>
+          </div>
+        </div>
+      )}
+
       {/* Cockpit Windshield Crack Fracture Overlay */}
       {isInteriorView && crackLevel > 0 && (
         <svg
@@ -1149,6 +1411,20 @@ export function GameHUD({
             )}
           </g>
         </svg>
+      )}
+
+      {/* Blind-Spot Mirror Radar Edge Strips */}
+      {telemetry.blindSpotLeft && (
+        <div
+          className="fixed left-0 top-1/4 bottom-1/4 w-2.5 z-[5] pointer-events-none bg-gradient-to-r from-red-500/85 to-transparent"
+          aria-hidden="true"
+        />
+      )}
+      {telemetry.blindSpotRight && (
+        <div
+          className="fixed right-0 top-1/4 bottom-1/4 w-2.5 z-[5] pointer-events-none bg-gradient-to-l from-red-500/85 to-transparent"
+          aria-hidden="true"
+        />
       )}
 
       {/* Full-Viewport Camera Swipe Look Surface (underneath HUD buttons) */}
@@ -1187,9 +1463,25 @@ export function GameHUD({
                 <span className="font-mono font-black text-[#C8A45B] truncate">
                   {telemetry.activeRoute.code} · {finalStopName}
                 </span>
-                <span className="font-mono font-bold text-emerald-400 tabular-nums shrink-0">
-                  {tripProgressPct}%
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {telemetry.scheduleStatus && (
+                    <span
+                      className={`px-1 py-0.2 rounded text-[8px] font-mono font-black ${
+                        telemetry.scheduleStatus.status === 'DELAYED'
+                          ? 'bg-red-500/25 text-red-300 border border-red-400/40'
+                          : telemetry.scheduleStatus.status === 'EARLY'
+                            ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                      }`}
+                      title={`Schedule delta: ${telemetry.scheduleStatus.deltaSec >= 0 ? '+' : ''}${Math.round(telemetry.scheduleStatus.deltaSec)}s${telemetry.scheduleStatus.crossingGraceSec > 0 ? ` · Crossing Grace +${Math.round(telemetry.scheduleStatus.crossingGraceSec)}s` : ''}`}
+                    >
+                      {telemetry.scheduleStatus.status}
+                    </span>
+                  )}
+                  <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                    {tripProgressPct}%
+                  </span>
+                </div>
               </div>
               <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden mt-0.5">
                 <div
@@ -1203,6 +1495,11 @@ export function GameHUD({
                   {fmtDist(telemetry.nextStopDistanceMeters)} · {etaText}
                 </span>
               </div>
+              {telemetry.gpsRecalculating && (
+                <div className="mt-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[8px] lg:text-[9px] font-mono font-black text-amber-200 truncate">
+                  GPS Rerouting · Off-route {Math.round(telemetry.routeDeviationM ?? 0)}m
+                </div>
+              )}
             </div>
 
             <div
@@ -1605,6 +1902,30 @@ export function GameHUD({
                   <span className="hidden xl:inline">Bus Info</span>
                 </button>
               )}
+
+              {/* Control Room Radio Dispatch Showcase Button */}
+              <button
+                onClick={() => {
+                  haptic(10);
+                  setShowControlRoomModal((v) => !v);
+                }}
+                className={`relative inline-flex items-center gap-1 px-1.5 py-1 lg:px-2.5 lg:py-1.5 rounded-lg lg:rounded-xl border text-[10px] lg:text-[11px] font-black cursor-pointer shrink-0 ${
+                  telemetry.controlRoomCall && !telemetry.controlRoomCall.resolved
+                    ? 'bg-amber-500 border-amber-200 text-neutral-950 shadow-md shadow-amber-500/30'
+                    : showControlRoomModal
+                      ? 'bg-[#C8A45B]/30 border-[#C8A45B] text-[#F5F3ED]'
+                      : 'bg-white/10 border-white/15 text-[#C8A45B] hover:bg-white/20'
+                }`}
+                title="Tamil Nadu Transport Control Room Dispatch"
+              >
+                <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Dispatch</span>
+                {(telemetry.controlRoomUnread ?? 0) > 0 && (
+                  <span className="px-1 rounded bg-red-600 text-white text-[8px] font-mono font-black leading-tight">
+                    {telemetry.controlRoomUnread}
+                  </span>
+                )}
+              </button>
             </div>
 
             <div
@@ -1696,28 +2017,187 @@ export function GameHUD({
                 {dailyMissionBanner}
               </div>
             )}
+
+            {telemetry.blindSpotWarning && (
+              <div className="px-3 py-1 rounded-xl bg-amber-950/95 border border-amber-400 text-amber-200 text-[10px] lg:text-[11px] font-black flex items-center gap-1.5 shadow-lg">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>{telemetry.blindSpotWarning}</span>
+              </div>
+            )}
+
+            {(telemetry.waterDepthCm ?? 0) > 2 && (
+              <div className="px-3 py-1 rounded-xl bg-sky-950/95 border border-sky-400 text-sky-200 text-[10px] lg:text-[11px] font-black flex items-center gap-1.5 shadow-lg font-mono tabular-nums">
+                <Waves className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span>
+                  Flood Water {Math.round(telemetry.waterDepthCm ?? 0)} cm · Slow &lt; 36 km/h
+                </span>
+              </div>
+            )}
+
+            {telemetry.wildlifeAlert?.active && (
+              <div className="px-3 py-1 rounded-xl bg-orange-950/95 border border-orange-400 text-orange-100 text-[10px] lg:text-[11px] font-black flex items-center gap-1.5 shadow-lg font-mono tabular-nums">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {telemetry.wildlifeAlert.label} ({telemetry.wildlifeAlert.distanceM}m) ·{' '}
+                  {telemetry.wildlifeAlert.clearedByHorn ? 'CLEARING ROAD' : 'SLOW OR BLOW HORN'}
+                </span>
+              </div>
+            )}
+
+            {telemetry.hospitalDiversionTarget && (
+              <div className="px-3 py-1 rounded-xl bg-emerald-950/95 border border-emerald-400 text-emerald-100 text-[10px] lg:text-[11px] font-black flex items-center gap-1.5 shadow-lg">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  Medical Green Corridor ➔ {telemetry.hospitalDiversionTarget.name}
+                </span>
+              </div>
+            )}
+
+            {telemetry.breakRequest && !telemetry.breakRequest.fulfilled && (
+              <div className="pointer-events-auto px-3 py-1 rounded-xl bg-amber-950/95 border border-amber-400/70 text-amber-100 text-[10px] lg:text-[11px] font-bold flex items-center gap-2 shadow-lg">
+                <Coffee className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {telemetry.breakRequest.label} ({Math.ceil(telemetry.breakRequest.urgencySec)}s)
+                </span>
+              </div>
+            )}
+
+            {/* Incoming Live Control Room Dispatch Banner */}
+            {telemetry.controlRoomCall && !telemetry.controlRoomCall.resolved && (
+              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-sm rounded-xl bg-[#101114]/96 border border-amber-400/70 p-2.5 shadow-2xl space-y-1.5 text-left">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-mono font-black uppercase text-amber-300 flex items-center gap-1 truncate">
+                    <PhoneCall className="w-3 h-3 shrink-0" />
+                    {telemetry.controlRoomCall.caller} · {telemetry.controlRoomCall.channel}
+                  </span>
+                  <span className="font-mono font-bold text-red-300 shrink-0 tabular-nums">
+                    {Math.ceil(telemetry.controlRoomCall.urgencySec)}s
+                  </span>
+                </div>
+                <div className="text-[11px] font-black text-white leading-snug">
+                  {telemetry.controlRoomCall.title}
+                </div>
+                <div className="text-[10px] text-slate-300 leading-snug">
+                  {telemetry.controlRoomCall.messageEn}
+                </div>
+                <div className="text-[10px] text-amber-200/90 leading-snug">
+                  {telemetry.controlRoomCall.messageTa}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {telemetry.controlRoomCall.choices.map((ch) => (
+                    <button
+                      key={ch.id}
+                      onClick={() => {
+                        haptic(12);
+                        onRespondControlRoom?.(ch.id);
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                        ch.style === 'primary'
+                          ? 'sim-btn-amber'
+                          : ch.style === 'warning'
+                            ? 'bg-red-600 hover:bg-red-500 text-white'
+                            : 'bg-white/10 hover:bg-white/20 border border-white/15 text-slate-100'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setShowControlRoomModal(true)}
+                    className="ml-auto px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[9px] font-bold text-amber-300 cursor-pointer"
+                  >
+                    Radio Console
+                  </button>
+                </div>
+              </div>
+            )}
             </div>
 
             {telemetry.nearFacilityPrompt && (
-              <div className="pointer-events-auto px-3 py-1.5 rounded-xl bg-neutral-900/95 border border-amber-400/60 shadow-xl flex items-center gap-2">
+              <div
+                className={`pointer-events-auto px-3 py-1.5 rounded-xl bg-neutral-900/95 border shadow-xl flex items-center gap-2 ${
+                  telemetry.nearFacilityPrompt.type === 'speed_camera'
+                    ? 'border-rose-400/70'
+                    : telemetry.nearFacilityPrompt.type === 'rail_crossing' &&
+                        (telemetry.nearFacilityPrompt.gateClosed || telemetry.railGateClosed)
+                      ? 'border-red-500/80'
+                      : telemetry.nearFacilityPrompt.type === 'flood_zone'
+                        ? 'border-sky-400/80'
+                        : telemetry.nearFacilityPrompt.type === 'hospital'
+                          ? 'border-emerald-400/80'
+                          : telemetry.nearFacilityPrompt.type === 'school_zone'
+                            ? 'border-yellow-400/80'
+                            : 'border-amber-400/60'
+                }`}
+              >
                 {telemetry.nearFacilityPrompt.type === 'police_check' ? (
                   <ShieldAlert className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                ) : telemetry.nearFacilityPrompt.type === 'speed_camera' ? (
+                  <Camera className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                 ) : telemetry.nearFacilityPrompt.type === 'rest_stop' ? (
                   <Coffee className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                ) : telemetry.nearFacilityPrompt.type === 'construction' ? (
-                  <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                ) : telemetry.nearFacilityPrompt.type === 'flood_zone' ? (
+                  <Waves className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                ) : telemetry.nearFacilityPrompt.type === 'hospital' ? (
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                ) : telemetry.nearFacilityPrompt.type === 'construction' ||
+                  telemetry.nearFacilityPrompt.type === 'school_zone' ||
+                  telemetry.nearFacilityPrompt.type === 'rail_crossing' ? (
+                  <AlertTriangle
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      telemetry.nearFacilityPrompt.type === 'rail_crossing'
+                        ? 'text-red-400'
+                        : telemetry.nearFacilityPrompt.type === 'school_zone'
+                          ? 'text-yellow-400'
+                          : 'text-orange-400'
+                    }`}
+                  />
                 ) : (
                   <Fuel className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 )}
                 <div className="text-[11px]">
                   <div className="font-bold text-white leading-tight">{telemetry.nearFacilityPrompt.name}</div>
+                  {telemetry.nearFacilityPrompt.type === 'speed_camera' && (
+                    <div className="text-[9px] font-mono font-black text-rose-300 uppercase">
+                      ANPR Radar · Max {telemetry.nearFacilityPrompt.maxSpeedKmh ?? telemetry.zoneSpeedLimitKmh} km/h
+                    </div>
+                  )}
+                  {telemetry.nearFacilityPrompt.type === 'school_zone' && (
+                    <div className="text-[9px] font-mono font-black text-yellow-300 uppercase">
+                      SCHOOL ZONE · MAX 30 KM/H · PEDESTRIANS
+                    </div>
+                  )}
+                  {telemetry.nearFacilityPrompt.type === 'flood_zone' && (
+                    <div className="text-[9px] font-mono font-black text-sky-300 uppercase">
+                      WATERLOGGING {Math.round(telemetry.nearFacilityPrompt.waterDepthCm ?? 15)} CM
+                    </div>
+                  )}
+                  {telemetry.nearFacilityPrompt.type === 'rail_crossing' && (
+                    <div
+                      className={`text-[9px] font-mono font-black uppercase ${
+                        telemetry.nearFacilityPrompt.gateClosed || telemetry.railGateClosed
+                          ? 'text-red-300'
+                          : 'text-emerald-300'
+                      }`}
+                    >
+                      {telemetry.nearFacilityPrompt.gateClosed || telemetry.railGateClosed
+                        ? 'GATE CLOSED · TRAIN APPROACHING'
+                        : 'LEVEL CROSSING · PROCEED WITH CAUTION'}
+                    </div>
+                  )}
                 </div>
                 {telemetry.nearFacilityPrompt.type === 'petrol' && (
                   <button
-                    onClick={onRefuel}
+                    onClick={() => {
+                      if (onRefuelOption) {
+                        setShowFuelPumpModal(true);
+                      } else {
+                        onRefuel();
+                      }
+                    }}
                     className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 text-[11px] font-black cursor-pointer shrink-0 font-mono tabular-nums"
                   >
-                    {refuelCost > 0 ? `Refuel ₹${refuelCost}` : 'Tank Full'}
+                    {refuelCost > 0 ? `Diesel Pump · ₹${refuelCost}` : 'Tank Full'}
                   </button>
                 )}
                 {telemetry.nearFacilityPrompt.type === 'rest_stop' && (
@@ -1910,6 +2390,62 @@ export function GameHUD({
                   </div>
                 )}
 
+                {/* Terminal Depot Service Actions */}
+                {(telemetry.terminalOps.hasFuelBay ||
+                  telemetry.terminalOps.hasMaintenanceBay ||
+                  telemetry.fatiguePct >= 15) && (
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                    {telemetry.terminalOps.hasFuelBay && telemetry.fuelPct < 98 && (
+                      <button
+                        onClick={() => {
+                          haptic(10);
+                          setShowFuelPumpModal(true);
+                        }}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-400/40 text-[9px] font-bold text-emerald-200 cursor-pointer"
+                      >
+                        <Fuel className="w-2.5 h-2.5" />
+                        <span>Diesel Pump ₹{refuelCost}</span>
+                      </button>
+                    )}
+                    {telemetry.terminalOps.hasMaintenanceBay && telemetry.healthPct < 98 && (
+                      <button
+                        onClick={() => {
+                          haptic(10);
+                          onRepairRoadside();
+                        }}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-950/90 hover:bg-amber-900 border border-amber-400/40 text-[9px] font-bold text-amber-200 cursor-pointer"
+                      >
+                        <Wrench className="w-2.5 h-2.5" />
+                        <span>Depot Repair ₹{repairCost}</span>
+                      </button>
+                    )}
+                    {telemetry.terminalOps.hasMaintenanceBay && telemetry.dirtinessPct > 4 && (
+                      <button
+                        onClick={() => {
+                          haptic(10);
+                          onWashRoadside();
+                        }}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950/90 hover:bg-sky-900 border border-sky-400/40 text-[9px] font-bold text-sky-200 cursor-pointer"
+                      >
+                        <Droplets className="w-2.5 h-2.5" />
+                        <span>Depot Wash ₹{Math.round(washCost * 0.75)}</span>
+                      </button>
+                    )}
+                    {telemetry.fatiguePct >= 15 && (
+                      <button
+                        onClick={() => {
+                          haptic(10);
+                          onRestBreak();
+                        }}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 border border-white/15 text-[9px] font-bold text-amber-200 cursor-pointer"
+                      >
+                        <Coffee className="w-2.5 h-2.5" />
+                        <span>Canteen Tea</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Expandable Live Departure Board */}
                 {showDepartureBoard && (
                   <div className="mt-1 pt-1.5 border-t border-[#C8A45B]/25 space-y-1 max-h-32 overflow-y-auto">
@@ -1976,7 +2512,10 @@ export function GameHUD({
                     <Users className="w-2.5 h-2.5" /> Pax
                   </div>
                   <div className="font-mono font-bold tabular-nums">
-                    {telemetry.passengersBoarded}/{telemetry.totalPassengers}
+                    {telemetry.passengersOnboard}/{telemetry.seatCapacity ?? 36}
+                    {(telemetry.standingPassengers ?? 0) > 0 && (
+                      <span className="text-amber-300 ml-0.5">+{telemetry.standingPassengers}St</span>
+                    )}
                   </div>
                 </div>
                 <div className="hidden xl:block">
@@ -2007,7 +2546,11 @@ export function GameHUD({
                 title="Switch Camera Angle [C]"
               >
                 <Camera className="w-4 h-4" />
-                <span className="hidden lg:inline">{activeCamera.name.split(' ')[0]}</span>
+                <span className="hidden lg:inline">
+                  {telemetry.specialCameraView && telemetry.specialCameraView !== 'none'
+                    ? telemetry.specialCameraView.toUpperCase()
+                    : activeCamera.name.split(' ')[0]}
+                </span>
               </button>
 
               <button
@@ -2153,7 +2696,7 @@ export function GameHUD({
                       setActiveMenu('none');
                     }}
                     className={`w-full px-2.5 py-1.5 rounded-xl text-left text-xs cursor-pointer ${
-                      telemetry.cameraMode === cam.id
+                      telemetry.cameraMode === cam.id && (!telemetry.specialCameraView || telemetry.specialCameraView === 'none')
                         ? 'sim-btn-amber font-bold'
                         : 'hover:bg-white/10 text-slate-200'
                     }`}
@@ -2162,6 +2705,41 @@ export function GameHUD({
                     <div className="text-[10px] opacity-75">{cam.hint}</div>
                   </button>
                 ))}
+                {onSetSpecialCameraView && (
+                  <div className="pt-1.5 mt-1.5 border-t border-white/10">
+                    <div className="px-2 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Special Angles
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: 'cabin', label: 'Cabin' },
+                          { id: 'cabin_front', label: 'Front Cab' },
+                          { id: 'cabin_rear', label: 'Rear Cab' },
+                          { id: 'wheel', label: 'Wheel' },
+                          { id: 'reverse', label: 'Reverse' },
+                          { id: 'cinematic', label: 'Cinema' },
+                        ] as const
+                      ).map((sv) => (
+                        <button
+                          key={sv.id}
+                          onClick={() => {
+                            haptic(10);
+                            onSetSpecialCameraView(telemetry.specialCameraView === sv.id ? 'none' : sv.id);
+                            setActiveMenu('none');
+                          }}
+                          className={`px-2 py-1.5 rounded-xl text-center text-[11px] font-bold border cursor-pointer ${
+                            telemetry.specialCameraView === sv.id
+                              ? 'sim-btn-amber border-amber-300'
+                              : 'bg-[#0b0e14]/85 border-white/10 text-slate-200 hover:bg-white/10'
+                          }`}
+                        >
+                          {sv.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2257,6 +2835,7 @@ export function GameHUD({
                   onPointerMove={handleWheelPointerMove}
                   onPointerUp={handleWheelPointerUp}
                   onPointerCancel={handleWheelPointerUp}
+                  onLostPointerCapture={handleWheelPointerUp}
                   className="relative -m-2 sm:-m-3 rounded-full flex items-center justify-center touch-none cursor-grab active:cursor-grabbing select-none"
                   style={{
                     ...wheelHudStyle,
@@ -2348,6 +2927,7 @@ export function GameHUD({
                     updateArrowSteer('left', false);
                   }}
                   onPointerCancel={() => updateArrowSteer('left', false)}
+                  onLostPointerCapture={() => updateArrowSteer('left', false)}
                   className="w-15 h-15 lg:w-20 lg:h-20 rounded-2xl hud-panel border-2 border-white/25 flex items-center justify-center active:bg-emerald-600 touch-none cursor-pointer"
                   aria-label="Steer Left"
                 >
@@ -2369,6 +2949,7 @@ export function GameHUD({
                     updateArrowSteer('right', false);
                   }}
                   onPointerCancel={() => updateArrowSteer('right', false)}
+                  onLostPointerCapture={() => updateArrowSteer('right', false)}
                   className="w-15 h-15 lg:w-20 lg:h-20 rounded-2xl hud-panel border-2 border-white/25 flex items-center justify-center active:bg-emerald-600 touch-none cursor-pointer"
                   aria-label="Steer Right"
                 >
@@ -2476,6 +3057,19 @@ export function GameHUD({
                     <DoorOpen className="w-3.5 h-3.5" />
                     Doors [E]
                   </button>
+                  {telemetry.hasLuggageBays && onToggleLuggage && (
+                    <button
+                      onClick={onToggleLuggage}
+                      className={`min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer ${
+                        telemetry.luggageOpen
+                          ? 'bg-emerald-600 border-emerald-400 text-white'
+                          : 'bg-white/5 border-white/10 text-neutral-300'
+                      }`}
+                    >
+                      <Briefcase className="w-3.5 h-3.5" />
+                      Luggage [ ]
+                    </button>
+                  )}
                   {onToggleParkingLights && (
                     <button
                       onClick={onToggleParkingLights}
@@ -2639,6 +3233,137 @@ export function GameHUD({
                     ))}
                   </div>
                 </div>
+
+                {/* Passenger Cabin Comfort Controls */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/10">
+                  {onToggleWindows && (
+                    <button
+                      onClick={() => {
+                        haptic(8);
+                        onToggleWindows();
+                      }}
+                      className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                        telemetry.cabinComfort?.windowsOpen
+                          ? 'bg-sky-600/35 border-sky-400 text-sky-100'
+                          : 'bg-white/5 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      Windows {telemetry.cabinComfort?.windowsOpen ? 'Open' : 'Closed'}
+                    </button>
+                  )}
+                  {onToggleCurtains && (
+                    <button
+                      onClick={() => {
+                        haptic(8);
+                        onToggleCurtains();
+                      }}
+                      className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                        telemetry.cabinComfort?.curtainsClosed
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/5 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      Curtains {telemetry.cabinComfort?.curtainsClosed ? 'Drawn' : 'Open'}
+                    </button>
+                  )}
+                  {onToggleAc && (
+                    <button
+                      onClick={() => {
+                        haptic(8);
+                        onToggleAc();
+                      }}
+                      className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                        telemetry.cabinComfort?.acOn
+                          ? 'bg-emerald-600/35 border-emerald-400 text-emerald-100'
+                          : 'bg-white/5 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      AC {telemetry.cabinComfort?.acOn ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+                  {onToggleReadingLights && (
+                    <button
+                      onClick={() => {
+                        haptic(8);
+                        onToggleReadingLights();
+                      }}
+                      className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                        telemetry.cabinComfort?.readingLightsOn
+                          ? 'bg-amber-500/30 border-amber-300 text-amber-100'
+                          : 'bg-white/5 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      Reading Lamps {telemetry.cabinComfort?.readingLightsOn ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+                  {onToggleSeatRecliners && (
+                    <button
+                      onClick={() => {
+                        haptic(8);
+                        onToggleSeatRecliners();
+                      }}
+                      className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                        telemetry.cabinComfort?.seatsReclined
+                          ? 'bg-violet-600/35 border-violet-400 text-violet-100'
+                          : 'bg-white/5 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      Seats {telemetry.cabinComfort?.seatsReclined ? 'Reclined' : 'Upright'}
+                    </button>
+                  )}
+                  {telemetry.preTripState && (
+                    <button
+                      onClick={() => setShowPreTripModal(true)}
+                      className="min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border bg-white/8 hover:bg-white/15 border-white/15 text-amber-300 cursor-pointer ml-auto"
+                    >
+                      Pre-Trip ({telemetry.preTripState.scorePct}%)
+                    </button>
+                  )}
+                </div>
+
+                {/* Scheduled AI Route Bus Convoy Intervals */}
+                {telemetry.aiRouteConvoy && telemetry.aiRouteConvoy.length > 0 && (
+                  <div className="pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-slate-300">
+                    <span className="text-[#C8A45B] font-bold">Route Convoy:</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {telemetry.aiRouteConvoy.map((c) => (
+                        <span
+                          key={c.id}
+                          className="px-1.5 py-0.5 rounded bg-white/8 border border-white/12 text-[9px] text-slate-200"
+                        >
+                          {c.serviceCode} · {c.intervalLabel} ({c.distanceMeters}m)
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Luggage Hold Weight & Trim Distribution */}
+                {telemetry.luggageManifest && onRebalanceLuggage && (
+                  <div className="pt-1.5 border-t border-white/10 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-mono text-slate-300 truncate">
+                      Luggage: {telemetry.luggageManifest.totalWeightKg}/{telemetry.luggageManifest.maxCapacityKg}kg
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(['front', 'balanced', 'rear'] as LuggageBalance[]).map((bal) => (
+                        <button
+                          key={bal}
+                          onClick={() => {
+                            haptic(8);
+                            onRebalanceLuggage(bal);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border cursor-pointer ${
+                            telemetry.luggageManifest?.balance === bal
+                              ? 'sim-btn-amber border-amber-300'
+                              : 'bg-white/5 border-white/10 text-slate-300'
+                          }`}
+                        >
+                          {bal}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2796,43 +3521,138 @@ export function GameHUD({
               </div>
             )}
 
-            {/* Compact Active Warning Tell-Tale Strip (synced with 3D instrument cluster) */}
-            {(telemetry.checkEngine ||
+            {/* Breakdown & Roadside Recovery Lockout Panel */}
+            {telemetry.breakdownState?.active && (
+              <div className="hud-panel rounded-xl p-2.5 w-[min(88vw,380px)] border border-red-400/70 bg-red-950/90 space-y-1.5 text-left mb-1">
+                <div className="flex items-center justify-between text-[11px] font-black text-red-200">
+                  <span className="flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 text-amber-300" />
+                    Breakdown: {telemetry.breakdownState.reason}
+                  </span>
+                  {telemetry.breakdownState.recoveryMode !== 'none' && (
+                    <span className="font-mono text-amber-300">
+                      ETA {Math.ceil(telemetry.breakdownState.etaSeconds)}s
+                    </span>
+                  )}
+                </div>
+                {telemetry.breakdownState.recoveryMode === 'none' ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() => onRequestRecovery?.('mechanic')}
+                      className="min-h-[34px] px-2 py-1 rounded-lg sim-btn-amber text-[10px] font-black cursor-pointer"
+                    >
+                      Mobile Mechanic (-₹90 · 5s)
+                    </button>
+                    <button
+                      onClick={() => onRequestRecovery?.('tow')}
+                      className="min-h-[34px] px-2 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[10px] font-black cursor-pointer"
+                    >
+                      Tow Recovery (-₹140 · 8s)
+                    </button>
+                  </div>
+                ) : (
+                  <div className="h-1.5 rounded-full bg-black/50 overflow-hidden">
+                    <div
+                      className="h-full bg-amber-400 transition-all"
+                      style={{
+                        width: `${Math.max(
+                          5,
+                          Math.round(
+                            ((telemetry.breakdownState.totalEtaSeconds - telemetry.breakdownState.etaSeconds) /
+                              Math.max(1, telemetry.breakdownState.totalEtaSeconds)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Ultrasonic Parking Assistant Bar */}
+            {telemetry.parkingAssist?.active && (
+              <div
+                className={`px-3 py-1 rounded-xl border text-[10px] font-mono font-black flex items-center gap-2.5 shadow-lg ${
+                  telemetry.parkingAssist.zone === 'danger'
+                    ? 'bg-red-950/95 border-red-400 text-red-200'
+                    : telemetry.parkingAssist.zone === 'caution'
+                      ? 'bg-amber-950/95 border-amber-400 text-amber-200'
+                      : telemetry.parkingAssist.zone === 'aligned'
+                        ? 'bg-emerald-950/95 border-emerald-400 text-emerald-200'
+                        : 'bg-sky-950/95 border-sky-400 text-sky-200'
+                }`}
+              >
+                <span>PARK {telemetry.parkingAssist.zone.toUpperCase()}</span>
+                <span>Rear {telemetry.parkingAssist.rearDistanceM.toFixed(1)}m</span>
+                <span>Lat {telemetry.parkingAssist.lateralOffsetM.toFixed(1)}m</span>
+                <span>Yaw {Math.round(telemetry.parkingAssist.headingErrorDeg)}°</span>
+              </div>
+            )}
+
+            {/* Dedicated Warning & Semantic Tell-Tale Strip (synced with 3D Ashok Leyland cluster) */}
+            {(telemetry.leftIndicator ||
+              telemetry.rightIndicator ||
+              telemetry.hazardLights ||
+              telemetry.headlightsOn ||
+              telemetry.highBeam ||
+              isLowFuel ||
+              telemetry.checkEngine ||
               telemetry.absActive ||
               telemetry.lowAirPressure ||
-              telemetry.engineOverheat ||
+              isHotTemp ||
               telemetry.parkingBrake ||
               !telemetry.seatbeltOn ||
               telemetry.doorsOpen ||
               (telemetry.engineRunning && telemetry.oilPressureBar < 1.8) ||
               telemetry.batteryVolts < 23.8 ||
-              telemetry.highBeam) && (
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#0b0e14]/92 border border-white/15 text-[9px] font-mono font-black tracking-tight">
+              telemetry.retarderOn) && (
+              <div
+                data-hud-element="dashboard_warnings"
+                className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#07090d]/95 border border-slate-700/80 text-[9px] font-mono font-black tracking-wide shadow-lg"
+              >
+                {(telemetry.leftIndicator || telemetry.hazardLights) && (
+                  <span className="text-emerald-400">◀ L</span>
+                )}
+                {(telemetry.rightIndicator || telemetry.hazardLights) && (
+                  <span className="text-emerald-400">R ▶</span>
+                )}
+                {telemetry.headlightsOn && !telemetry.highBeam && (
+                  <span className="text-emerald-400">HEAD</span>
+                )}
+                {telemetry.highBeam && <span className="text-sky-400">HI</span>}
                 {telemetry.parkingBrake && <span className="text-red-400">(P)</span>}
                 {!telemetry.seatbeltOn && <span className="text-red-400">BELT</span>}
+                {isLowFuel && <span className="text-yellow-300">FUEL</span>}
                 {telemetry.absActive && <span className="text-amber-300">ABS</span>}
                 {telemetry.checkEngine && <span className="text-amber-400">CHK</span>}
                 {telemetry.lowAirPressure && <span className="text-red-400">AIR</span>}
-                {telemetry.engineRunning && telemetry.oilPressureBar < 1.8 && <span className="text-red-400">OIL</span>}
+                {telemetry.engineRunning && telemetry.oilPressureBar < 1.8 && (
+                  <span className="text-red-400">OIL</span>
+                )}
                 {telemetry.batteryVolts < 23.8 && <span className="text-amber-300">BAT</span>}
-                {telemetry.engineOverheat && <span className="text-red-400">TEMP</span>}
-                {telemetry.highBeam && <span className="text-sky-400">HI</span>}
+                {isHotTemp && <span className="text-red-400">TEMP</span>}
                 {telemetry.doorsOpen && <span className="text-amber-300">DOOR</span>}
+                {telemetry.retarderOn && (
+                  <span className={telemetry.retarderActive ? 'text-sky-300' : 'text-slate-200'}>
+                    RET
+                  </span>
+                )}
               </div>
             )}
 
             {showMinimalCockpitHud ? (
-              /* Full Cockpit Mode: slim unobtrusive control bar leaving 3D Ashok Leyland analog gauges & mirrors clear */
-              <div className="hud-panel rounded-xl px-2.5 py-1 flex items-center gap-2 text-[10px] lg:text-[11px] border-[#C8A45B]/25">
+              /* Full Cockpit Mode: dark charcoal high-contrast slim bar leaving unobstructed 3D dashboard clear */
+              <div className="rounded-xl px-2.5 py-1 flex items-center gap-2 text-[10px] lg:text-[11px] bg-[#080a0f]/95 border border-slate-700/85 shadow-xl">
                 <div
                   data-hud-element="gear_indicator"
                   style={getHudStyle('gear_indicator', 'bottom center')}
                   className={`px-2 py-0.5 rounded-md font-mono font-black text-xs border ${
                     telemetry.gear === 'R'
-                      ? 'bg-red-500/20 border-red-400 text-red-300'
+                      ? 'bg-red-950/90 border-red-400 text-red-300'
                       : telemetry.gear === 'P'
-                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                        : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                        ? 'bg-amber-950/90 border-amber-400 text-amber-300'
+                        : 'bg-slate-800/95 border-slate-500 text-white'
                   }`}
                 >
                   {telemetry.gear}
@@ -2840,19 +3660,41 @@ export function GameHUD({
                 <span
                   data-hud-element="speed"
                   style={getHudStyle('speed', 'bottom center')}
-                  className="font-mono font-bold text-[#F5F3ED] tabular-nums"
+                  className="font-mono font-black text-white tabular-nums"
                 >
-                  {displaySpeed} <span className="text-slate-400 text-[9px]">{speedUnitLabel}</span>
+                  {displaySpeed} <span className="text-slate-300 text-[9px] font-bold">{speedUnitLabel}</span>
                 </span>
-                <span
+                <span className="hidden sm:inline font-mono font-bold text-slate-200 tabular-nums text-[9px]">
+                  {Math.round(liveRpm)} <span className="text-slate-400">RPM</span>
+                </span>
+                <div
                   data-hud-element="fuel"
                   style={getHudStyle('fuel', 'bottom center')}
-                  className={`font-mono font-bold tabular-nums px-1.5 py-0.5 rounded bg-white/5 border border-white/10 ${
-                    telemetry.fuelPct <= 20 ? 'text-red-400' : 'text-emerald-400'
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#111520] border ${
+                    isLowFuel ? 'border-yellow-400/80 text-yellow-300' : 'border-slate-700 text-white'
                   }`}
                 >
-                  {telemetry.fuelPct}%
-                </span>
+                  <span className="text-[8px] font-bold text-slate-300">F</span>
+                  <div className="w-8 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 ${isLowFuel ? 'bg-yellow-400' : 'bg-white'}`}
+                      style={{ width: `${fuelGaugePct}%` }}
+                    />
+                  </div>
+                  <span className="font-mono font-bold tabular-nums text-[9px]">{telemetry.fuelPct}%</span>
+                </div>
+                <div
+                  className={`hidden md:flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#111520] border ${
+                    isHotTemp
+                      ? 'border-red-500 text-red-400'
+                      : isWarmTemp
+                        ? 'border-amber-400/70 text-amber-300'
+                        : 'border-slate-700 text-white'
+                  }`}
+                >
+                  <span className="text-[8px] font-bold text-slate-300">T</span>
+                  <span className="font-mono font-bold tabular-nums text-[9px]">{telemetry.engineTempC}°C</span>
+                </div>
                 <button
                   onClick={() => {
                     haptic(10);
@@ -2860,8 +3702,8 @@ export function GameHUD({
                   }}
                   className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                     telemetry.doorsOpen
-                      ? 'bg-emerald-600 border-emerald-400 text-white'
-                      : 'bg-white/5 border-white/10 text-slate-200'
+                      ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                      : 'bg-slate-800/90 border-slate-600 text-white hover:bg-slate-700'
                   }`}
                 >
                   {telemetry.doorsOpen ? 'Doors Open' : 'Doors [E]'}
@@ -2872,8 +3714,8 @@ export function GameHUD({
                       haptic(8);
                       onToggleCockpitHudMode();
                     }}
-                    className="min-h-[30px] px-2 py-0.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-amber-300 cursor-pointer"
-                    title="Show twin analog assistance gauges"
+                    className="min-h-[30px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-500 text-[10px] font-bold text-white cursor-pointer"
+                    title="Show full analog instrument cluster"
                   >
                     Dials
                   </button>
@@ -2886,7 +3728,7 @@ export function GameHUD({
                   className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0 ${
                     showMobileDrawer
                       ? 'sim-btn-amber border-amber-300'
-                      : 'bg-white/10 border-white/15 text-slate-200'
+                      : 'bg-slate-800/90 border-slate-600 text-white'
                   }`}
                 >
                   <span>Cab</span>
@@ -2894,113 +3736,234 @@ export function GameHUD({
                 </button>
               </div>
             ) : (
-              /* Driving Assistance Mode: Ashok Leyland Traditional Twin Analog Speedo/RPM + Dual Air Gauge Pod */
-              <div className="hud-panel rounded-xl lg:rounded-2xl px-2 lg:px-3 py-1 lg:py-1.5 flex items-center gap-1.5 sm:gap-2.5">
-                {/* Analog RPM Dial (0-30 x100) */}
-                <div className="relative w-11 h-11 short:w-10 short:h-10 lg:w-14 lg:h-14 shrink-0" title={`RPM: ${telemetry.rpm}`}>
-                  <svg viewBox="0 0 64 64" className="w-full h-full">
-                    <circle cx="32" cy="32" r="29" fill="#090d14" stroke="#334155" strokeWidth="2.5" />
-                    {/* Green Economy Arc (700-1700 RPM) */}
-                    <path
-                      d="M 14 20 A 22 22 0 0 1 42 12"
-                      fill="none"
-                      stroke="#16a34a"
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                    />
-                    {/* Redline Arc (>2400 RPM) */}
-                    <path
-                      d="M 52 24 A 22 22 0 0 1 48 48"
-                      fill="none"
-                      stroke="#dc2626"
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                    />
-                    <g transform={`rotate(${rpmNeedleAngleDeg} 32 32)`}>
-                      <line x1="32" y1="35" x2="32" y2="10" stroke="#f97316" strokeWidth="2.4" strokeLinecap="round" />
+              /* High-Contrast Ashok Leyland Commercial Instrument Cluster (Dark Charcoal + White Scales + Red Needles) */
+              <div
+                data-hud-element="instrument_cluster"
+                className="rounded-xl lg:rounded-2xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 lg:py-2 flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 bg-[#080a0f]/96 border border-slate-600/85 shadow-2xl"
+              >
+                {/* Left Instrument: RPM Tachometer (0–30 x100 RPM, crisp white scale + redline) */}
+                <div
+                  className="relative w-[56px] h-[56px] short:w-[48px] short:h-[48px] sm:w-[64px] sm:h-[64px] lg:w-[78px] lg:h-[78px] shrink-0"
+                  title={`Engine RPM: ${Math.round(liveRpm)}`}
+                >
+                  <svg viewBox="0 0 100 100" className="w-full h-full block">
+                    <circle cx="50" cy="50" r="48" fill="#05070b" stroke="#64748b" strokeWidth="2.4" />
+                    <circle cx="50" cy="50" r="44.8" fill="none" stroke="#1e293b" strokeWidth="1" />
+                    <path d={HUD_RPM_SCALE_ARC} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.4" />
+                    <path d={HUD_RPM_REDLINE_ARC} fill="none" stroke="#ef4444" strokeWidth="3.8" strokeLinecap="butt" />
+                    {HUD_RPM_TICKS.map((t) => (
+                      <g key={t.key}>
+                        <line
+                          x1={t.x1}
+                          y1={t.y1}
+                          x2={t.x2}
+                          y2={t.y2}
+                          stroke={t.redZone ? '#f87171' : '#ffffff'}
+                          strokeWidth={t.major ? '1.8' : '1.05'}
+                          strokeLinecap="round"
+                        />
+                        {t.label && (
+                          <text
+                            x={t.lx}
+                            y={t.ly + 2.6}
+                            textAnchor="middle"
+                            fill={t.redZone ? '#fca5a5' : '#ffffff'}
+                            fontSize="7.4"
+                            fontWeight="800"
+                            fontFamily="monospace"
+                          >
+                            {t.label}
+                          </text>
+                        )}
+                      </g>
+                    ))}
+                    <g
+                      style={{
+                        transform: `rotate(${rpmNeedleAngleDeg}deg)`,
+                        transformOrigin: '50px 50px',
+                        transition: 'transform 85ms linear',
+                      }}
+                    >
+                      <line x1="50" y1="56" x2="50" y2="14" stroke="#ef4444" strokeWidth="2.8" strokeLinecap="round" />
                     </g>
-                    <circle cx="32" cy="32" r="3.5" fill="#e2e8f0" />
-                    <text x="32" y="51" textAnchor="middle" fill="#94a3b8" fontSize="6.5" fontWeight="bold">
-                      RPM
+                    <circle cx="50" cy="50" r="5" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.6" />
+                    <text
+                      x="50"
+                      y="73"
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize="10.5"
+                      fontWeight="900"
+                      fontFamily="monospace"
+                    >
+                      {Math.round(liveRpm)}
+                    </text>
+                    <text x="50" y="83" textAnchor="middle" fill="#cbd5e1" fontSize="6.4" fontWeight="800">
+                      RPM x100
                     </text>
                   </svg>
                 </div>
 
-                {/* Analog Speedometer Dial (0-120) */}
+                {/* Main Central Instrument: Large Speedometer (0–120 KM/H or 0–80 MPH) */}
                 <div
                   data-hud-element="speed"
                   style={getHudStyle('speed', 'bottom center')}
-                  className="relative w-13 h-13 short:w-11 short:h-11 lg:w-16 lg:h-16 shrink-0"
+                  className="relative w-[68px] h-[68px] short:w-[58px] short:h-[58px] sm:w-[78px] sm:h-[78px] lg:w-[94px] lg:h-[94px] shrink-0"
+                  title={`Speed: ${displaySpeed} ${speedUnitLabel}`}
                 >
-                  <svg viewBox="0 0 72 72" className="w-full h-full">
-                    <circle cx="36" cy="36" r="33" fill="#090d14" stroke="#475569" strokeWidth="2.5" />
-                    <circle cx="36" cy="36" r="27" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1.5" strokeDasharray="3 5" />
-                    <g transform={`rotate(${speedNeedleAngleDeg} 36 36)`}>
-                      <line x1="36" y1="39" x2="36" y2="11" stroke="#f97316" strokeWidth="2.6" strokeLinecap="round" />
+                  <svg viewBox="0 0 112 112" className="w-full h-full block">
+                    <circle cx="56" cy="56" r="54" fill="#05070b" stroke="#94a3b8" strokeWidth="2.8" />
+                    <circle cx="56" cy="56" r="50.5" fill="none" stroke="#1e293b" strokeWidth="1.1" />
+                    <path d={HUD_SPEEDO_SCALE_ARC} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
+                    <path d={HUD_SPEEDO_RED_ARC} fill="none" stroke="#ef4444" strokeWidth="3.6" strokeLinecap="butt" />
+                    {speedoDialTicks.map((t) => (
+                      <g key={t.key}>
+                        <line
+                          x1={t.x1}
+                          y1={t.y1}
+                          x2={t.x2}
+                          y2={t.y2}
+                          stroke={t.redZone ? '#f87171' : '#ffffff'}
+                          strokeWidth={t.major ? '2.0' : '1.15'}
+                          strokeLinecap="round"
+                        />
+                        {t.label && (
+                          <text
+                            x={t.lx}
+                            y={t.ly + 2.8}
+                            textAnchor="middle"
+                            fill={t.redZone ? '#fca5a5' : '#ffffff'}
+                            fontSize="8.2"
+                            fontWeight="800"
+                            fontFamily="monospace"
+                          >
+                            {t.label}
+                          </text>
+                        )}
+                      </g>
+                    ))}
+                    <g
+                      style={{
+                        transform: `rotate(${speedNeedleAngleDeg}deg)`,
+                        transformOrigin: '56px 56px',
+                        transition: 'transform 85ms linear',
+                      }}
+                    >
+                      <line x1="56" y1="63" x2="56" y2="14" stroke="#ff3b1f" strokeWidth="3.1" strokeLinecap="round" />
                     </g>
-                    <circle cx="36" cy="36" r="4" fill="#cbd5e1" />
-                    <text x="36" y="53" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="900" fontFamily="monospace">
+                    <circle cx="56" cy="56" r="5.6" fill="#1e293b" stroke="#e2e8f0" strokeWidth="1.8" />
+                    <text
+                      x="56"
+                      y="82"
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize="16"
+                      fontWeight="900"
+                      fontFamily="monospace"
+                    >
                       {displaySpeed}
                     </text>
-                    <text x="36" y="61" textAnchor="middle" fill="#94a3b8" fontSize="5.8" fontWeight="bold">
+                    <text x="56" y="92" textAnchor="middle" fill="#cbd5e1" fontSize="6.8" fontWeight="800">
                       {speedUnitLabel}
                     </text>
                   </svg>
                 </div>
 
-                <div
-                  data-hud-element="gear_indicator"
-                  style={getHudStyle('gear_indicator', 'bottom center')}
-                  className={`px-2 py-0.5 lg:px-2.5 lg:py-1 rounded-lg font-mono font-black text-xs lg:text-sm border ${
-                    telemetry.gear === 'R'
-                      ? 'bg-red-500/20 border-red-400 text-red-300'
-                      : telemetry.gear === 'P'
-                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                        : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                  }`}
-                >
-                  {telemetry.gear}
+                {/* Gear Indicator Badge (Crisp White normal, Amber Park, Red Reverse) */}
+                <div className="flex flex-col items-center gap-0.5 shrink-0">
+                  <span className="text-[8px] font-bold tracking-wider text-slate-400 uppercase leading-none">
+                    GEAR
+                  </span>
+                  <div
+                    data-hud-element="gear_indicator"
+                    style={getHudStyle('gear_indicator', 'bottom center')}
+                    className={`min-w-[28px] lg:min-w-[34px] text-center px-2 py-1 rounded-lg font-mono font-black text-xs lg:text-base border ${
+                      telemetry.gear === 'R'
+                        ? 'bg-red-950/90 border-red-400 text-red-300'
+                        : telemetry.gear === 'P'
+                          ? 'bg-amber-950/90 border-amber-400 text-amber-300'
+                          : 'bg-slate-800/95 border-slate-400/80 text-white'
+                    }`}
+                  >
+                    {telemetry.gear}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-2 gap-y-0.5 lg:gap-2.5 text-[9px] lg:text-[10px]">
-                  <div>
-                    <div className="text-neutral-400 leading-none">Air P/S</div>
-                    <div
-                      className={`font-mono tabular-nums leading-tight ${
-                        telemetry.lowAirPressure ? 'text-red-400 font-bold' : 'text-sky-300'
-                      }`}
-                    >
-                      {airPrimaryPsi}/{airSecondaryPsi}
+                {/* Separate Dedicated Fuel & Engine Temperature Gauges + Air/Batt */}
+                <div className="flex flex-col gap-1.5 min-w-[96px] sm:min-w-[118px] lg:min-w-[144px]">
+                  {/* Dedicated Fuel Gauge (White normal, Yellow warning <= 20%) */}
+                  <div
+                    data-hud-element="fuel"
+                    style={getHudStyle('fuel', 'bottom center')}
+                    className="flex flex-col gap-0.5"
+                  >
+                    <div className="flex items-center justify-between text-[9px] lg:text-[10px] leading-none">
+                      <span className="font-bold tracking-wide text-slate-300">FUEL</span>
+                      <span
+                        className={`font-mono font-black tabular-nums ${
+                          isLowFuel ? 'text-yellow-300' : 'text-white'
+                        }`}
+                      >
+                        {telemetry.fuelPct}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[8px] font-mono font-bold ${isLowFuel ? 'text-yellow-300' : 'text-slate-400'}`}>
+                        E
+                      </span>
+                      <div className="relative flex-1 h-2 rounded-full bg-[#121722] border border-slate-700 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-150 ${isLowFuel ? 'bg-yellow-400' : 'bg-white'}`}
+                          style={{ width: `${fuelGaugePct}%` }}
+                        />
+                        <div className="absolute inset-y-0 left-1/2 w-px bg-slate-500/70" />
+                      </div>
+                      <span className="text-[8px] font-mono font-bold text-slate-300">F</span>
                     </div>
                   </div>
-                  <div data-hud-element="fuel" style={getHudStyle('fuel', 'bottom center')}>
-                    <div className="text-neutral-400 leading-none">Fuel</div>
-                    <div className={`font-mono tabular-nums leading-tight ${telemetry.fuelPct <= 20 ? 'text-red-400' : 'text-emerald-400'}`}>
-                      {telemetry.fuelPct}%
+
+                  {/* Dedicated Engine Temperature Gauge (White normal, Red overheat warning) */}
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-[9px] lg:text-[10px] leading-none">
+                      <span className="font-bold tracking-wide text-slate-300">TEMP</span>
+                      <span
+                        className={`font-mono font-black tabular-nums ${
+                          isHotTemp ? 'text-red-400' : isWarmTemp ? 'text-amber-300' : 'text-white'
+                        }`}
+                      >
+                        {telemetry.engineTempC}°C
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[8px] font-mono font-bold text-slate-400">C</span>
+                      <div className="relative flex-1 h-2 rounded-full bg-[#121722] border border-slate-700 overflow-hidden">
+                        <div className="absolute inset-y-0 right-0 w-[22%] bg-red-500/25" />
+                        <div
+                          className={`h-full transition-all duration-150 ${
+                            isHotTemp ? 'bg-red-500' : isWarmTemp ? 'bg-amber-400' : 'bg-white'
+                          }`}
+                          style={{ width: `${tempGaugePct}%` }}
+                        />
+                        <div className="absolute inset-y-0 left-1/2 w-px bg-slate-500/70" />
+                      </div>
+                      <span className={`text-[8px] font-mono font-bold ${isHotTemp ? 'text-red-400' : 'text-red-300/80'}`}>
+                        H
+                      </span>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-neutral-400 leading-none">Temp</div>
-                    <div
-                      className={`font-mono tabular-nums leading-tight ${
-                        telemetry.engineOverheat ? 'text-red-400 font-bold' : 'text-amber-300'
-                      }`}
-                    >
-                      {telemetry.engineTempC}°
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-neutral-400 leading-none">Batt</div>
-                    <div
-                      className={`font-mono tabular-nums leading-tight ${
-                        telemetry.batteryVolts < 23.2 ? 'text-amber-300 font-bold' : 'text-emerald-300'
-                      }`}
-                    >
+
+                  {/* Compact Air Pressure & Battery Status Row */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-800 text-[8.5px] lg:text-[9.5px] font-mono leading-none">
+                    <span className={telemetry.lowAirPressure ? 'text-red-400 font-black' : 'text-slate-200 font-bold'}>
+                      AIR {airPrimaryPsi}/{airSecondaryPsi}
+                    </span>
+                    <span className={telemetry.batteryVolts < 23.2 ? 'text-amber-300 font-black' : 'text-slate-200 font-bold'}>
                       {telemetry.batteryVolts.toFixed(1)}V
-                    </div>
+                    </span>
                   </div>
                 </div>
 
+                {/* Cab / Interior Controls Button */}
                 <button
                   onClick={() => {
                     haptic(8);
@@ -3009,7 +3972,7 @@ export function GameHUD({
                   className={`min-h-[34px] lg:min-h-[38px] px-2 lg:px-2.5 py-1 rounded-xl border text-[10px] lg:text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0 ${
                     showMobileDrawer
                       ? 'sim-btn-amber border-amber-300'
-                      : 'bg-white/10 border-white/15 text-slate-200'
+                      : 'bg-slate-800/90 border-slate-600 text-white hover:bg-slate-700'
                   }`}
                 >
                   <span>Cab</span>
@@ -3045,12 +4008,32 @@ export function GameHUD({
                 (P)
               </button>
 
+              {onToggleRetarder && (
+                <button
+                  onClick={() => {
+                    haptic(12);
+                    onToggleRetarder();
+                  }}
+                  className={`min-w-[36px] min-h-[36px] lg:min-w-[44px] lg:min-h-[42px] px-2 rounded-xl text-[11px] lg:text-xs font-black border cursor-pointer ${
+                    telemetry.retarderActive
+                      ? 'bg-cyan-500 border-cyan-200 text-slate-950'
+                      : telemetry.retarderOn
+                        ? 'bg-sky-600/80 border-sky-300 text-white'
+                        : 'hud-panel text-neutral-200 border-[#C8A45B]/25'
+                  }`}
+                  title="Exhaust Retarder [;]"
+                >
+                  RET
+                </button>
+              )}
+
               <button
                 data-hud-element="horn"
                 style={getHudStyle('horn', 'bottom right')}
                 onPointerDown={handleHornDown}
                 onPointerUp={handleHornUp}
                 onPointerCancel={handleHornUp}
+                onLostPointerCapture={handleHornUp}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   toggleMenu('horn');
@@ -3132,6 +4115,10 @@ export function GameHUD({
                     setPedalPressed((p) => ({ ...p, clutch: false }));
                     updateTouchField({ clutch: false });
                   }}
+                  onLostPointerCapture={() => {
+                    setPedalPressed((p) => ({ ...p, clutch: false }));
+                    updateTouchField({ clutch: false });
+                  }}
                   className={`w-10 lg:w-12 h-16 short:h-15 lg:h-24 rounded-xl lg:rounded-2xl border-2 font-black text-[9px] lg:text-[10px] tracking-wider flex flex-col items-center justify-end pb-1.5 lg:pb-2 touch-none cursor-pointer ${
                     pedalPressed.clutch
                       ? 'bg-sky-600 border-sky-200 text-white'
@@ -3162,6 +4149,10 @@ export function GameHUD({
                   setPedalPressed((p) => ({ ...p, brake: false }));
                   updateTouchField({ brake: 0 });
                 }}
+                onLostPointerCapture={() => {
+                  setPedalPressed((p) => ({ ...p, brake: false }));
+                  updateTouchField({ brake: 0 });
+                }}
                 className={`w-12 lg:w-16 h-16 short:h-15 lg:h-24 rounded-xl lg:rounded-2xl border-2 font-black text-[10px] lg:text-xs tracking-wider flex flex-col items-center justify-end pb-1.5 lg:pb-2.5 touch-none cursor-pointer shadow-xl transition-transform ${
                   pedalPressed.brake
                     ? 'bg-red-600 border-red-200 text-white scale-95'
@@ -3188,6 +4179,10 @@ export function GameHUD({
                   updateTouchField({ throttle: 0 });
                 }}
                 onPointerCancel={() => {
+                  setPedalPressed((p) => ({ ...p, gas: false }));
+                  updateTouchField({ throttle: 0 });
+                }}
+                onLostPointerCapture={() => {
                   setPedalPressed((p) => ({ ...p, gas: false }));
                   updateTouchField({ throttle: 0 });
                 }}
@@ -3269,6 +4264,45 @@ export function GameHUD({
               </div>
             )}
 
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
+                <div className="text-[9px] uppercase text-slate-400">Seated Pax</div>
+                <div className="font-mono font-bold text-emerald-300 mt-0.5 tabular-nums">
+                  {telemetry.seatedPassengers ?? telemetry.passengersOnboard}/{telemetry.seatCapacity ?? 36}
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
+                <div className="text-[9px] uppercase text-slate-400">Standing Pax</div>
+                <div className="font-mono font-bold text-amber-300 mt-0.5 tabular-nums">
+                  {telemetry.standingPassengers ?? 0}
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
+                <div className="text-[9px] uppercase text-slate-400">Ambient Temp</div>
+                <div className="font-mono font-bold text-sky-300 mt-0.5 tabular-nums">
+                  {telemetry.ambientTempC ?? 31}°C
+                </div>
+              </div>
+            </div>
+
+            {telemetry.passengerDestinations && telemetry.passengerDestinations.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                <div className="text-[9px] uppercase font-bold text-slate-400 mb-1.5">
+                  Onboard Destination Manifest
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {telemetry.passengerDestinations.map((entry) => (
+                    <span
+                      key={entry.stopName}
+                      className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[10px] text-emerald-200 font-mono"
+                    >
+                      {entry.stopName}: {entry.count} pax
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between pt-1 text-[11px] text-slate-400">
               <span>
                 Active Terminal: <strong className="text-slate-200">{telemetry.terminalOps.terminalNameEn}</strong>
@@ -3279,6 +4313,295 @@ export function GameHUD({
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7-Point Pre-Trip Vehicle Inspection Modal */}
+      {showPreTripModal &&
+        telemetry.preTripState &&
+        telemetry.preTripState.status === 'pending' &&
+        Math.abs(telemetry.speedKmh) < 3 && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 pointer-events-auto">
+            <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#101114] border border-[#C8A45B]/55 p-4 shadow-2xl space-y-3 text-left">
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#C8A45B]">
+                    Pre-Trip Walkaround · {telemetry.vehicleDocuments?.registrationNo || 'TN 38 N 1402'}
+                  </div>
+                  <h2 className="text-sm sm:text-base font-black text-white">
+                    7-Point Ashok Leyland BS6 Safety Inspection
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setShowPreTripModal(false)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 cursor-pointer"
+                  aria-label="Minimize Pre-Trip Check"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {telemetry.preTripState.items.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      haptic(8);
+                      onTogglePreTripItem?.(item.id);
+                    }}
+                    className={`p-2 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      item.checked
+                        ? 'bg-emerald-950/60 border-emerald-400/60'
+                        : 'bg-black/45 border-white/10 hover:border-[#C8A45B]/45'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">{item.label}</div>
+                      <div className="text-[10px] text-slate-400 truncate">{item.detail}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                          item.status === 'critical'
+                            ? 'bg-red-500/20 text-red-300'
+                            : item.status === 'warn'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        {item.reading}
+                      </span>
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                          item.checked
+                            ? 'bg-emerald-500 border-emerald-300 text-neutral-950'
+                            : 'bg-white/5 border-white/20 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="text-[11px] font-mono text-slate-300">
+                  Season: {SEASON_PROFILES[telemetry.season ?? 'summer'].name} ·{' '}
+                  {FESTIVAL_PROFILES[telemetry.festival ?? 'none'].name}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      onSkipPreTrip?.();
+                      setShowPreTripModal(false);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-slate-300 cursor-pointer"
+                  >
+                    Skip Check
+                  </button>
+                  <button
+                    onClick={() => {
+                      haptic(14);
+                      onCompletePreTrip?.();
+                      setShowPreTripModal(false);
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl sim-btn-amber text-xs font-black cursor-pointer"
+                  >
+                    Inspect All &amp; Sign Off
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Realistic Transport Control Room Dispatch Console */}
+      {showControlRoomModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 pointer-events-auto">
+          <div className="w-full max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#101114] border border-[#C8A45B]/55 p-4 shadow-2xl space-y-3 text-left">
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#C8A45B]/15 border border-[#C8A45B]/45 flex items-center justify-center shrink-0">
+                  <PhoneCall className="w-4 h-4 text-[#C8A45B]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#C8A45B]">
+                    TNSTC / SETC State Transport Command VHF
+                  </div>
+                  <h2 className="text-sm sm:text-base font-black text-white truncate">
+                    Realistic Transport Control Room
+                  </h2>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowControlRoomModal(false)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 cursor-pointer"
+                aria-label="Close Dispatch Console"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {telemetry.controlRoomCall && !telemetry.controlRoomCall.resolved ? (
+              <div className="p-3 rounded-xl bg-amber-950/45 border border-amber-400/60 space-y-2">
+                <div className="flex items-center justify-between text-[10px] font-mono text-amber-300">
+                  <span>
+                    INCOMING · {telemetry.controlRoomCall.caller} ({telemetry.controlRoomCall.channel})
+                  </span>
+                  <span className="text-red-300 font-black">
+                    {Math.ceil(telemetry.controlRoomCall.urgencySec)}s
+                  </span>
+                </div>
+                <div className="text-xs font-black text-white">{telemetry.controlRoomCall.title}</div>
+                <div className="text-[11px] text-slate-200">{telemetry.controlRoomCall.messageEn}</div>
+                <div className="text-[11px] text-amber-200">{telemetry.controlRoomCall.messageTa}</div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {telemetry.controlRoomCall.choices.map((ch) => (
+                    <button
+                      key={ch.id}
+                      onClick={() => {
+                        haptic(12);
+                        onRespondControlRoom?.(ch.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer ${
+                        ch.style === 'primary'
+                          ? 'sim-btn-amber'
+                          : ch.style === 'warning'
+                            ? 'bg-red-600 hover:bg-red-500 text-white'
+                            : 'bg-white/10 hover:bg-white/20 border border-white/15 text-white'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-xl bg-black/45 border border-white/10 text-[11px] text-slate-400">
+                Dispatch channel clear. Use outbound VHF actions below to coordinate road repairs, recovery, medical corridors, or schedule grace.
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                Outbound Driver Radio Actions
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'report_road_damage', label: 'Report Pothole / Damage (+₹35)' },
+                    { id: 'request_mechanic', label: 'Dispatch Mobile Mechanic' },
+                    { id: 'request_tow', label: 'Request Heavy Tow Truck' },
+                    { id: 'request_hospital_corridor', label: 'Hospital Green Corridor' },
+                    { id: 'notify_delay', label: 'Log Crossing/Traffic Delay (+40s)' },
+                  ] as Array<{ id: DriverOutboundActionId; label: string }>
+                ).map((act) => (
+                  <button
+                    key={act.id}
+                    onClick={() => {
+                      haptic(10);
+                      onCallControlRoom?.(act.id);
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/16 border border-white/15 text-[11px] font-bold text-[#F5F3ED] flex items-center gap-1.5 cursor-pointer text-left"
+                  >
+                    <Send className="w-3 h-3 text-[#C8A45B] shrink-0" />
+                    <span className="truncate">{act.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                Dispatch Transmission Log
+              </div>
+              <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                {(telemetry.controlRoomLogs || []).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/10 text-[11px] flex items-start gap-2"
+                  >
+                    <span
+                      className={`font-mono font-black shrink-0 ${
+                        entry.sender === 'CONTROL' ? 'text-[#C8A45B]' : 'text-emerald-400'
+                      }`}
+                    >
+                      [{entry.timeLabel}] {entry.sender}:
+                    </span>
+                    <span className="text-slate-200">{entry.text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IOCL Highway Diesel Refuelling & Payment Modal */}
+      {showFuelPumpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 pointer-events-auto">
+          <div className="w-full max-w-md rounded-2xl bg-[#101114] border border-amber-400/55 p-4 shadow-2xl space-y-3 text-left">
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2">
+                <Fuel className="w-4 h-4 text-amber-400" />
+                <div>
+                  <div className="text-[10px] font-mono uppercase text-amber-300">
+                    IndianOil Highway Bunk · ₹94 / Litre
+                  </div>
+                  <h3 className="text-sm font-black text-white">Diesel Pump &amp; Payment</h3>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowFuelPumpModal(false)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 cursor-pointer"
+                aria-label="Close Diesel Pump"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-black/45 border border-white/10 space-y-1">
+              <div className="flex justify-between text-xs font-mono">
+                <span className="text-slate-400">Current Tank Level</span>
+                <span className="font-black text-emerald-400">{telemetry.fuelPct}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500"
+                  style={{ width: `${Math.max(0, Math.min(100, telemetry.fuelPct))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { mode: '500', label: '₹500 (~5L)' },
+                  { mode: '1500', label: '₹1,500 (~16L)' },
+                  { mode: '25pct', label: '+25% Tank' },
+                  { mode: '50pct', label: '+50% Tank' },
+                  { mode: 'full', label: `Full Tank (~₹${refuelCost})` },
+                ] as Array<{ mode: '500' | '1500' | '25pct' | '50pct' | 'full'; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.mode}
+                  onClick={() => {
+                    haptic(12);
+                    onRefuelOption?.(opt.mode);
+                    setShowFuelPumpModal(false);
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${
+                    opt.mode === 'full'
+                      ? 'col-span-2 sim-btn-amber'
+                      : 'bg-white/10 hover:bg-white/20 border border-white/15 text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>

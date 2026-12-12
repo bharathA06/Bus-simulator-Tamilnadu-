@@ -2,6 +2,24 @@ import { BusCategory, RoadSurfaceType, WeatherId } from '../game/constants';
 
 export type AudioQualityMode = 'standard' | 'enhanced';
 
+export function formatBilingualAnnouncement(
+  stopNameEn: string,
+  stopNameTa?: string,
+  isDeparture: boolean = false,
+  language: 'en' | 'ta_en' = 'ta_en'
+): string {
+  const cleanEn = stopNameEn.trim();
+  const cleanTa = stopNameTa?.trim();
+  if (language === 'ta_en' && cleanTa) {
+    return isDeparture
+      ? `புறப்படுகிறது: ${cleanTa}. Departing for ${cleanEn}. Please fasten your seatbelts.`
+      : `அடுத்த நிறுத்தம்: ${cleanTa}. Next terminal stop: ${cleanEn}.`;
+  }
+  return isDeparture
+    ? `Departing for ${cleanEn}. Please fasten your seatbelts.`
+    : `Next terminal stop: ${cleanEn}.`;
+}
+
 interface EngineAcousticProfile {
   baseFreqHz: number;
   freqRangeHz: number;
@@ -12,6 +30,14 @@ interface EngineAcousticProfile {
 }
 
 const ENGINE_PROFILES: Record<BusCategory, EngineAcousticProfile> = {
+  mini_bus: {
+    baseFreqHz: 42,
+    freqRangeHz: 84,
+    filterBaseHz: 270,
+    filterRangeHz: 780,
+    turboFactor: 0.45,
+    oscType: 'sawtooth',
+  },
   city_town: {
     baseFreqHz: 34,
     freqRangeHz: 62,
@@ -19,6 +45,14 @@ const ENGINE_PROFILES: Record<BusCategory, EngineAcousticProfile> = {
     filterRangeHz: 560,
     turboFactor: 0.72,
     oscType: 'sawtooth',
+  },
+  low_floor_city: {
+    baseFreqHz: 30,
+    freqRangeHz: 54,
+    filterBaseHz: 185,
+    filterRangeHz: 480,
+    turboFactor: 0.95,
+    oscType: 'triangle',
   },
   gov_ordinary: {
     baseFreqHz: 36,
@@ -76,6 +110,8 @@ class BusAudioEngine {
   private isMuted: boolean = false;
   private isStandbyPaused: boolean = false;
   private soundQuality: AudioQualityMode = 'enhanced';
+  private language: 'en' | 'ta_en' = 'ta_en';
+  private inTerminalZone: boolean = false;
 
   // Multi-harmonic 6-cyl turbo diesel engine nodes
   private engineGain: GainNode | null = null;
@@ -106,6 +142,15 @@ class BusAudioEngine {
   private surfaceGain: GainNode | null = null;
   private surfaceFilter: BiquadFilterNode | null = null;
   private surfaceSource: AudioBufferSourceNode | null = null;
+  private retarderOsc: OscillatorNode | null = null;
+  private retarderFilter: BiquadFilterNode | null = null;
+  private retarderGain: GainNode | null = null;
+  private acSource: AudioBufferSourceNode | null = null;
+  private acGain: GainNode | null = null;
+  private cabinAcActive: boolean = false;
+  private cabinPaxSource: AudioBufferSourceNode | null = null;
+  private cabinPaxFilter: BiquadFilterNode | null = null;
+  private cabinPaxGain: GainNode | null = null;
   private currentWeather: WeatherId = 'sunny';
   private isInteriorCam: boolean = true;
 
@@ -202,6 +247,15 @@ class BusAudioEngine {
     if (this.surfaceGain && this.ctx && silenced) {
       this.surfaceGain.gain.setValueAtTime(0, this.ctx.currentTime);
     }
+    if (this.retarderGain && this.ctx && silenced) {
+      this.retarderGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
+    if (this.acGain && this.ctx && silenced) {
+      this.acGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
+    if (this.cabinPaxGain && this.ctx && silenced) {
+      this.cabinPaxGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
     if (silenced) {
       this.stopHorn();
       this.cancelSpeech();
@@ -213,6 +267,33 @@ class BusAudioEngine {
     if (mode === 'standard' && this.surfaceGain && this.ctx) {
       this.surfaceGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
     }
+  }
+
+  public setLanguage(lang: 'en' | 'ta_en') {
+    this.language = lang;
+  }
+
+  public setTerminalAmbience(inTerminal: boolean) {
+    if (inTerminal === this.inTerminalZone) return;
+    this.inTerminalZone = inTerminal;
+    if (!inTerminal || this.effectiveMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    [659.25, 880].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const t0 = now + idx * 0.11;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.08, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+      osc.connect(gain);
+      gain.connect(this.getOutputNode());
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+    });
   }
 
   public setMuted(muted: boolean) {
@@ -333,9 +414,24 @@ class BusAudioEngine {
       this.engineFilter.connect(this.engineGain);
       this.engineGain.connect(this.getOutputNode());
 
+      // Exhaust / electromagnetic retarder growl node
+      this.retarderOsc = this.ctx.createOscillator();
+      this.retarderOsc.type = 'sawtooth';
+      this.retarderOsc.frequency.setValueAtTime(115, now);
+      this.retarderFilter = this.ctx.createBiquadFilter();
+      this.retarderFilter.type = 'bandpass';
+      this.retarderFilter.frequency.setValueAtTime(240, now);
+      this.retarderFilter.Q.setValueAtTime(1.8, now);
+      this.retarderGain = this.ctx.createGain();
+      this.retarderGain.gain.setValueAtTime(0, now);
+      this.retarderOsc.connect(this.retarderFilter);
+      this.retarderFilter.connect(this.retarderGain);
+      this.retarderGain.connect(this.getOutputNode());
+
       this.engineOsc.start();
       this.subOsc.start();
       this.turboOsc.start();
+      this.retarderOsc.start();
       this.isEngineRunning = true;
     } catch {
       // Autoplay policy guard
@@ -385,6 +481,63 @@ class BusAudioEngine {
         now,
         0.15
       );
+    }
+  }
+
+  public setRetarderState(active: boolean, speedKmh: number = 0) {
+    if (!this.ctx || !this.retarderGain || !this.retarderOsc || !this.retarderFilter) return;
+    const now = this.ctx.currentTime;
+    if (this.effectiveMuted || !active || Math.abs(speedKmh) < 8) {
+      this.retarderGain.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+    const speedNorm = Math.min(1, Math.abs(speedKmh) / 75);
+    this.retarderOsc.frequency.setTargetAtTime(92 + speedNorm * 88, now, 0.12);
+    this.retarderFilter.frequency.setTargetAtTime(195 + speedNorm * 240, now, 0.12);
+    const vol = (0.022 + speedNorm * 0.032) * (this.isInteriorCam ? 0.68 : 1.0);
+    this.retarderGain.gain.setTargetAtTime(vol, now, 0.1);
+  }
+
+  public setCabinAcActive(active: boolean) {
+    this.cabinAcActive = active;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.effectiveMuted || this.soundQuality === 'standard' || !active) {
+      if (this.acGain) this.acGain.gain.setTargetAtTime(0, now, 0.15);
+      return;
+    }
+    if (!this.acSource) {
+      try {
+        const bufferSize = this.ctx.sampleRate * 2;
+        const buf = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        let lp = 0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          lp = 0.94 * lp + white * 0.06;
+          data[i] = lp;
+        }
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(340, now);
+        filter.Q.setValueAtTime(0.8, now);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0, now);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.getOutputNode());
+        src.start();
+        this.acSource = src;
+        this.acGain = gain;
+      } catch {
+        return;
+      }
+    }
+    if (this.acGain && this.cabinAcActive) {
+      this.acGain.gain.setTargetAtTime(this.isInteriorCam ? 0.018 : 0.005, now, 0.25);
     }
   }
 
@@ -671,16 +824,19 @@ class BusAudioEngine {
     }
   }
 
-  public announceBusStop(stopNameEn: string, isDeparture: boolean = false) {
+  public announceBusStop(stopNameEn: string, isDeparture: boolean = false, stopNameTa?: string) {
     this.playTollBeep();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && !this.effectiveMuted) {
       try {
         window.speechSynthesis.cancel();
-        const phrase = isDeparture
-          ? `Departing for ${stopNameEn}. Please fasten your seatbelts.`
-          : `Next terminal stop: ${stopNameEn}.`;
+        const phrase = formatBilingualAnnouncement(
+          stopNameEn,
+          stopNameTa,
+          isDeparture,
+          this.language
+        );
         const utter = new SpeechSynthesisUtterance(phrase);
-        utter.rate = 1.0;
+        utter.rate = 0.98;
         utter.pitch = 1.0;
         utter.volume = Math.min(1, this.masterVolume);
         window.speechSynthesis.speak(utter);
@@ -690,11 +846,76 @@ class BusAudioEngine {
     }
   }
 
-  public playAirBrakeHiss() {
+  public playControlRoomChime() {
     if (this.effectiveMuted) return;
     this.initCtx();
     if (!this.ctx) return;
-    const bufferSize = this.ctx.sampleRate * 0.4;
+    const now = this.ctx.currentTime;
+    [987.77, 1318.51].forEach((freq, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.09, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.18);
+      osc.connect(gain);
+      gain.connect(this.getOutputNode());
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.19);
+    });
+  }
+
+  private lastParkingBeepMs = 0;
+
+  public playParkingSensorBeep(distanceMeters: number) {
+    if (this.effectiveMuted || distanceMeters > 4.2) return;
+    const nowMs = Date.now();
+    const intervalMs = distanceMeters < 0.8 ? 140 : distanceMeters < 1.8 ? 260 : 480;
+    if (nowMs - this.lastParkingBeepMs < intervalMs) return;
+    this.lastParkingBeepMs = nowMs;
+
+    this.initCtx();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(distanceMeters < 1.0 ? 1850 : 1420, now);
+    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.getOutputNode());
+    osc.start(now);
+    osc.stop(now + 0.085);
+  }
+
+  public announceCustomNotice(englishText: string, tamilText?: string) {
+    this.playControlRoomChime();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && !this.effectiveMuted) {
+      try {
+        window.speechSynthesis.cancel();
+        const phrase =
+          this.language === 'ta_en' && tamilText
+            ? `${tamilText}. ${englishText}`
+            : englishText;
+        const utter = new SpeechSynthesisUtterance(phrase);
+        utter.rate = 1.0;
+        utter.pitch = 1.0;
+        utter.volume = Math.min(0.92, this.masterVolume);
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Speech synthesis unsupported
+      }
+    }
+  }
+
+  public playAirBrakeHiss(intensity: number = 1.0) {
+    if (this.effectiveMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const clamped = Math.max(0.3, Math.min(1.2, intensity));
+    const dur = clamped < 0.8 ? 0.26 : 0.4;
+    const bufferSize = Math.floor(this.ctx.sampleRate * dur);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
@@ -704,13 +925,13 @@ class BusAudioEngine {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1800, this.ctx.currentTime);
+    filter.frequency.setValueAtTime(clamped < 0.8 ? 2350 : 1800, this.ctx.currentTime);
     filter.Q.setValueAtTime(2.0, this.ctx.currentTime);
 
     const gain = this.ctx.createGain();
     const now = this.ctx.currentTime;
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    gain.gain.setValueAtTime(0.15 * clamped, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     noise.connect(filter);
     filter.connect(gain);
@@ -718,23 +939,51 @@ class BusAudioEngine {
     noise.start(now);
   }
 
-  public playDoorSound() {
+  public playDoorSound(isOpen: boolean = true) {
     if (this.effectiveMuted) return;
     this.initCtx();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(80, now + 0.35);
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-    osc.connect(gain);
-    gain.connect(this.getOutputNode());
-    osc.start(now);
-    osc.stop(now + 0.35);
-    this.playAirBrakeHiss();
+
+    if (isOpen) {
+      // Pneumatic unlatch + outward jackknife slide
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(92, now);
+      osc.frequency.exponentialRampToValueAtTime(168, now + 0.28);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.connect(gain);
+      gain.connect(this.getOutputNode());
+      osc.start(now);
+      osc.stop(now + 0.32);
+      this.playAirBrakeHiss(0.75);
+    } else {
+      // Closing sweep + heavy rubber door-seal thud & pneumatic lock hiss
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(68, now + 0.32);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc.connect(gain);
+      gain.connect(this.getOutputNode());
+      osc.start(now);
+      osc.stop(now + 0.36);
+
+      const latchOsc = this.ctx.createOscillator();
+      const latchGain = this.ctx.createGain();
+      latchOsc.type = 'sine';
+      latchOsc.frequency.setValueAtTime(66, now + 0.16);
+      latchOsc.frequency.exponentialRampToValueAtTime(36, now + 0.3);
+      latchGain.gain.setValueAtTime(0.13, now + 0.16);
+      latchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      latchOsc.connect(latchGain);
+      latchGain.connect(this.getOutputNode());
+      latchOsc.start(now + 0.16);
+      latchOsc.stop(now + 0.33);
+      this.playAirBrakeHiss(0.95);
+    }
   }
 
   public playFareChime() {
@@ -891,6 +1140,64 @@ class BusAudioEngine {
 
     this.rainFilter.frequency.setTargetAtTime(cutoff, now, 0.25);
     this.rainGain.gain.setTargetAtTime(totalGain, now, 0.25);
+  }
+
+  private ensureCabinPaxLoop() {
+    if (!this.ctx || this.cabinPaxSource) return;
+    try {
+      const durSec = 3;
+      const len = Math.floor(this.ctx.sampleRate * durSec);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / this.ctx.sampleRate;
+        const cadence =
+          0.45 +
+          0.35 * Math.sin(t * 2.1) * Math.cos(t * 5.7) +
+          0.2 * Math.sin(t * 11.3);
+        const w = Math.random() * 2 - 1;
+        b0 = 0.96 * b0 + 0.04 * w;
+        b1 = 0.88 * b1 + 0.12 * (w - b0);
+        ch[i] = Math.max(-1, Math.min(1, b1 * (0.65 + 0.35 * cadence)));
+      }
+      this.cabinPaxSource = this.ctx.createBufferSource();
+      this.cabinPaxSource.buffer = buf;
+      this.cabinPaxSource.loop = true;
+
+      this.cabinPaxFilter = this.ctx.createBiquadFilter();
+      this.cabinPaxFilter.type = 'bandpass';
+      this.cabinPaxFilter.frequency.setValueAtTime(520, this.ctx.currentTime);
+      this.cabinPaxFilter.Q.setValueAtTime(0.85, this.ctx.currentTime);
+
+      this.cabinPaxGain = this.ctx.createGain();
+      this.cabinPaxGain.gain.setValueAtTime(0, this.ctx.currentTime);
+
+      this.cabinPaxSource.connect(this.cabinPaxFilter);
+      this.cabinPaxFilter.connect(this.cabinPaxGain);
+      this.cabinPaxGain.connect(this.getOutputNode());
+      this.cabinPaxSource.start();
+    } catch {
+      // Ignored
+    }
+  }
+
+  public updatePassengerCabinAmbience(passengersOnboard: number, speedKmh: number) {
+    if (!this.ctx) return;
+    if (!this.cabinPaxGain && (passengersOnboard <= 0 || !this.isInteriorCam)) return;
+    this.ensureCabinPaxLoop();
+    if (!this.cabinPaxGain || !this.cabinPaxFilter) return;
+
+    const now = this.ctx.currentTime;
+    const occupancy = Math.max(0, Math.min(1, passengersOnboard / 42));
+    const speedMask = Math.max(0.45, 1.0 - Math.min(1, Math.abs(speedKmh) / 90) * 0.48);
+    const targetGain =
+      this.effectiveMuted || !this.isInteriorCam || passengersOnboard <= 0
+        ? 0
+        : 0.008 + occupancy * 0.02 * speedMask;
+    this.cabinPaxFilter.frequency.setTargetAtTime(480 + occupancy * 140, now, 0.3);
+    this.cabinPaxGain.gain.setTargetAtTime(targetGain, now, 0.25);
   }
 
   public playWiperSwish(wetness: number = 0.5) {
@@ -1205,7 +1512,7 @@ class BusAudioEngine {
     if (!this.ctx) return;
 
     const speedAbs = Math.abs(speedKmh);
-    const needsLoop = speedAbs > 6 && surfaceType !== 'smooth_asphalt';
+    const needsLoop = speedAbs > 6 && (surfaceType !== 'smooth_asphalt' || speedAbs > 18);
     if (!this.surfaceSource) {
       if (!needsLoop) return;
       try {
@@ -1256,14 +1563,18 @@ class BusAudioEngine {
               ? 0.042
               : surfaceType === 'rough_asphalt'
                 ? 0.032
-                : 0;
+                : speedAbs > 18
+                  ? 0.015
+                  : 0;
       const targetVol = speedAbs < 5 ? 0 : baseIntensity * speedNorm * (this.isInteriorCam ? 0.72 : 1.0);
       const cutoff =
         surfaceType === 'gravel'
           ? 850 + speedNorm * 650
           : surfaceType === 'pothole'
             ? 240 + speedNorm * 220
-            : 460 + speedNorm * 380;
+            : surfaceType === 'smooth_asphalt'
+              ? 320 + speedNorm * 240
+              : 460 + speedNorm * 380;
 
       this.surfaceGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.14);
       this.surfaceFilter.frequency.setTargetAtTime(cutoff, this.ctx.currentTime, 0.16);

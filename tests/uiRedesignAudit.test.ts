@@ -12,6 +12,7 @@ import {
   DEFAULT_SETTINGS,
   getEffectiveBusCustomization,
   loadPlayerProgress,
+  resetPlayerProgress,
   savePlayerProgress,
 } from '../src/game/gameStore';
 
@@ -226,4 +227,70 @@ test('Unified Dark Graphite & Amber design tokens and components apply consisten
     'App.tsx uses Dark Graphite root styling and Amber resume action'
   );
 });
+
+test('Cinematic Home Screen exposes New Game reset, 3D showcase controls, Profile/Quick Access, and Terminals tab', () => {
+  savePlayerProgress({
+    ...DEFAULT_PROGRESS,
+    money: 99500,
+    xp: 2400,
+    completedRoutesCount: 14,
+    totalKmDriven: 412.5,
+    ownedBusIds: [BUS_LIVERIES[0].id, BUS_LIVERIES[1].id],
+    selectedBusId: BUS_LIVERIES[1].id,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      language: 'ta_en',
+      masterVolume: 42,
+    },
+  });
+
+  const resetPreserve = resetPlayerProgress(true);
+  assert.equal(resetPreserve.money, DEFAULT_PROGRESS.money);
+  assert.equal(resetPreserve.completedRoutesCount, 0);
+  assert.deepEqual(resetPreserve.ownedBusIds, [BUS_LIVERIES[0].id]);
+  assert.equal(resetPreserve.settings.language, 'ta_en');
+  assert.equal(resetPreserve.settings.masterVolume, 42);
+
+  const resetFull = resetPlayerProgress(false);
+  assert.equal(resetFull.settings.language, 'en');
+  assert.equal(resetFull.settings.masterVolume, DEFAULT_SETTINGS.masterVolume);
+
+  window.localStorage.removeItem('tn_bus_sim_progress_v2');
+
+  const rootDir = path.resolve(process.cwd());
+  const read = (rel: string) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
+
+  const menu = read('src/components/MainMenu.tsx');
+  const requiredTokens = [
+    'Continue Journey',
+    'New Game',
+    'Start New Career?',
+    'Career Mode',
+    'Free Drive',
+    'Route Select',
+    'Bus Terminal',
+    'Garage',
+    'Shop',
+    'Settings',
+    'Previous Bus',
+    'Next Bus',
+    'Rotate Vehicle',
+    'View Exterior',
+    'View Interior',
+    'Quick Access',
+    'Last Played Route',
+    'Latest Achievement',
+  ];
+  for (const token of requiredTokens) {
+    assert.ok(menu.includes(token), `MainMenu.tsx must include "${token}"`);
+  }
+  assert.equal(/backdrop-blur/.test(menu), false, 'MainMenu.tsx must not use backdrop-blur');
+
+  const depot = read('src/components/BusDepotScreen.tsx');
+  assert.ok(
+    depot.includes('ALL_CITY_TERMINAL_SPECS') && depot.includes("id: 'terminals'"),
+    'BusDepotScreen.tsx exposes Bus Terminals directory tab'
+  );
+});
+
 

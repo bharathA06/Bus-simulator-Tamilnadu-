@@ -24,9 +24,9 @@ import { BusPhysics } from '../src/game/busPhysics';
 import { getCockpitVariantProfile } from '../src/game/textures';
 import { busAudio } from '../src/audio/busAudio';
 
-test('All 10 buses cover all 6 Tamil Nadu bus categories with matching shop specs', () => {
-  assert.equal(BUS_LIVERIES.length, 10, 'Expected 10 Tamil Nadu bus liveries');
-  assert.equal(BUS_SHOP_SPECS.length, 10, 'Expected 10 matching shop specs');
+test('All 12 buses cover all 8 Tamil Nadu bus categories with matching shop specs', () => {
+  assert.equal(BUS_LIVERIES.length, 12, 'Expected 12 Tamil Nadu bus liveries');
+  assert.equal(BUS_SHOP_SPECS.length, 12, 'Expected 12 matching shop specs');
 
   const categories = new Set<BusCategory>();
   for (const liv of BUS_LIVERIES) {
@@ -43,7 +43,9 @@ test('All 10 buses cover all 6 Tamil Nadu bus categories with matching shop spec
   }
 
   const expectedCategories: BusCategory[] = [
+    'mini_bus',
     'city_town',
+    'low_floor_city',
     'gov_ordinary',
     'gov_express',
     'setc_long',
@@ -54,8 +56,10 @@ test('All 10 buses cover all 6 Tamil Nadu bus categories with matching shop spec
     assert.ok(categories.has(cat), `Missing bus category ${cat}`);
   }
 
-  // Distinct cockpit variants for town metro & nilgiri hill buses
+  // Distinct cockpit variants for mini shuttle, town metro, low-floor AC, nilgiri hill & luxury volvo
+  assert.equal(getCockpitVariantProfile('tnstc_mini_bus').id, 'mini_shuttle');
   assert.equal(getCockpitVariantProfile('tnstc_town_metro').id, 'town_metro');
+  assert.equal(getCockpitVariantProfile('mtc_low_floor').id, 'low_floor_urban');
   assert.equal(getCockpitVariantProfile('tnstc_nilgiri_hill').id, 'hill_ghat');
   assert.equal(getCockpitVariantProfile('private_luxury_volvo').id, 'luxury_volvo');
 });
@@ -225,9 +229,11 @@ test('BusPhysics category specs and busAudio engine profiles differentiate Hill,
     'Hill bus rideHeightOffset should elevate chassis higher than low-floor luxury coach'
   );
 
-  // Audio profile switcher accepts all 6 bus categories without error
+  // Audio profile switcher accepts all 8 bus categories without error
   const allCats: BusCategory[] = [
+    'mini_bus',
     'city_town',
+    'low_floor_city',
     'gov_ordinary',
     'gov_express',
     'setc_long',

@@ -99,6 +99,8 @@ export interface TerminalOperationsState {
   gatePhase: 'outside' | 'entering' | 'bay_approach' | 'bay_aligned' | 'boarding' | 'ready_depart';
   crowdLevelLabel: 'Peak Rush' | 'Busy' | 'Moderate' | 'Quiet Night';
   demandMultiplier: number;
+  hasMaintenanceBay: boolean;
+  hasFuelBay: boolean;
   facilities: string[];
   departures: TerminalDepartureRow[];
   busServiceInfo: BusServiceInfo;
@@ -1193,17 +1195,21 @@ export class TerminalOperationsTracker {
 
     const busCategory: BusCategory =
       livery.busCategory ||
-      (livery.id === 'tnstc_town_metro'
-        ? 'city_town'
-        : livery.id === 'tnstc_nilgiri_hill'
-          ? 'hill_bus'
-          : livery.id.startsWith('setc_')
-            ? 'setc_long'
-            : livery.id.startsWith('private_')
-              ? 'private_operator'
-              : livery.id === 'tnstc_express' || livery.id === 'tnstc_deluxe'
-                ? 'gov_express'
-                : 'gov_ordinary');
+      (livery.id === 'tnstc_mini_bus'
+        ? 'mini_bus'
+        : livery.id === 'mtc_low_floor'
+          ? 'low_floor_city'
+          : livery.id === 'tnstc_town_metro'
+            ? 'city_town'
+            : livery.id === 'tnstc_nilgiri_hill'
+              ? 'hill_bus'
+              : livery.id.startsWith('setc_')
+                ? 'setc_long'
+                : livery.id.startsWith('private_')
+                  ? 'private_operator'
+                  : livery.id === 'tnstc_express' || livery.id === 'tnstc_deluxe'
+                    ? 'gov_express'
+                    : 'gov_ordinary');
 
     return {
       terminalId: spec.stopId,
@@ -1222,6 +1228,8 @@ export class TerminalOperationsTracker {
       gatePhase,
       crowdLevelLabel: crowd.label,
       demandMultiplier: crowd.mult,
+      hasMaintenanceBay: spec.hasMaintenanceBay,
+      hasFuelBay: spec.hasFuelBay,
       facilities: spec.facilities,
       departures: spec.departures,
       busServiceInfo: {

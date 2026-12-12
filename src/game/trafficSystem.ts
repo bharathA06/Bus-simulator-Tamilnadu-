@@ -3,12 +3,14 @@ import {
   BUS_STOPS,
   ROAD_NETWORK,
   HIGHWAY_CORRIDORS,
+  HIGHWAY_FACILITIES,
+  TimeOfDayId,
   getCorridorSamples,
   getNearestHighwayCorridor,
   getTerrainHeight,
 } from './constants';
 import { TrafficDensity, TrafficSpeedMode } from './gameStore';
-import { getSignalState } from './navigationSystem';
+import { getRailCrossingState, getSignalState } from './navigationSystem';
 import { createAiBus, createAmbulance, createAutoRickshaw, createMotorbike, createSchoolBus, createScooter } from './proceduralModels';
 
 export const TRAFFIC_DENSITY_COUNTS: Record<TrafficDensity, number> = {
@@ -42,7 +44,7 @@ type TurnPhase = {
 
 export interface TrafficVehicle {
   mesh: THREE.Group;
-  type: 'auto' | 'car' | 'bike' | 'lorry' | 'bus' | 'scooter' | 'school_bus' | 'ambulance';
+  type: 'auto' | 'car' | 'bike' | 'lorry' | 'bus' | 'scooter' | 'school_bus' | 'ambulance' | 'delivery_van';
   x: number;
   z: number;
   speed: number;
@@ -59,6 +61,8 @@ export interface TrafficVehicle {
   massKg: number;
   hitCooldown: number;
   hazardTimer: number;
+  hornYieldTimer: number;
+  ackFlashTimer: number;
   wheels: THREE.Object3D[];
   leftIndMat?: THREE.MeshStandardMaterial;
   rightIndMat?: THREE.MeshStandardMaterial;
@@ -69,6 +73,8 @@ export interface TrafficVehicle {
   lastDecisionCoord: number;
   corridorId?: string;
   corridorDist?: number;
+  busStopDwellTimer?: number;
+  busStopCooldown?: number;
 }
 
 export interface TrafficCollisionResult {
@@ -86,6 +92,7 @@ const VEHICLE_MASS_KG: Record<TrafficVehicle['type'], number> = {
   bike: 185,
   auto: 420,
   car: 1450,
+  delivery_van: 2650,
   ambulance: 3200,
   school_bus: 8800,
   bus: 11500,
@@ -121,7 +128,11 @@ export function createTrafficSystem(scene: THREE.Scene): {
     timeSec?: number,
     viewRadius?: number
   ) => TrafficCollisionResult;
+  notifyPlayerHorn: (busX: number, busZ: number, busHeading: number, isHighBeamFlash?: boolean) => void;
   setTrafficLights: (lightsOn: boolean) => void;
+  setTrafficTimeOfDay?: (timeOfDay: TimeOfDayId) => void;
+  setFestivalTrafficMult?: (mult: number, flooded?: boolean) => void;
+  getBlindSpotOccupants?: (busX: number, busZ: number, busHeading: number) => { left: boolean; right: boolean };
   setRenderOrigin: (ox: number, oz: number) => void;
   dispose: () => void;
 } {
@@ -130,6 +141,9 @@ export function createTrafficSystem(scene: THREE.Scene): {
   const tailLampMats: THREE.MeshStandardMaterial[] = [];
   let activeLimit = TRAFFIC_DENSITY_COUNTS.normal;
   let speedMult = TRAFFIC_SPEED_MULTS.normal;
+  let timeOfDayTrafficMult = 1.0;
+  let festivalTrafficMult = 1.0;
+  let floodCautionActive = false;
   let renderOriginX = 0;
   let renderOriginZ = 0;
 
@@ -300,6 +314,80 @@ export function createTrafficSystem(scene: THREE.Scene): {
     return { group: lorry, wheels, leftIndMat, rightIndMat };
   };
 
+  const createDeliveryVan = (
+    cargoHex: number
+  ): {
+    group: THREE.Group;
+    wheels: THREE.Object3D[];
+    leftIndMat: THREE.MeshStandardMaterial;
+    rightIndMat: THREE.MeshStandardMaterial;
+  } => {
+    const van = new THREE.Group();
+    const wheels: THREE.Object3D[] = [];
+
+    const cabMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.34, clearcoat: 0.6 });
+    const cargoMat = new THREE.MeshStandardMaterial({ color: cargoHex, roughness: 0.72 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfef08a, emissiveIntensity: 0.3 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xef4444, emissiveIntensity: 0.5 });
+    const leftIndMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xf59e0b, emissiveIntensity: 0 });
+    const rightIndMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xf59e0b, emissiveIntensity: 0 });
+    headLampMats.push(headMat);
+    tailLampMats.push(tailMat);
+
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.32, 1.32), cabMat);
+    cab.position.set(0, 1.02, 1.24);
+    cab.castShadow = true;
+    van.add(cab);
+
+    const wind = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.52, 0.05), glassMat);
+    wind.position.set(0, 1.28, 1.91);
+    van.add(wind);
+
+    const cargoBox = new THREE.Mesh(new THREE.BoxGeometry(1.68, 1.36, 2.55), cargoMat);
+    cargoBox.position.set(0, 1.18, -0.78);
+    cargoBox.castShadow = true;
+    van.add(cargoBox);
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.2, 3.85), trimMat);
+    chassis.position.set(0, 0.4, 0);
+    van.add(chassis);
+
+    [-0.58, 0.58].forEach((lx) => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.05), headMat);
+      hl.position.set(lx, 0.64, 1.91);
+      van.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.05), tailMat);
+      tl.position.set(lx, 0.62, -2.07);
+      van.add(tl);
+    });
+
+    const indGeom = new THREE.BoxGeometry(0.14, 0.12, 0.07);
+    const fl = new THREE.Mesh(indGeom, leftIndMat);
+    fl.position.set(0.76, 0.64, 1.91);
+    const fr = new THREE.Mesh(indGeom, rightIndMat);
+    fr.position.set(-0.76, 0.64, 1.91);
+    van.add(fl, fr);
+
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88 });
+    [
+      [-0.78, 1.22],
+      [0.78, 1.22],
+      [-0.78, -1.18],
+      [0.78, -1.18],
+    ].forEach(([wx, wz]) => {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14), wheelMat);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.32, wz);
+      w.castShadow = true;
+      van.add(w);
+      wheels.push(w);
+    });
+
+    return { group: van, wheels, leftIndMat, rightIndMat };
+  };
+
   const carColors = [0xf8fafc, 0xd97706, 0x2563eb, 0xdc2626, 0x475569, 0x0f766e];
   const bikeColors = [0xdc2626, 0x1d4ed8, 0x0f766e, 0xf59e0b];
 
@@ -315,7 +403,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'scooter', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: -80 },
     { type: 'bus', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 65 },
     { type: 'lorry', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: 195 },
-    { type: 'auto', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 310 },
+    { type: 'delivery_van', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: 310 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -260 },
     { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -120 },
     { type: 'school_bus', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: 150 },
@@ -324,7 +412,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'ambulance', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: -95 },
     { type: 'car', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: 110 },
     { type: 'scooter', offset: 5.2, lane: 'vertical', dir: -1, initAlongOffset: 250 },
-    { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -330 },
+    { type: 'delivery_van', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: -330 },
     { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -180 },
     { type: 'bus', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: 90 },
     { type: 'bike', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 220 },
@@ -334,7 +422,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'lorry', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: 380 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -400 },
     { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: -1, initAlongOffset: 360 },
-    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -300 },
+    { type: 'delivery_van', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: -300 },
     { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 165 },
     { type: 'scooter', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: -70 },
     { type: 'auto', offset: 5.2, lane: 'horizontal', dir: 1, initAlongOffset: 410 },
@@ -348,7 +436,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'ambulance', offset: 2.8, lane: 'vertical', dir: 1, initAlongOffset: -105 },
     { type: 'scooter', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 85 },
     { type: 'car', offset: 2.8, lane: 'vertical', dir: -1, initAlongOffset: 280 },
-    { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 485 },
+    { type: 'delivery_van', offset: 5.0, lane: 'vertical', dir: 1, initAlongOffset: 485 },
     { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -350 },
     { type: 'bus', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: -155 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: -1, initAlongOffset: 270 },
@@ -358,7 +446,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
     { type: 'auto', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: 340 },
     { type: 'scooter', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: -460 },
     { type: 'lorry', offset: 5.0, lane: 'horizontal', dir: 1, initAlongOffset: -245 },
-    { type: 'auto', offset: 5.2, lane: 'horizontal', dir: -1, initAlongOffset: 120 },
+    { type: 'delivery_van', offset: 5.0, lane: 'horizontal', dir: -1, initAlongOffset: 120 },
     { type: 'car', offset: 2.8, lane: 'horizontal', dir: 1, initAlongOffset: 330 },
     { type: 'bike', offset: 5.2, lane: 'vertical', dir: 1, initAlongOffset: -385 },
     { type: 'school_bus', offset: 5.0, lane: 'vertical', dir: -1, initAlongOffset: -60 },
@@ -648,6 +736,13 @@ export function createTrafficSystem(scene: THREE.Scene): {
       wheels = built.wheels;
       leftIndMat = built.leftIndMat;
       rightIndMat = built.rightIndMat;
+    } else if (cfg.type === 'delivery_van') {
+      const vanColors = [0x1d4ed8, 0x0f766e, 0xd97706, 0x334155];
+      const built = createDeliveryVan(vanColors[idx % vanColors.length]);
+      mesh = built.group;
+      wheels = built.wheels;
+      leftIndMat = built.leftIndMat;
+      rightIndMat = built.rightIndMat;
     } else if (cfg.type === 'bus') {
       const built = createAiBus(idx % 2 === 0 ? 0x0284c7 : 0x1e3a8a, 0xf8fafc);
       mesh = built.group;
@@ -696,6 +791,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
     const baseTargetSpeed =
       cfg.type === 'lorry' || cfg.type === 'school_bus'
         ? 10.2
+        : cfg.type === 'delivery_van'
+        ? 12.2
         : cfg.type === 'ambulance'
         ? 19.5
         : cfg.type === 'bus'
@@ -732,6 +829,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
       massKg: VEHICLE_MASS_KG[cfg.type],
       hitCooldown: 0,
       hazardTimer: 0,
+      hornYieldTimer: 0,
+      ackFlashTimer: 0,
       wheels,
       leftIndMat,
       rightIndMat,
@@ -893,6 +992,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
         const veh = vehicles[selfIdx];
         if (veh.hitCooldown > 0) veh.hitCooldown = Math.max(0, veh.hitCooldown - delta);
         if (veh.hazardTimer > 0) veh.hazardTimer = Math.max(0, veh.hazardTimer - delta);
+        if (veh.hornYieldTimer > 0) veh.hornYieldTimer = Math.max(0, veh.hornYieldTimer - delta);
+        if (veh.ackFlashTimer > 0) veh.ackFlashTimer = Math.max(0, veh.ackFlashTimer - delta);
 
         const centerDx = busX - veh.x;
         const centerDz = busZ - veh.z;
@@ -961,13 +1062,61 @@ export function createTrafficSystem(scene: THREE.Scene): {
           }
         }
 
+        veh.busStopCooldown = Math.max(0, (veh.busStopCooldown ?? 0) - delta);
         for (let sIdx = 0; sIdx < BUS_STOPS.length; sIdx++) {
           const st = BUS_STOPS[sIdx];
           const dxS = veh.x - st.x;
           const dzS = veh.z - st.z;
-          if (Math.abs(dxS) < 28 && Math.abs(dzS) < 28 && dxS * dxS + dzS * dzS < 784) {
+          if (Math.abs(dxS) < 28 && Math.abs(dzS) < 28) {
+            const distSqS = dxS * dxS + dzS * dzS;
+            if (distSqS < 784) {
+              mustSlow = true;
+              if (
+                (veh.type === 'bus' || veh.type === 'school_bus') &&
+                distSqS < 256 &&
+                (veh.busStopCooldown ?? 0) <= 0 &&
+                (veh.busStopDwellTimer ?? 0) <= 0
+              ) {
+                veh.busStopDwellTimer = 3.2;
+                veh.busStopCooldown = 32;
+              }
+              break;
+            }
+          }
+        }
+        if ((veh.busStopDwellTimer ?? 0) > 0) {
+          veh.busStopDwellTimer = Math.max(0, (veh.busStopDwellTimer ?? 0) - delta);
+          mustStop = true;
+        }
+
+        // Slow near highway roadworks, school zones, flood zones & obey animated level crossing barrier gates
+        for (let fIdx = 0; fIdx < HIGHWAY_FACILITIES.length; fIdx++) {
+          const fac = HIGHWAY_FACILITIES[fIdx];
+          if (
+            fac.type !== 'construction' &&
+            fac.type !== 'rail_crossing' &&
+            fac.type !== 'school_zone' &&
+            fac.type !== 'flood_zone'
+          ) {
+            continue;
+          }
+          const dxF = fac.x - veh.x;
+          const dzF = fac.z - veh.z;
+          if (Math.abs(dxF) > 42 || Math.abs(dzF) > 42) continue;
+          const distSqF = dxF * dxF + dzF * dzF;
+          if ((fac.type === 'construction' || fac.type === 'school_zone') && distSqF < 1296) {
             mustSlow = true;
-            break;
+          } else if (fac.type === 'flood_zone' && floodCautionActive && distSqF < 1444) {
+            mustSlow = true;
+          } else if (fac.type === 'rail_crossing' && distSqF < 2116) {
+            const railState = getRailCrossingState(fac.id, timeSec);
+            if (railState.phase !== 'open') {
+              const fwdR = dxF * fx + dzF * fz;
+              if (fwdR > 2 && fwdR < 42) {
+                mustStop = true;
+                mustSlow = true;
+              }
+            }
           }
         }
 
@@ -984,8 +1133,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
           if (dSq < 625) {
             const fwdO = dxO * fx + dzO * fz;
             const latO = Math.abs(dxO * fz - dzO * fx);
-            if (fwdO > 0 && fwdO < 12 && latO < 2.15) {
-              mustStop = fwdO < 6.8;
+            if (fwdO > 0 && fwdO < 13.5 && latO < 2.2) {
+              mustStop = fwdO < 7.4;
               mustSlow = true;
             }
             if (
@@ -1023,6 +1172,10 @@ export function createTrafficSystem(scene: THREE.Scene): {
         if (yieldingToAmbulance) {
           desiredOffset = activeCorrSpec && activeCorrSpec.width <= 15 ? 3.5 : 5.4;
           shiftingLane = Math.abs(veh.laneOffset - desiredOffset) > 0.2;
+        } else if (veh.hornYieldTimer > 0 && veh.type !== 'ambulance') {
+          const maxShoulder = activeCorrSpec && activeCorrSpec.width <= 15 ? 4.0 : 5.4;
+          desiredOffset = Math.min(maxShoulder, veh.baseLaneOffset + 1.15);
+          shiftingLane = Math.abs(veh.laneOffset - desiredOffset) > 0.16;
         } else if (
           canOvertakeHere &&
           slowLeadAhead &&
@@ -1082,9 +1235,9 @@ export function createTrafficSystem(scene: THREE.Scene): {
           }
         } else if (veh.corridorId) {
           if (isVisible) {
-            const hazardFlash = veh.hazardTimer > 0 && blinkOn;
+            const hazardFlash = (veh.hazardTimer > 0 || veh.ackFlashTimer > 0) && blinkOn;
             if (veh.leftIndMat) veh.leftIndMat.emissiveIntensity = hazardFlash ? 2.6 : 0;
-            if (veh.rightIndMat) veh.rightIndMat.emissiveIntensity = hazardFlash ? 2.6 : 0;
+            if (veh.rightIndMat) veh.rightIndMat.emissiveIntensity = veh.hazardTimer > 0 && blinkOn ? 2.6 : 0;
           }
 
           const corrSpec = activeCorrSpec;
@@ -1100,7 +1253,9 @@ export function createTrafficSystem(scene: THREE.Scene): {
               : corrSpec?.roadCategory === 'village'
               ? 0.82
               : 0.86;
-          const corrSpeedCap = corrSpec ? Math.min(veh.targetSpeed, (corrSpec.speedLimitKmh / 3.6) * catScale) : veh.targetSpeed;
+          const corrSpeedCap = corrSpec
+            ? Math.min(veh.targetSpeed * timeOfDayTrafficMult, (corrSpec.speedLimitKmh / 3.6) * catScale)
+            : veh.targetSpeed * timeOfDayTrafficMult;
           const nearRoundaboutSlow = corrSpec
             ? corrSpec.points.some((pt) => pt.isRoundabout && Math.hypot(veh.x - pt.x, veh.z - pt.z) < (pt.roundaboutRadius ?? 32) + 28)
             : false;
@@ -1214,7 +1369,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
           if (isVisible) {
             const hazardFlash = veh.hazardTimer > 0 && blinkOn;
             const overtakingSign = shiftingLane && veh.targetLaneOffset < veh.laneOffset ? 'right' : null;
-            const yieldSign = shiftingLane && veh.targetLaneOffset > veh.laneOffset ? 'left' : null;
+            const yieldSign = (shiftingLane && veh.targetLaneOffset > veh.laneOffset) || veh.ackFlashTimer > 0 ? 'left' : null;
             const activeInd = approachingIndicator ?? overtakingSign ?? yieldSign;
             if (veh.leftIndMat) {
               veh.leftIndMat.emissiveIntensity = hazardFlash || (activeInd === 'left' && blinkOn) ? 2.6 : 0;
@@ -1229,7 +1384,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
           } else if (mustSlow || veh.hazardTimer > 0) {
             veh.speed = Math.max(3, veh.speed - 10 * delta);
           } else {
-            veh.speed += (veh.targetSpeed - veh.speed) * 0.9 * delta;
+            veh.speed += (veh.targetSpeed * timeOfDayTrafficMult - veh.speed) * 0.9 * delta;
           }
 
           // Smoothly interpolate lateral offset for lane shifts / overtaking / yielding
@@ -1275,6 +1430,30 @@ export function createTrafficSystem(scene: THREE.Scene): {
         targetMassKg,
       };
     },
+    notifyPlayerHorn: (
+      busX: number,
+      busZ: number,
+      busHeading: number,
+      isHighBeamFlash: boolean = false
+    ) => {
+      const fx = Math.sin(busHeading);
+      const fz = Math.cos(busHeading);
+      const maxRange = isHighBeamFlash ? 62 : 54;
+      for (let i = 0; i < activeLimit; i++) {
+        const veh = vehicles[i];
+        const dx = veh.x - busX;
+        const dz = veh.z - busZ;
+        const fwd = dx * fx + dz * fz;
+        if (fwd < 5 || fwd > maxRange) continue;
+        const lat = Math.abs(dx * fz - dz * fx);
+        if (lat > 7.5) continue;
+        const headingAlign = Math.cos(veh.heading - busHeading);
+        if (headingAlign > 0.35) {
+          veh.hornYieldTimer = isHighBeamFlash ? 2.2 : 3.2;
+          veh.ackFlashTimer = 1.1;
+        }
+      }
+    },
     setRenderOrigin: (ox: number, oz: number) => {
       renderOriginX = ox;
       renderOriginZ = oz;
@@ -1290,6 +1469,38 @@ export function createTrafficSystem(scene: THREE.Scene): {
       tailLampMats.forEach((m) => {
         m.emissiveIntensity = lightsOn ? 1.8 : 0.45;
       });
+    },
+    setTrafficTimeOfDay: (timeOfDay: TimeOfDayId) => {
+      timeOfDayTrafficMult =
+        (timeOfDay === 'sunrise' || timeOfDay === 'sunset' ? 0.82 : timeOfDay === 'midnight' ? 1.14 : 1.0) *
+        festivalTrafficMult;
+    },
+    setFestivalTrafficMult: (mult: number, flooded: boolean = false) => {
+      festivalTrafficMult = Math.max(0.75, Math.min(1.5, mult));
+      floodCautionActive = flooded;
+    },
+    getBlindSpotOccupants: (busX: number, busZ: number, busHeading: number) => {
+      const fx = Math.sin(busHeading);
+      const fz = Math.cos(busHeading);
+      // Right-hand side = +cos, -sin? Let's match BusPhysics _lateral = (cos(h), 0, -sin(h)) which points LEFT of bus!
+      const lx = Math.cos(busHeading);
+      const lz = -Math.sin(busHeading);
+      let left = false;
+      let right = false;
+      for (let i = 0; i < activeLimit; i++) {
+        const v = vehicles[i];
+        const dx = v.x - busX;
+        const dz = v.z - busZ;
+        if (Math.abs(dx) > 16 || Math.abs(dz) > 16) continue;
+        const fwd = dx * fx + dz * fz;
+        const side = dx * lx + dz * lz;
+        if (fwd >= -11.5 && fwd <= 4.8) {
+          if (side > 1.75 && side < 6.1) left = true;
+          else if (side < -1.75 && side > -6.1) right = true;
+        }
+        if (left && right) break;
+      }
+      return { left, right };
     },
     dispose: () => {
       const disposedGeoms = new Set<THREE.BufferGeometry>();

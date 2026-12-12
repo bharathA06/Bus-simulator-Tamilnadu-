@@ -14,6 +14,7 @@ import {
 import {
   CommercialShopKind,
   InstitutionalBuildingKind,
+  createAiBus,
   createBusShelter,
   createClockTower,
   createCoconutStall,
@@ -24,6 +25,7 @@ import {
   createPetrolBunk,
   createPoliceCheckpost,
   createRailwayCrossing,
+  createSpeedCameraGantry,
   createTeaStall,
   createTollPlaza,
 } from './proceduralModels';
@@ -44,7 +46,7 @@ import {
   createSkyDomeTexture,
   createSpeedBreakerTexture,
 } from './textures';
-import { getSignalState, isMedianGap } from './navigationSystem';
+import { getRailCrossingState, getSignalState, isMedianGap } from './navigationSystem';
 
 export interface StopMeshTracker {
   stopId: string;
@@ -109,6 +111,13 @@ interface PedWalker {
   hitCooldown: number;
 }
 
+interface RailCrossingUnit {
+  facId: string;
+  arms: THREE.Object3D[];
+  redMats: THREE.MeshStandardMaterial[];
+  trainGroup: THREE.Group;
+}
+
 interface WorldChunk {
   key: string;
   cx: number;
@@ -122,6 +131,7 @@ interface WorldChunk {
   group: THREE.Group;
   colliders: AABBCollider[];
   signals: TrafficSignalUnit[];
+  railCrossings: RailCrossingUnit[];
   stopTrackers: StopMeshTracker[];
   walkers: PedWalker[];
   ownedGeometries: THREE.BufferGeometry[];
@@ -306,6 +316,18 @@ export function buildCoimbatoreCity(
     viewRadius: number,
     onProgress?: (pct: number) => void
   ) => Promise<void>;
+  setFloodLevel: (level01: number) => void;
+  setPatchedRoadZone: (x: number, z: number) => void;
+  setWildlifeCrossing: (
+    state: {
+      active: boolean;
+      species: 'cattle' | 'spotted_deer' | 'elephant';
+      x: number;
+      z: number;
+      heading: number;
+      phase: number;
+    } | null
+  ) => void;
   updatePassengers: (activeStopId: string, isBusStopped: boolean) => void;
   updateEnvironment: (
     timeSec: number,
@@ -600,6 +622,41 @@ export function buildCoimbatoreCity(
   const ghatDashGeom = trackSharedGeom(new THREE.PlaneGeometry(0.24, 3.0));
   const ghatPostGeom = trackSharedGeom(new THREE.BoxGeometry(0.18, 0.72, 0.18));
   const ghatRailGeom = trackSharedGeom(new THREE.BoxGeometry(0.12, 0.24, 5.4));
+  const ghatChevronPostGeom = trackSharedGeom(new THREE.CylinderGeometry(0.05, 0.06, 2.2, 6));
+  const ghatChevronBoardGeom = trackSharedGeom(new THREE.BoxGeometry(0.92, 0.66, 0.08));
+  const ghatCatEyeGeom = trackSharedGeom(new THREE.BoxGeometry(0.16, 0.045, 0.18));
+  const ghatCatEyeMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    })
+  );
+  const ghatChevronCanvas = document.createElement('canvas');
+  ghatChevronCanvas.width = 128;
+  ghatChevronCanvas.height = 96;
+  const chCtx = ghatChevronCanvas.getContext('2d')!;
+  chCtx.fillStyle = '#0f172a';
+  chCtx.fillRect(0, 0, 128, 96);
+  chCtx.strokeStyle = '#facc15';
+  chCtx.lineWidth = 14;
+  chCtx.lineCap = 'square';
+  chCtx.beginPath();
+  chCtx.moveTo(46, 16);
+  chCtx.lineTo(84, 48);
+  chCtx.lineTo(46, 80);
+  chCtx.stroke();
+  const ghatChevronTex = trackSharedTex(new THREE.CanvasTexture(ghatChevronCanvas));
+  ghatChevronTex.colorSpace = THREE.SRGBColorSpace;
+  const ghatChevronMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      map: ghatChevronTex,
+      emissive: 0xffffff,
+      emissiveMap: ghatChevronTex,
+      emissiveIntensity: 0.45,
+    })
+  );
   const ebPoleGeom = trackSharedGeom(new THREE.BoxGeometry(0.24, 7.6, 0.24));
   const ebCrossArmGeom = trackSharedGeom(new THREE.BoxGeometry(1.8, 0.14, 0.14));
   const ebPoleMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 }));
@@ -732,6 +789,131 @@ export function buildCoimbatoreCity(
   const kmHeadGeom = trackSharedGeom(new THREE.CylinderGeometry(0.325, 0.325, 0.26, 12, 1, false, 0, Math.PI));
   const kmStoneMatYellow = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 }));
   const kmStoneMatWhite = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 }));
+
+  const floodWaterMat = trackSharedMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x3b4d5e,
+      roughness: 0.08,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  const schoolSignMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.35,
+      roughness: 0.4,
+    })
+  );
+  const hospitalRedMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 0.75,
+      roughness: 0.3,
+    })
+  );
+  const hospitalWhiteMat = trackSharedMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.35,
+    })
+  );
+  const floodMeshes: THREE.Mesh[] = [];
+  const patchedZones: Array<{ x: number; z: number; r: number }> = [];
+  const roadPatchMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
+
+  // Pooled 3D composite rural wildlife crossing actors (cattle / spotted deer / elephant)
+  const wildlifeRoot = new THREE.Group();
+  wildlifeRoot.visible = false;
+  scene.add(wildlifeRoot);
+
+  const buildCompositeAnimal = (species: 'cattle' | 'spotted_deer' | 'elephant'): THREE.Group => {
+    const g = new THREE.Group();
+    const isElephant = species === 'elephant';
+    const isDeer = species === 'spotted_deer';
+    const bodyColor = isElephant ? 0x64748b : isDeer ? 0xb45309 : 0xe7e5e4;
+    const accentColor = isElephant ? 0xfef3c7 : isDeer ? 0xfef3c7 : 0x57534e;
+    const bodyMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.88 }));
+    const accentMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.72 }));
+
+    const bw = isElephant ? 1.55 : isDeer ? 0.52 : 0.76;
+    const bh = isElephant ? 1.45 : isDeer ? 0.56 : 0.76;
+    const bl = isElephant ? 2.55 : isDeer ? 1.15 : 1.65;
+    const legH = isElephant ? 1.35 : isDeer ? 0.76 : 0.82;
+    const legR = isElephant ? 0.24 : isDeer ? 0.06 : 0.095;
+
+    const torso = new THREE.Mesh(trackSharedGeom(new THREE.BoxGeometry(bw, bh, bl)), bodyMat);
+    torso.position.set(0, legH + bh * 0.45, 0);
+    torso.castShadow = true;
+    g.add(torso);
+
+    const head = new THREE.Mesh(
+      trackSharedGeom(new THREE.BoxGeometry(bw * 0.68, bh * 0.62, bl * 0.34)),
+      bodyMat
+    );
+    head.position.set(0, legH + bh * 0.68, bl * 0.58);
+    g.add(head);
+
+    if (isElephant) {
+      const trunk = new THREE.Mesh(trackSharedGeom(new THREE.CylinderGeometry(0.18, 0.11, 1.45, 8)), bodyMat);
+      trunk.position.set(0, legH + 0.25, bl * 0.78);
+      trunk.rotation.x = 0.25;
+      const earL = new THREE.Mesh(trackSharedGeom(new THREE.BoxGeometry(0.12, 0.85, 0.72)), bodyMat);
+      earL.position.set(-bw * 0.52, legH + bh * 0.65, bl * 0.5);
+      const earR = earL.clone();
+      earR.position.x = bw * 0.52;
+      const tuskGeom = trackSharedGeom(new THREE.ConeGeometry(0.07, 0.78, 8));
+      tuskGeom.rotateX(Math.PI * 0.42);
+      const tuskL = new THREE.Mesh(tuskGeom, accentMat);
+      tuskL.position.set(-0.28, legH + 0.52, bl * 0.84);
+      const tuskR = new THREE.Mesh(tuskGeom, accentMat);
+      tuskR.position.set(0.28, legH + 0.52, bl * 0.84);
+      g.add(trunk, earL, earR, tuskL, tuskR);
+    } else {
+      const hornGeom = trackSharedGeom(new THREE.ConeGeometry(0.045, isDeer ? 0.46 : 0.36, 6));
+      const hornL = new THREE.Mesh(hornGeom, accentMat);
+      hornL.position.set(-bw * 0.24, legH + bh * 1.12, bl * 0.54);
+      hornL.rotation.z = 0.32;
+      const hornR = new THREE.Mesh(hornGeom, accentMat);
+      hornR.position.set(bw * 0.24, legH + bh * 1.12, bl * 0.54);
+      hornR.rotation.z = -0.32;
+      g.add(hornL, hornR);
+    }
+
+    const tail = new THREE.Mesh(trackSharedGeom(new THREE.CylinderGeometry(0.03, 0.02, 0.65, 6)), accentMat);
+    tail.position.set(0, legH + bh * 0.3, -bl * 0.55);
+    tail.rotation.x = -0.35;
+    g.add(tail);
+
+    const legGeom = trackSharedGeom(new THREE.CylinderGeometry(legR, legR * 0.82, legH, 8));
+    const legs: THREE.Mesh[] = [];
+    const legOffsets: Array<[number, number]> = [
+      [-bw * 0.34, bl * 0.35],
+      [bw * 0.34, bl * 0.35],
+      [-bw * 0.34, -bl * 0.35],
+      [bw * 0.34, -bl * 0.35],
+    ];
+    for (const [lxOff, lzOff] of legOffsets) {
+      const leg = new THREE.Mesh(legGeom, bodyMat);
+      leg.position.set(lxOff, legH * 0.5, lzOff);
+      g.add(leg);
+      legs.push(leg);
+    }
+    g.userData.legs = legs;
+    g.visible = false;
+    return g;
+  };
+
+  const wildlifeActors: Record<'cattle' | 'spotted_deer' | 'elephant', THREE.Group> = {
+    cattle: buildCompositeAnimal('cattle'),
+    spotted_deer: buildCompositeAnimal('spotted_deer'),
+    elephant: buildCompositeAnimal('elephant'),
+  };
+  wildlifeRoot.add(wildlifeActors.cattle, wildlifeActors.spotted_deer, wildlifeActors.elephant);
 
   // Shared Coastal Wind Turbine Geometries & Materials (for Tirunelveli-Kanyakumari corridor)
   const windmillTowerGeom = trackSharedGeom(new THREE.CylinderGeometry(0.55, 1.45, 36, 10));
@@ -1080,6 +1262,7 @@ export function buildCoimbatoreCity(
 
     const chunkColliders: AABBCollider[] = [];
     const chunkSignals: TrafficSignalUnit[] = [];
+    const chunkRailCrossings: RailCrossingUnit[] = [];
     const chunkStops: StopMeshTracker[] = [];
     const chunkWalkers: PedWalker[] = [];
     const ownedGeometries: THREE.BufferGeometry[] = [];
@@ -1570,32 +1753,7 @@ export function buildCoimbatoreCity(
                     -Math.PI / 2,
                     -yaw
                   );
-                  // Rural Village Houses & Roadside Tea Stalls along Village/Rural Roads
-                if (corr.roadCategory === 'village' && i % 5 === 0 && st === 1) {
-                  const side = i % 10 === 0 ? 1 : -1;
-                  const vx = mx + rxDir * side * (halfW + 16);
-                  const vz = mz + rzDir * side * (halfW + 16);
-                  const vgy = getTerrainHeight(vx, vz);
-                  const vHouse = createInstitutionalBuilding('village_house', 'KONGU VILLAGE', 'கிராம இல்லம்');
-                  vHouse.position.set(vx - centerX, vgy, vz - centerZ);
-                  vHouse.rotation.y = yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
-                  group.add(vHouse);
-                  chunkColliders.push({
-                    minX: vx - 5.5,
-                    maxX: vx + 5.5,
-                    minZ: vz - 5.5,
-                    maxZ: vz + 5.5,
-                    kind: 'building',
-                  });
-
-                  const stallX = mx - rxDir * side * (halfW + 7.5);
-                  const stallZ = mz - rzDir * side * (halfW + 7.5);
-                  const stall = createTeaStall();
-                  stall.position.set(stallX - centerX, getTerrainHeight(stallX, stallZ), stallZ - centerZ);
-                  stall.rotation.y = yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
-                  group.add(stall);
                 }
-              }
               } else {
                 const dashOffsets =
                   corr.lanes === 6
@@ -1962,6 +2120,7 @@ export function buildCoimbatoreCity(
     }
 
     // E. Curved Mountain Hairpin Roads overlapping this chunk
+    const ghatCatEyeTransforms: Array<{ x: number; y: number; z: number; yaw: number }> = [];
     CURVED_ROADS.forEach((cr) => {
       const samples = curvedRoadSamples.get(cr.id);
       if (!samples || samples.length < 2) return;
@@ -2007,6 +2166,12 @@ export function buildCoimbatoreCity(
             centerDash.rotation.z = -s0.yaw;
             centerDash.position.set(s0.midX - centerX, s0.midY, s0.midZ - centerZ);
             group.add(centerDash);
+            ghatCatEyeTransforms.push({
+              x: s0.midX - centerX,
+              y: s0.midY + 0.02,
+              z: s0.midZ - centerZ,
+              yaw: s0.yaw,
+            });
           }
           if (i % 4 === 0) {
             for (const [ex, ey, ez] of [
@@ -2020,6 +2185,15 @@ export function buildCoimbatoreCity(
               rail.rotation.y = s0.yaw;
               group.add(post, rail);
             }
+          }
+          if (i % 10 === 0) {
+            const outerSide = (Math.floor(i / 10) % 2 === 0) ? [s0.lx, s0.ly, s0.lz] : [s0.rx, s0.ry, s0.rz];
+            const chevPost = new THREE.Mesh(ghatChevronPostGeom, ebPoleMat);
+            chevPost.position.set(outerSide[0] - centerX, outerSide[1] + 1.1, outerSide[2] - centerZ);
+            const chevBoard = new THREE.Mesh(ghatChevronBoardGeom, ghatChevronMat);
+            chevBoard.position.set(outerSide[0] - centerX, outerSide[1] + 2.05, outerSide[2] - centerZ);
+            chevBoard.rotation.y = s0.yaw;
+            group.add(chevPost, chevBoard);
           }
         }
       }
@@ -2037,6 +2211,20 @@ export function buildCoimbatoreCity(
         group.add(ghatMesh);
       }
     });
+
+    if (ghatCatEyeTransforms.length > 0) {
+      const studInst = new THREE.InstancedMesh(ghatCatEyeGeom, ghatCatEyeMat, ghatCatEyeTransforms.length);
+      for (let i = 0; i < ghatCatEyeTransforms.length; i++) {
+        const st = ghatCatEyeTransforms[i];
+        dummy.position.set(st.x, st.y, st.z);
+        dummy.rotation.set(0, st.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        studInst.setMatrixAt(i, dummy.matrix);
+      }
+      studInst.instanceMatrix.needsUpdate = true;
+      group.add(studInst);
+    }
 
     // F. U-Turn Bay Markers overlapping this chunk
     for (const vx of ROAD_NETWORK.verticalX) {
@@ -2279,6 +2467,22 @@ export function buildCoimbatoreCity(
           rail.position.set(lx, gy, lz);
           if (fac.axis === 'vertical') rail.rotation.y = Math.PI / 2;
           group.add(rail);
+          const anim = rail.userData.railAnim as
+            | { arms: THREE.Object3D[]; redMats: THREE.MeshStandardMaterial[]; trainGroup: THREE.Group }
+            | undefined;
+          if (anim) {
+            chunkRailCrossings.push({
+              facId: fac.id,
+              arms: anim.arms,
+              redMats: anim.redMats,
+              trainGroup: anim.trainGroup,
+            });
+          }
+        } else if (fac.type === 'speed_camera') {
+          const gantry = createSpeedCameraGantry(fac.maxSpeedKmh ?? 80);
+          gantry.position.set(lx, gy, lz);
+          if (fac.axis === 'horizontal') gantry.rotation.y = Math.PI / 2;
+          group.add(gantry);
         } else if (fac.type === 'bridge') {
           const bridgeG = new THREE.Group();
           bridgeG.position.set(lx, gy, lz);
@@ -2327,6 +2531,71 @@ export function buildCoimbatoreCity(
           work.position.set(lx, gy, lz);
           if (fac.axis === 'vertical') work.rotation.y = Math.PI / 2;
           group.add(work);
+        } else if (fac.type === 'school_zone') {
+          const sz = new THREE.Group();
+          sz.position.set(lx, gy, lz);
+          if (fac.axis === 'horizontal') sz.rotation.y = Math.PI / 2;
+          const postG = new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8);
+          const boardG = new THREE.BoxGeometry(1.5, 1.5, 0.12);
+          const stripG = new THREE.BoxGeometry(19.0, 0.05, 1.2);
+          ownedGeometries.push(postG, boardG, stripG);
+          for (const sx of [-10.5, 10.5]) {
+            const p = new THREE.Mesh(postG, poleMat);
+            p.position.set(sx, 1.6, 0);
+            const b = new THREE.Mesh(boardG, schoolSignMat);
+            b.position.set(sx, 3.1, 0);
+            b.rotation.z = Math.PI / 4;
+            sz.add(p, b);
+          }
+          const strip = new THREE.Mesh(stripG, schoolSignMat);
+          strip.position.set(0, 0.04, 0);
+          sz.add(strip);
+          group.add(sz);
+
+          // Add 2 animated schoolchildren crossing the school-zone zebra strip
+          for (let sc = 0; sc < 2; sc++) {
+            const student = createPassengerCharacter(sc === 0 ? 0x1d4ed8 : 0x0f766e, 'student');
+            student.scale.setScalar(0.78);
+            const crossAxis: 'x' | 'z' = fac.axis === 'horizontal' ? 'z' : 'x';
+            const studentLocalX = lx + (crossAxis === 'z' ? (sc === 0 ? -1.4 : 1.4) : 0);
+            const studentLocalZ = lz + (crossAxis === 'x' ? (sc === 0 ? -1.4 : 1.4) : 0);
+            student.position.set(studentLocalX, gy, studentLocalZ);
+            group.add(student);
+            chunkWalkers.push({
+              group: student,
+              axis: crossAxis,
+              origin: crossAxis === 'x' ? studentLocalX : studentLocalZ,
+              span: 7.4,
+              speed: 0.72 + sc * 0.14,
+              phase: sc * 2.2,
+              hitCooldown: 0,
+            });
+          }
+        } else if (fac.type === 'hospital') {
+          const hp = new THREE.Group();
+          hp.position.set(lx, gy, lz);
+          const bldgG = new THREE.BoxGeometry(14, 9, 10);
+          const crossVG = new THREE.BoxGeometry(0.9, 3.0, 0.35);
+          const crossHG = new THREE.BoxGeometry(3.0, 0.9, 0.35);
+          ownedGeometries.push(bldgG, crossVG, crossHG);
+          const hWall = new THREE.Mesh(bldgG, hospitalWhiteMat);
+          hWall.position.set(14, 4.5, 0);
+          const cV = new THREE.Mesh(crossVG, hospitalRedMat);
+          cV.position.set(7.0, 6.8, 0);
+          const cH = new THREE.Mesh(crossHG, hospitalRedMat);
+          cH.position.set(7.0, 6.8, 0);
+          hp.add(hWall, cV, cH);
+          group.add(hp);
+        } else if (fac.type === 'flood_zone') {
+          const waterG = new THREE.PlaneGeometry(24, 42);
+          ownedGeometries.push(waterG);
+          const water = new THREE.Mesh(waterG, floodWaterMat);
+          water.rotation.x = -Math.PI / 2;
+          water.position.set(lx, gy + 0.08, lz);
+          if (fac.axis === 'horizontal') water.rotation.z = Math.PI / 2;
+          water.visible = floodWaterMat.opacity > 0.02;
+          floodMeshes.push(water);
+          group.add(water);
         }
       }
     }
@@ -2656,6 +2925,27 @@ export function buildCoimbatoreCity(
           group.add(bMesh);
         }
 
+        // Park an idle TNSTC / SETC AI coach on the outer departure apron at major & mega bus stands
+        if (termSpec.bayCount >= 5 && bays.length >= 4) {
+          const parkBay = bays[bays.length - 1];
+          const shMag = Math.hypot(stop.shelterOffsetX, stop.shelterOffsetZ) || 1;
+          const apronShift = Math.max(4.4, shMag * 0.44);
+          const parkX = parkBay.worldX + (stop.shelterOffsetX / shMag) * apronShift;
+          const parkZ = parkBay.worldZ + (stop.shelterOffsetZ / shMag) * apronShift;
+          const isSetcHub = termSpec.tier === 'mega';
+          const parkedCoach = createAiBus(isSetcHub ? 0x1e3a8a : 0x059669, isSetcHub ? 0xfbbf24 : 0xf8fafc);
+          parkedCoach.group.position.set(parkX - centerX, getTerrainHeight(parkX, parkZ), parkZ - centerZ);
+          parkedCoach.group.rotation.y = parkBay.heading;
+          group.add(parkedCoach.group);
+          chunkColliders.push({
+            minX: parkX - 2.1,
+            maxX: parkX + 2.1,
+            minZ: parkZ - 2.1,
+            maxZ: parkZ + 2.1,
+            kind: 'terminal',
+          });
+        }
+
         const passengerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899];
         const passengerStyles: Array<'commuter' | 'saree' | 'student' | 'vendor'> = [
           'commuter',
@@ -2819,6 +3109,7 @@ export function buildCoimbatoreCity(
       group,
       colliders: chunkColliders,
       signals: chunkSignals,
+      railCrossings: chunkRailCrossings,
       stopTrackers: chunkStops,
       walkers: chunkWalkers,
       ownedGeometries,
@@ -2827,6 +3118,7 @@ export function buildCoimbatoreCity(
     };
     loadedChunks.set(key, chunk);
     if (chunkSignals.length > 0) activeSignalChunks.add(chunk);
+    if (chunkRailCrossings.length > 0) activeRailChunks.add(chunk);
     return chunk;
   };
 
@@ -2834,6 +3126,7 @@ export function buildCoimbatoreCity(
   lampArmGeom.rotateZ(Math.PI / 2);
 
   const activeSignalChunks = new Set<WorldChunk>();
+  const activeRailChunks = new Set<WorldChunk>();
   let lastChunkScanX = Number.NaN;
   let lastChunkScanZ = Number.NaN;
   let lastChunkScanRadius = -1;
@@ -2844,6 +3137,7 @@ export function buildCoimbatoreCity(
     if (!chunk) return;
     loadedChunks.delete(key);
     activeSignalChunks.delete(chunk);
+    activeRailChunks.delete(chunk);
     scene.remove(chunk.group);
 
     for (const st of chunk.stopTrackers) {
@@ -2994,6 +3288,51 @@ export function buildCoimbatoreCity(
     },
     getActiveChunkCount: () => loadedChunks.size,
     preloadInitialChunksAsync,
+    setFloodLevel: (level01: number) => {
+      const clamped = Math.max(0, Math.min(1, level01));
+      floodWaterMat.opacity = clamped * 0.72;
+      for (let i = 0; i < floodMeshes.length; i++) {
+        floodMeshes[i].visible = clamped > 0.05;
+      }
+    },
+    setPatchedRoadZone: (x: number, z: number) => {
+      patchedZones.push({ x, z, r: 22 });
+      const busCx = Math.floor(x / CHUNK_SIZE);
+      const busCz = Math.floor(z / CHUNK_SIZE);
+      const chunk = loadedChunks.get(`${busCx}_${busCz}`);
+      if (chunk) {
+        const patchG = new THREE.PlaneGeometry(14, 16);
+        chunk.ownedGeometries.push(patchG);
+        const patch = new THREE.Mesh(patchG, roadPatchMat);
+        patch.rotation.x = -Math.PI / 2;
+        patch.position.set(x - chunk.centerX, getTerrainHeight(x, z) + 0.045, z - chunk.centerZ);
+        chunk.group.add(patch);
+      }
+    },
+    setWildlifeCrossing: (state) => {
+      if (!state || !state.active) {
+        wildlifeRoot.visible = false;
+        return;
+      }
+      wildlifeRoot.visible = true;
+      const gy = getTerrainHeight(state.x, state.z);
+      wildlifeRoot.position.set(state.x - renderOriginX, gy, state.z - renderOriginZ);
+      wildlifeRoot.rotation.y = state.heading;
+      (Object.keys(wildlifeActors) as Array<'cattle' | 'spotted_deer' | 'elephant'>).forEach((k) => {
+        const actor = wildlifeActors[k];
+        actor.visible = k === state.species;
+        if (actor.visible) {
+          const legs = actor.userData.legs as THREE.Mesh[] | undefined;
+          if (legs && legs.length === 4) {
+            const swing = Math.sin(state.phase * 6.5) * 0.38;
+            legs[0].rotation.x = swing;
+            legs[3].rotation.x = swing;
+            legs[1].rotation.x = -swing;
+            legs[2].rotation.x = -swing;
+          }
+        }
+      });
+    },
     updatePassengers: (activeStopId: string, isBusStopped: boolean) => {
       const now = Date.now();
       const tSec = now * 0.001;
@@ -3159,6 +3498,30 @@ export function buildCoimbatoreCity(
           sig.ewRed.emissiveIntensity = state.ew === 'red' ? 2.5 : 0.05;
         }
       });
+
+      // 4. Animate active Railway Crossing barriers, flashing warning lamps, and passing trains
+      activeRailChunks.forEach((chunk) => {
+        for (let i = 0; i < chunk.railCrossings.length; i++) {
+          const rc = chunk.railCrossings[i];
+          const railState = getRailCrossingState(rc.facId, timeSec);
+          const armAngle = -1.25 + railState.barrierClosedRatio * 1.25;
+          for (let a = 0; a < rc.arms.length; a++) {
+            rc.arms[a].rotation.x = armAngle;
+          }
+          const flash = Math.sin(timeSec * 9.0) > 0;
+          if (railState.phase === 'open') {
+            rc.redMats[0].emissiveIntensity = 0.08;
+            rc.redMats[1].emissiveIntensity = 0.08;
+          } else {
+            rc.redMats[0].emissiveIntensity = flash ? 3.2 : 0.2;
+            rc.redMats[1].emissiveIntensity = !flash ? 3.2 : 0.2;
+          }
+          rc.trainGroup.visible = railState.phase === 'closed';
+          if (railState.phase === 'closed') {
+            rc.trainGroup.position.z = railState.trainProgress * 36;
+          }
+        }
+      });
     },
     setAtmosphere: (timeOfDay: TimeOfDayId, weather: WeatherId, isNight: boolean) => {
       const oldTex = skyDomeMat.map;
@@ -3170,8 +3533,8 @@ export function buildCoimbatoreCity(
       const isStorm = weather === 'thunderstorm';
       const isFog = weather === 'fog';
       const isCloudy = weather === 'cloudy';
-      const targetRoughness = isRain ? 0.14 : isFog ? 0.55 : isCloudy ? 0.65 : 0.84;
-      const targetEnv = isStorm ? 2.05 : isRain ? 1.85 : isFog ? 1.05 : isCloudy ? 0.9 : 0.65;
+      const targetRoughness = isRain ? 0.11 : isFog ? 0.52 : isCloudy ? 0.62 : 0.84;
+      const targetEnv = isStorm ? 2.25 : isRain ? 2.0 : isFog ? 1.1 : isCloudy ? 0.92 : 0.7;
       const roadTint = isStorm ? 0x0f141c : isRain ? 0x181a1f : isFog ? 0x334155 : isCloudy ? 0x94a3b8 : 0xffffff;
       roadMaterials.forEach((rm) => {
         rm.roughness = targetRoughness;
@@ -3182,22 +3545,22 @@ export function buildCoimbatoreCity(
       const isTwilight = timeOfDay === 'sunset' || timeOfDay === 'sunrise';
       currentWindowGlow = isNight
         ? timeOfDay === 'midnight'
-          ? 1.3
-          : 1.15
+          ? 1.35
+          : 1.18
         : timeOfDay === 'sunset'
-          ? 0.55
+          ? 0.58
           : timeOfDay === 'sunrise'
-            ? 0.35
+            ? 0.38
             : isRain || isFog
-              ? 0.52
+              ? 0.54
               : 0.05;
       buildingMaterials.forEach((bm) => {
         bm.emissiveIntensity = currentWindowGlow;
       });
 
       const lampOn = isNight || isRain || isFog || isTwilight;
-      sharedLampBulbMat.emissiveIntensity = lampOn ? (timeOfDay === 'sunrise' ? 1.45 : 2.4) : 0.15;
-      poolMat.opacity = isNight ? 0.55 : isRain ? 0.34 : timeOfDay === 'sunset' ? 0.22 : 0.0;
+      sharedLampBulbMat.emissiveIntensity = lampOn ? (timeOfDay === 'sunrise' ? 1.45 : 2.55) : 0.15;
+      poolMat.opacity = isNight ? 0.58 : isRain ? 0.36 : timeOfDay === 'sunset' ? 0.24 : 0.0;
     },
     updateWetnessAndMist: (
       roadWetness: number,
@@ -3210,15 +3573,15 @@ export function buildCoimbatoreCity(
       const mist = Math.max(0, Math.min(1, mistIntensity));
       const rain = Math.max(0, Math.min(1, rainIntensity));
 
-      const targetRoughness = 0.84 - mist * 0.22 - wet * 0.68;
-      const targetEnv = 0.65 + mist * 0.3 + wet * 1.2;
+      const targetRoughness = 0.84 - mist * 0.22 - wet * 0.72;
+      const targetEnv = 0.7 + mist * 0.35 + wet * 1.45;
       roadColorScratch
         .copy(dryRoadColor)
         .lerp(mistRoadColor, mist * 0.72)
         .lerp(wetRoadColor, wet);
       for (let i = 0; i < roadMaterials.length; i++) {
         const rm = roadMaterials[i];
-        rm.roughness = Math.max(0.14, targetRoughness);
+        rm.roughness = Math.max(0.11, targetRoughness);
         rm.envMapIntensity = targetEnv;
         rm.color.copy(roadColorScratch);
       }
@@ -3259,6 +3622,7 @@ export function buildCoimbatoreCity(
 
       scene.remove(skyDome);
       scene.remove(cloudInst);
+      scene.remove(wildlifeRoot);
       if (skyDomeMat.map) skyDomeMat.map.dispose();
       sharedGeoms.forEach((g) => g.dispose());
       sharedMats.forEach((m) => m.dispose());

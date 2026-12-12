@@ -5,6 +5,8 @@ import {
   ROAD_NETWORK,
   BusStop,
   RoadCategory,
+  TimeOfDayId,
+  WeatherId,
   getCorridorSamples,
   getNearestHighwayCorridor,
 } from './constants';
@@ -313,6 +315,98 @@ export function getSignalState(ix: number, iz: number, timeSec: number): Interse
     return { ns: 'red', ew: 'green', cycleTime: t };
   }
   return { ns: 'red', ew: 'amber', cycleTime: t };
+}
+
+export interface RailCrossingCycleState {
+  phase: 'open' | 'warning' | 'closed';
+  barrierClosedRatio: number; // 0 = raised open, 1 = lowered closed
+  trainProgress: number; // -1..1 across crossing when closed, 0 otherwise
+}
+
+const RAIL_CYCLE_SEC = 52;
+
+/**
+ * Deterministic level-crossing schedule so 3D barriers/passing Southern Railway train,
+ * AI traffic stops, and player rule enforcement stay synchronized.
+ */
+export function getRailCrossingState(facId: string, timeSec: number): RailCrossingCycleState {
+  let hash = 0;
+  for (let i = 0; i < facId.length; i++) {
+    hash = (hash * 31 + facId.charCodeAt(i)) | 0;
+  }
+  const offset = (Math.abs(hash) % 29) + 5;
+  const t = ((timeSec + offset) % RAIL_CYCLE_SEC + RAIL_CYCLE_SEC) % RAIL_CYCLE_SEC;
+
+  // 0..34s: open; 34..37.5s: warning bells & gates lowering; 37.5..48.5s: closed & train passes; 48.5..52s: gates rising
+  if (t < 34.0) {
+    return { phase: 'open', barrierClosedRatio: 0, trainProgress: 0 };
+  }
+  if (t < 37.5) {
+    const ratio = Math.min(1, (t - 34.0) / 3.5);
+    return { phase: 'warning', barrierClosedRatio: ratio, trainProgress: -1 };
+  }
+  if (t < 48.5) {
+    const passNorm = (t - 37.5) / 11.0; // 0 -> 1
+    return {
+      phase: 'closed',
+      barrierClosedRatio: 1,
+      trainProgress: passNorm * 2 - 1,
+    };
+  }
+  const liftRatio = Math.max(0, 1 - (t - 48.5) / 3.5);
+  return { phase: 'warning', barrierClosedRatio: liftRatio, trainProgress: 1 };
+}
+
+export function computeAmbientTempC(
+  timeOfDay: TimeOfDayId,
+  weather: WeatherId,
+  altitudeY: number,
+  seasonOffsetC: number = 0
+): number {
+  let base = 34 + seasonOffsetC;
+  if (timeOfDay === 'afternoon') base = 38 + seasonOffsetC;
+  else if (timeOfDay === 'sunset') base = 30 + seasonOffsetC;
+  else if (timeOfDay === 'sunrise') base = 25 + seasonOffsetC;
+  else if (timeOfDay === 'night') base = 23 + seasonOffsetC;
+  else if (timeOfDay === 'midnight') base = 21 + seasonOffsetC;
+
+  if (weather === 'rain' || weather === 'thunderstorm') base -= 5;
+  else if (weather === 'fog') base -= 4;
+  else if (weather === 'cloudy') base -= 2;
+  else if (weather === 'sunny' && (timeOfDay === 'day' || timeOfDay === 'afternoon')) base += 2;
+
+  const hillCooling = Math.min(13, Math.max(0, (altitudeY - 12) * 0.16));
+  return Math.round(Math.max(12, Math.min(46, base - hillCooling)));
+}
+
+export function getDistanceFromRoutePolyline(
+  x: number,
+  z: number,
+  waypoints: Array<{ x: number; z: number }>
+): number {
+  if (!waypoints || waypoints.length === 0) return 0;
+  if (waypoints.length === 1) {
+    return Math.hypot(x - waypoints[0].x, z - waypoints[0].z);
+  }
+  let bestDistSq = Infinity;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i];
+    const b = waypoints[i + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 1e-4) {
+      const dSq = (x - a.x) ** 2 + (z - a.z) ** 2;
+      if (dSq < bestDistSq) bestDistSq = dSq;
+      continue;
+    }
+    const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / lenSq));
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const dSq = (x - px) ** 2 + (z - pz) ** 2;
+    if (dSq < bestDistSq) bestDistSq = dSq;
+  }
+  return Math.sqrt(bestDistSq);
 }
 
 /**

@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bus,
+  Check,
+  Copy,
   LogOut,
   MessageSquare,
   Play,
   Plus,
   Radio,
   Send,
+  Trophy,
   Users,
 } from 'lucide-react';
 import {
@@ -15,7 +18,9 @@ import {
   BUS_STOPS,
   ROUTES,
   RouteDefinition,
+  TIME_OF_DAY_PRESETS,
   TimeOfDayId,
+  WEATHER_PRESETS,
   WeatherId,
 } from '../game/constants';
 import { PlayerProgress } from '../game/gameStore';
@@ -42,6 +47,9 @@ export function MultiplayerScreen({
   const [messages, setMessages] = useState<ConvoyChatMessage[]>(() => convoySync.getMessages());
   const [chatText, setChatText] = useState('');
   const [selectedRouteId, setSelectedRouteId] = useState(ROUTES[0].id);
+  const [convoyTime, setConvoyTime] = useState<TimeOfDayId>(progress.settings.preferredTimeOfDay);
+  const [convoyWeather, setConvoyWeather] = useState<WeatherId>(progress.settings.preferredWeather);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const activeBus =
     BUS_LIVERIES.find((b) => b.id === progress.selectedBusId) || BUS_LIVERIES[0];
@@ -97,9 +105,43 @@ export function MultiplayerScreen({
     setChatText('');
   };
 
+  const handleCopyCode = async () => {
+    if (!roomCode) return;
+    try {
+      await navigator.clipboard?.writeText(roomCode);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      setCopiedCode(false);
+    }
+  };
+
   // Show latest 4 messages so the radio log never overflows or scrolls
   const visibleMessages = messages.slice(-4);
-  const visiblePeers = peers.slice(0, 2);
+  const visiblePeers = peers.slice(0, 3);
+  const safetyScore = progress.driverStats?.safetyScore ?? 100;
+  const leaderboardEntries = [
+    {
+      id: convoySync.selfPeerId,
+      driverName: `${progress.driverName} (You)`,
+      busName: activeBus.name,
+      km: progress.totalKmDriven,
+      trips: progress.completedRoutesCount,
+      safety: safetyScore,
+      liveSpeed: 0,
+      isSelf: true,
+    },
+    ...peers.map((p) => ({
+      id: p.peerId,
+      driverName: p.driverName,
+      busName: BUS_LIVERIES.find((b) => b.id === p.liveryId)?.name || 'Convoy Coach',
+      km: 0,
+      trips: 0,
+      safety: 100,
+      liveSpeed: Math.round(p.speedKmh),
+      isSelf: false,
+    })),
+  ].sort((a, b) => b.liveSpeed - a.liveSpeed || b.trips - a.trips || b.km - a.km);
 
   return (
     <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101114] text-[#F5F3ED] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -125,9 +167,14 @@ export function MultiplayerScreen({
 
         {roomCode && (
           <div className="flex items-center gap-2 shrink-0">
-            <div className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/40 font-mono text-xs font-black text-sky-300">
-              ROOM: {roomCode}
-            </div>
+            <button
+              onClick={handleCopyCode}
+              title="Copy Convoy Room Invite Code"
+              className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 font-mono text-xs font-black text-sky-300 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>ROOM: {roomCode}</span>
+              {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
             <button
               onClick={() => convoySync.leaveRoom()}
               className="min-h-[34px] lg:min-h-[38px] px-3 py-1 rounded-xl bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-red-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -190,6 +237,7 @@ export function MultiplayerScreen({
               <select
                 value={selectedRouteId}
                 onChange={(e) => setSelectedRouteId(e.target.value)}
+                aria-label="Convoy Route"
                 className="w-full min-h-[34px] lg:min-h-[38px] px-2.5 rounded-xl bg-[#0b0e14] border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
               >
                 {ROUTES.map((r) => (
@@ -199,14 +247,35 @@ export function MultiplayerScreen({
                 ))}
               </select>
 
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={convoyTime}
+                  onChange={(e) => setConvoyTime(e.target.value as TimeOfDayId)}
+                  aria-label="Convoy Time of Day"
+                  className="min-h-[32px] px-2 rounded-xl bg-[#0b0e14] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400"
+                >
+                  {TIME_OF_DAY_PRESETS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={convoyWeather}
+                  onChange={(e) => setConvoyWeather(e.target.value as WeatherId)}
+                  aria-label="Convoy Weather"
+                  className="min-h-[32px] px-2 rounded-xl bg-[#0b0e14] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400"
+                >
+                  {WEATHER_PRESETS.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <button
-                onClick={() =>
-                  onLaunchConvoy(
-                    selectedRoute,
-                    progress.settings.preferredTimeOfDay,
-                    progress.settings.preferredWeather
-                  )
-                }
+                onClick={() => onLaunchConvoy(selectedRoute, convoyTime, convoyWeather)}
                 className="w-full min-h-[36px] lg:min-h-[40px] rounded-xl sim-btn-amber text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
@@ -257,6 +326,34 @@ export function MultiplayerScreen({
                   Share <strong className="text-sky-300 font-mono">{roomCode}</strong> in another browser tab to sync 3D convoy buses.
                 </p>
               )}
+            </div>
+
+            {/* Convoy & Career Leaderboard */}
+            <div className="pt-2 mt-2 border-t border-white/10 space-y-1 shrink-0">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#C8A45B]">
+                <span className="flex items-center gap-1">
+                  <Trophy className="w-3 h-3" />
+                  Convoy Leaderboard
+                </span>
+                <span className="font-mono text-slate-400">{progress.xp} XP</span>
+              </div>
+              <div className="space-y-1 max-h-24 overflow-y-auto">
+                {leaderboardEntries.slice(0, 3).map((row, idx) => (
+                  <div
+                    key={row.id}
+                    className="px-2 py-1 rounded-lg bg-[#0b0e14] border border-white/10 flex items-center justify-between gap-2 text-[10px] font-mono"
+                  >
+                    <span className="truncate text-slate-200">
+                      #{idx + 1} {row.driverName}
+                    </span>
+                    <span className="text-emerald-400 shrink-0 tabular-nums">
+                      {row.isSelf
+                        ? `${row.trips} trips · ${row.km.toFixed(1)}km · ${row.safety}%`
+                        : `${row.liveSpeed} km/h`}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

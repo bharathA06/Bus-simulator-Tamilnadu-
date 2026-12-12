@@ -97,6 +97,12 @@ export interface BusPhysicsState {
   surfaceGripMult: number;
   turboBoostBar: number;
   steeringPullSign: number;
+  retarderOn: boolean;
+  retarderActive: boolean;
+  ambientTempC: number;
+  luggageKg: number;
+  luggageBalance: 'balanced' | 'front' | 'rear';
+  waterDepthCm: number;
 }
 
 export interface LocalizedCollisionInput {
@@ -216,6 +222,12 @@ export class BusPhysics {
     surfaceGripMult: 1.0,
     turboBoostBar: 0,
     steeringPullSign: 1,
+    retarderOn: false,
+    retarderActive: false,
+    ambientTempC: 31,
+    luggageKg: 0,
+    luggageBalance: 'balanced',
+    waterDepthCm: 0,
   };
 
   public condition: VehicleConditionState = createDefaultVehicleCondition(100);
@@ -230,10 +242,16 @@ export class BusPhysics {
   private _categoryTorqueScale = 1.0;
   private _categoryBrakeScale = 1.0;
   private _rideHeightOffset = 0;
+  private _suspensionRollMult = 1.0;
+  private _suspensionTravelMult = 1.0;
+  private _gearSpeedSpread = 1.0;
+  private _fuelBurnClassMult = 1.0;
   private _maxForwardSpeed = 80;
   private _speedLimiter80 = true;
   private readonly _maxReverseSpeed = 24;
   private _wasBraking = false;
+  private _wasFootBraking = false;
+  private _serviceBrakeHoldTimer = 0;
   private _hitCooldown = 0;
   private _indicatorPhase = 0;
   private _prevBlinkOn = false;
@@ -333,8 +351,15 @@ export class BusPhysics {
     this.state.surfaceLabel = initSurf.label;
     this.state.surfaceGripMult = initSurf.gripMult;
     this.state.turboBoostBar = 0;
+    this.state.retarderOn = false;
+    this.state.retarderActive = false;
+    this.state.luggageKg = 0;
+    this.state.luggageBalance = 'balanced';
+    this.state.waterDepthCm = 0;
     this.latestCollisionReport = null;
     this._wasBraking = false;
+    this._wasFootBraking = false;
+    this._serviceBrakeHoldTimer = 0;
     this._hitCooldown = 0;
     this._indicatorPhase = 0;
     this._prevBlinkOn = false;
@@ -396,10 +421,14 @@ export class BusPhysics {
       torqueScale?: number;
       brakeScale?: number;
       rideHeightOffset?: number;
+      suspensionRollMult?: number;
+      suspensionTravelMult?: number;
+      gearSpeedSpread?: number;
+      fuelBurnScale?: number;
     }
   ) {
-    this._busBaseMassKg = Math.max(8500, Math.min(18000, weightKg));
-    this._wheelbase = Math.max(4.8, Math.min(7.8, lengthMeters * 0.54));
+    this._busBaseMassKg = Math.max(5500, Math.min(18000, weightKg));
+    this._wheelbase = Math.max(3.6, Math.min(7.8, lengthMeters * 0.54));
     this._maxSteerAngle = handling?.maxSteerAngleRad
       ? Math.max(0.45, Math.min(0.75, handling.maxSteerAngleRad))
       : 0.58;
@@ -410,12 +439,56 @@ export class BusPhysics {
       ? Math.max(0.8, Math.min(1.4, handling.brakeScale))
       : 1.0;
     this._rideHeightOffset = handling?.rideHeightOffset ?? 0;
-    this.state.totalMassKg = this._busBaseMassKg + this.state.passengersOnboard * 68;
+    this._suspensionRollMult = handling?.suspensionRollMult
+      ? Math.max(0.55, Math.min(1.5, handling.suspensionRollMult))
+      : 1.0;
+    this._suspensionTravelMult = handling?.suspensionTravelMult
+      ? Math.max(0.55, Math.min(1.5, handling.suspensionTravelMult))
+      : 1.0;
+    this._gearSpeedSpread = handling?.gearSpeedSpread
+      ? Math.max(0.8, Math.min(1.25, handling.gearSpeedSpread))
+      : 1.0;
+    this._fuelBurnClassMult = handling?.fuelBurnScale
+      ? Math.max(0.55, Math.min(1.45, handling.fuelBurnScale))
+      : 1.0;
+    this.state.totalMassKg =
+      this._busBaseMassKg + this.state.passengersOnboard * 68 + this.state.luggageKg;
   }
 
   public setPassengersCount(count: number) {
     this.state.passengersOnboard = Math.max(0, Math.min(80, Math.round(count)));
-    this.state.totalMassKg = this._busBaseMassKg + this.state.passengersOnboard * 68;
+    this.state.totalMassKg =
+      this._busBaseMassKg + this.state.passengersOnboard * 68 + this.state.luggageKg;
+  }
+
+  public setLuggageLoad(weightKg: number, balance: 'balanced' | 'front' | 'rear' = 'balanced') {
+    this.state.luggageKg = Math.max(0, Math.min(1200, Math.round(weightKg)));
+    this.state.luggageBalance = balance;
+    this.state.totalMassKg =
+      this._busBaseMassKg + this.state.passengersOnboard * 68 + this.state.luggageKg;
+  }
+
+  public setFloodWaterDepth(depthCm: number) {
+    this.state.waterDepthCm = Math.max(0, Math.min(55, Math.round(depthCm)));
+  }
+
+  public triggerMechanicalBreakdown() {
+    this.state.engineRunning = false;
+    this.state.isStalled = true;
+    this.state.cruiseControlSpeed = null;
+    this.state.hazardLights = true;
+  }
+
+  public recoverFromBreakdown(restoredPct: number = 68) {
+    const target = Math.max(45, Math.min(100, restoredPct));
+    this.condition.engine = Math.max(this.condition.engine, target);
+    this.condition.radiator = Math.max(this.condition.radiator, target);
+    this.condition.brakes = Math.max(this.condition.brakes, target);
+    this.condition.overall = computeOverallCondition(this.condition);
+    this.state.healthPct = this.condition.overall;
+    this.state.engineTempC = Math.min(this.state.engineTempC, 84);
+    this.state.isStalled = false;
+    this.state.hazardLights = false;
   }
 
   public toggleIgnition(): boolean {
@@ -540,6 +613,10 @@ export class BusPhysics {
     );
   }
 
+  public setAmbientTempC(tempC: number) {
+    this.state.ambientTempC = Math.round(Math.max(12, Math.min(46, tempC)));
+  }
+
   public updateWipersAndVisibility(dt: number, wipersActive: boolean = this.state.manualWipers) {
     const s = this.state;
     const absSpd = Math.abs(s.speedKmh);
@@ -570,9 +647,7 @@ export class BusPhysics {
       const dir = Math.cos(this._wiperPhaseRad) >= 0 ? 1 : -1;
       if (dir !== this._lastWiperDir) {
         this._lastWiperDir = dir;
-        if (s.roadWetness > 0.06 || s.rainIntensity > 0.06 || s.mistIntensity > 0.12) {
-          busAudio.playWiperSwish(s.roadWetness);
-        }
+        busAudio.playWiperSwish(s.roadWetness);
       }
       if (effSpeed === 1 && prevSin > -0.96 && sinVal <= -0.96) {
         this._wiperPauseTimer = 1.65;
@@ -713,6 +788,15 @@ export class BusPhysics {
     this._lastSyncedAirMin = this.state.airPressure;
     busAudio.playAirBrakeHiss();
     return this.state.parkingBrake;
+  }
+
+  public toggleRetarder(): boolean {
+    this.state.retarderOn = !this.state.retarderOn;
+    if (!this.state.retarderOn) {
+      this.state.retarderActive = false;
+    }
+    busAudio.playSwitchClick(true);
+    return this.state.retarderOn;
   }
 
   private syncManualGearLabel() {
@@ -862,7 +946,7 @@ export class BusPhysics {
     this.state.airPressureSecondary = Math.max(30, this.state.airPressureSecondary - 2.6);
     this.state.airPressure = Math.min(this.state.airPressurePrimary, this.state.airPressureSecondary);
     this._lastSyncedAirMin = this.state.airPressure;
-    busAudio.playDoorSound();
+    busAudio.playDoorSound(this.state.doorOpen);
     return true;
   }
 
@@ -912,7 +996,7 @@ export class BusPhysics {
     );
 
     const massKg = input.targetMassKg ?? 4500;
-    const massFactor = Math.max(0.35, Math.min(1.75, massKg / Math.max(8500, s.totalMassKg)));
+    const massFactor = Math.max(0.35, Math.min(1.75, massKg / Math.max(5500, s.totalMassKg)));
     const imp = input.impulseFactor ?? 1.0;
     const energy = Math.max(0.28, (relSpeedKmh / 30) * (0.62 + 0.52 * massFactor) * imp * this._damageMultiplier);
 
@@ -1250,7 +1334,7 @@ export class BusPhysics {
     const slope = (yFront - yBack) / 5.0; // tangent of hill grade
     s.terrainPitch += (Math.atan(slope) - s.terrainPitch) * Math.min(1, 8 * dt);
 
-    const massRatio = 11500 / Math.max(8500, s.totalMassKg);
+    const massRatio = 11500 / Math.max(5500, s.totalMassKg);
     const footBrake = s.serviceBrakePedal > 0.05;
 
     let acceleration = 0;
@@ -1269,7 +1353,10 @@ export class BusPhysics {
       !s.parkingBrake &&
       !footBrake;
 
+    const doorInterlockHold = s.doorOpen && Math.abs(s.speedKmh) < 3.5;
+
     s.isBraking =
+      doorInterlockHold ||
       s.handbrake ||
       s.parkingBrake ||
       footBrake ||
@@ -1286,17 +1373,18 @@ export class BusPhysics {
     } else if (!s.isReverse && manualAllowsForward && effectiveThrottle > 0 && !s.handbrake && !s.parkingBrake && !footBrake) {
       const highGearLaunchBog =
         s.manualGearbox && s.manualGearIndex >= 3 && s.speedKmh < 7 ? 0.34 : 1.0;
+      const gSpread = this._gearSpeedSpread;
       const gearCapFactor = s.manualGearbox
         ? s.manualGearIndex === 1
-          ? Math.max(0.1, 1 - s.speedKmh / 16)
+          ? Math.max(0.1, 1 - s.speedKmh / (16 * gSpread))
           : s.manualGearIndex === 2
-          ? Math.max(0.14, 1 - Math.max(0, s.speedKmh - 16) / 14)
+          ? Math.max(0.14, 1 - Math.max(0, s.speedKmh - 16 * gSpread) / (14 * gSpread))
           : s.manualGearIndex === 3
-          ? Math.max(0.18, 1 - Math.max(0, s.speedKmh - 30) / 15)
+          ? Math.max(0.18, 1 - Math.max(0, s.speedKmh - 30 * gSpread) / (15 * gSpread))
           : s.manualGearIndex === 4
-          ? Math.max(0.22, 1 - Math.max(0, s.speedKmh - 46) / 16)
+          ? Math.max(0.22, 1 - Math.max(0, s.speedKmh - 46 * gSpread) / (16 * gSpread))
           : s.manualGearIndex === 5
-          ? Math.max(0.25, 1 - Math.max(0, s.speedKmh - 62) / 16)
+          ? Math.max(0.25, 1 - Math.max(0, s.speedKmh - 62 * gSpread) / (16 * gSpread))
           : 1.0
         : 1.0;
 
@@ -1333,9 +1421,23 @@ export class BusPhysics {
       s.roadWetness > 0.65 && Math.abs(s.speedKmh) > 52
         ? Math.sign(s.speedKmh) * (s.roadWetness - 0.65) * 4.5
         : 0;
+    const floodWaterDrag =
+      s.waterDepthCm > 4 && Math.abs(s.speedKmh) > 1
+        ? Math.sign(s.speedKmh) * (s.waterDepthCm / 32) * (3.2 + Math.abs(s.speedKmh) * 0.19)
+        : 0;
+    if (s.waterDepthCm > 24 && Math.abs(s.speedKmh) > 36 && s.engineRunning) {
+      // Deep water hydro-lock stall if splashing too fast
+      s.engineRunning = false;
+      s.isStalled = true;
+      s.cruiseControlSpeed = null;
+      this.condition.engine = Math.max(20, Number((this.condition.engine - 4.5).toFixed(1)));
+      this.condition.overall = computeOverallCondition(this.condition);
+      s.healthPct = this.condition.overall;
+      busAudio.playAirBrakeHiss();
+    }
     const rollingResistance = (s.speedKmh > 0 ? 1.9 : s.speedKmh < 0 ? -1.9 : 0) * surf.rollingDragMult;
 
-    // Downhill engine braking in low gears (1-3)
+    // Downhill engine braking in low gears (1-3) + Electromagnetic/Exhaust Retarder (zero brake drum fade!)
     const gearNum = s.gear === '1' ? 1 : s.gear === '2' ? 2 : s.gear === '3' ? 3 : 0;
     const engineBrake =
       slope < -0.015 &&
@@ -1348,13 +1450,30 @@ export class BusPhysics {
         ? (4 - gearNum) * 3.8 * Math.min(1, s.speedKmh / 15)
         : 0;
 
+    const retarderEngaged =
+      s.retarderOn &&
+      !s.clutchPressed &&
+      s.gear !== 'N' &&
+      s.gear !== 'R' &&
+      Math.max(0, effectiveThrottle) < 0.05 &&
+      s.speedKmh > 10 &&
+      !s.doorOpen &&
+      !s.handbrake &&
+      !s.parkingBrake;
+    s.retarderActive = retarderEngaged;
+    const retarderDecel = retarderEngaged
+      ? (5.8 + Math.min(1, s.speedKmh / 65) * 6.5) * Math.min(1.1, massRatio)
+      : 0;
+
     // Brake drum thermal buildup & fade on sustained highway/downhill braking
     const brakeLoad = s.isBraking && absSpdPre > 3
       ? absSpdPre * Math.max(0.3, s.serviceBrakePedal || (s.handbrake || s.parkingBrake ? 0.85 : 0.45)) * (slope < -0.02 ? 1.4 : 1.0)
       : 0;
-    const brakeCoolRate = 2.4 + absSpdPre * 0.08;
+    const wetCoolMult = 1 + s.roadWetness * 0.65;
+    const brakeCoolRate = (2.4 + absSpdPre * 0.08) * wetCoolMult;
+    const minBrakeAmbientTemp = Math.max(24, Math.min(48, s.ambientTempC + 6));
     s.brakeTempC = Math.max(
-      38,
+      minBrakeAmbientTemp,
       Math.min(480, s.brakeTempC + (brakeLoad * 0.62 - brakeCoolRate) * dt)
     );
     if (this._brakeFadeEnabled && s.brakeTempC > 260) {
@@ -1379,12 +1498,23 @@ export class BusPhysics {
       ? 0.92 + Math.sin(this._roadPhase * 18) * 0.08
       : 1.0;
 
-    if (s.parkingBrake || s.handbrake) {
+    if (s.parkingBrake || s.handbrake || doorInterlockHold) {
       brakeDecel = 36 * s.gripFactor * this._brakeBonus * this._categoryBrakeScale * airScale * s.brakeFadeFactor * brakeHealthScale * (0.88 + 0.12 * massRatio) * absModulation;
     } else if (s.isBraking) {
       const brakeIntensity = Math.max(s.serviceBrakePedal, Math.abs(effectiveThrottle));
       brakeDecel = 31 * brakeIntensity * s.gripFactor * this._brakeBonus * this._categoryBrakeScale * airScale * s.brakeFadeFactor * brakeHealthScale * (0.84 + 0.16 * massRatio) * absModulation;
     }
+
+    const footBrakeNow = s.serviceBrakePedal > 0.08 && !s.handbrake && !s.parkingBrake;
+    if (footBrakeNow && absSpdPre > 3) {
+      this._serviceBrakeHoldTimer += dt;
+    } else {
+      if (!footBrakeNow && this._wasFootBraking && this._serviceBrakeHoldTimer > 0.22) {
+        busAudio.playAirBrakeHiss(0.65);
+      }
+      this._serviceBrakeHoldTimer = 0;
+    }
+    this._wasFootBraking = footBrakeNow;
 
     if (s.isBraking && !this._wasBraking && Math.abs(s.speedKmh) > 4) {
       busAudio.playAirBrakeHiss();
@@ -1424,13 +1554,15 @@ export class BusPhysics {
       if (s.speedKmh > 0) s.speedKmh = Math.max(0, s.speedKmh - brakeDecel * dt);
       else if (s.speedKmh < 0) s.speedKmh = Math.min(0, s.speedKmh + brakeDecel * dt);
     } else {
-      s.speedKmh += (acceleration + slopeGravity - drag - rollingResistance - hydroDrag - engineBrake) * dt;
+      s.speedKmh += (acceleration + slopeGravity - drag - rollingResistance - hydroDrag - floodWaterDrag - engineBrake - retarderDecel) * dt;
     }
 
     const activeTopSpeed = this._speedLimiter80 ? Math.min(80, this._maxForwardSpeed) : this._maxForwardSpeed;
     const damagedTopCap = s.healthPct < 35 ? Math.min(activeTopSpeed, 52) : activeTopSpeed;
     s.speedKmh = Math.max(-this._maxReverseSpeed, Math.min(damagedTopCap, s.speedKmh));
-    if (Math.abs(s.speedKmh) < 0.2 && Math.abs(acceleration) < 0.01 && Math.abs(effectiveSlope) < 0.015) {
+    if (doorInterlockHold && Math.abs(s.speedKmh) < 0.35) {
+      s.speedKmh = 0;
+    } else if (Math.abs(s.speedKmh) < 0.2 && Math.abs(acceleration) < 0.01 && Math.abs(effectiveSlope) < 0.015) {
       s.speedKmh = 0;
     }
 
@@ -1449,18 +1581,20 @@ export class BusPhysics {
         s.gear = 'N';
       } else {
         s.gear = String(idx) as '1' | '2' | '3' | '4' | '5' | '6';
+        const sp = this._gearSpeedSpread;
         const bands = [
-          [0, 16],
-          [11, 28],
-          [22, 42],
-          [36, 58],
-          [50, 72],
-          [64, 92],
+          [0, 16 * sp],
+          [11 * sp, 28 * sp],
+          [22 * sp, 42 * sp],
+          [36 * sp, 58 * sp],
+          [50 * sp, 72 * sp],
+          [64 * sp, 92 * sp],
         ];
         gearMin = bands[idx - 1][0];
         gearMax = bands[idx - 1][1];
       }
     } else {
+      const sp = this._gearSpeedSpread;
       if (s.speedKmh < -0.4 || s.isReverse) {
         s.gear = 'R';
         gearMin = 0;
@@ -1469,30 +1603,30 @@ export class BusPhysics {
         s.gear = 'N';
         gearMin = 0;
         gearMax = 12;
-      } else if (absSpd < 13) {
+      } else if (absSpd < 13 * sp) {
         s.gear = '1';
         gearMin = 0;
-        gearMax = 15;
-      } else if (absSpd < 25) {
+        gearMax = 15 * sp;
+      } else if (absSpd < 25 * sp) {
         s.gear = '2';
-        gearMin = 10;
-        gearMax = 27;
-      } else if (absSpd < 39) {
+        gearMin = 10 * sp;
+        gearMax = 27 * sp;
+      } else if (absSpd < 39 * sp) {
         s.gear = '3';
-        gearMin = 21;
-        gearMax = 41;
-      } else if (absSpd < 54) {
+        gearMin = 21 * sp;
+        gearMax = 41 * sp;
+      } else if (absSpd < 54 * sp) {
         s.gear = '4';
-        gearMin = 35;
-        gearMax = 56;
-      } else if (absSpd < 68) {
+        gearMin = 35 * sp;
+        gearMax = 56 * sp;
+      } else if (absSpd < 68 * sp) {
         s.gear = '5';
-        gearMin = 49;
-        gearMax = 70;
+        gearMin = 49 * sp;
+        gearMax = 70 * sp;
       } else {
         s.gear = '6';
-        gearMin = 63;
-        gearMax = 88;
+        gearMin = 63 * sp;
+        gearMax = 88 * sp;
       }
     }
 
@@ -1508,7 +1642,8 @@ export class BusPhysics {
     if (!s.engineRunning) {
       s.rpm += (0 - s.rpm) * Math.min(1, 6 * dt);
       s.turboBoostBar += (0 - s.turboBoostBar) * Math.min(1, 6 * dt);
-      s.engineTempC += (68 - s.engineTempC) * Math.min(1, 0.15 * dt);
+      const offTempTarget = 68 + (s.ambientTempC - 30) * 0.25;
+      s.engineTempC += (offTempTarget - s.engineTempC) * Math.min(1, 0.15 * dt);
       s.oilPressureBar += (0 - s.oilPressureBar) * Math.min(1, 8 * dt);
       const elecDrainLoad =
         (s.headlightsOn ? 0.042 : s.parkingLightsOn ? 0.015 : 0) +
@@ -1558,10 +1693,18 @@ export class BusPhysics {
         hillFuelMult *
         this._fuelSaverMult *
         this._fuelBurnRealismMult *
+        this._fuelBurnClassMult *
         dt;
       s.fuelPct = Math.max(0, s.fuelPct - fuelBurn);
       const radiatorPenalty = Math.max(0, 100 - this.condition.radiator) * 0.34;
-      const targetTemp = 79 + (s.rpm - 680) / 140 + (slope > 0.01 ? 5 : 0) + (s.healthPct < 45 ? 10 : 0) + radiatorPenalty;
+      const ambientOffset = (s.ambientTempC - 30) * 0.28;
+      const targetTemp =
+        79 +
+        ambientOffset +
+        (s.rpm - 680) / 140 +
+        (slope > 0.01 ? 5 : 0) +
+        (s.healthPct < 45 ? 10 : 0) +
+        radiatorPenalty;
       const heatRate = 0.35 + Math.max(0, 100 - this.condition.radiator) * 0.012;
       s.engineTempC += (targetTemp - s.engineTempC) * Math.min(1, heatRate * dt);
     }
@@ -1569,7 +1712,8 @@ export class BusPhysics {
     // Driver fatigue & coach mud accumulation while rolling (calibrated for 30-120 min long-haul routes)
     if (absSpd > 4) {
       s.fatiguePct = Math.min(100, s.fatiguePct + dt * 0.045);
-      const mudRate = s.weather === 'rain' || s.weather === 'thunderstorm' ? 0.14 : 0.025;
+      const mudRate =
+        s.waterDepthCm > 8 ? 0.36 : s.weather === 'rain' || s.weather === 'thunderstorm' ? 0.14 : 0.025;
       s.dirtinessPct = Math.min(100, s.dirtinessPct + dt * mudRate);
     }
 
@@ -1720,14 +1864,14 @@ export class BusPhysics {
     this._roadPhase += Math.abs(speedMs) * dt * 1.4;
     const suspDamageBoost = 1.0 + (Math.max(0, 100 - this.condition.suspension) / 100) * 1.35;
     const tyreWobbleAmp = (Math.max(0, 100 - this.condition.tyres) / 100) * 0.025;
-    const surfaceRippleAmp = (0.018 + surf.rumbleIntensity * 0.022 + tyreWobbleAmp) * suspDamageBoost;
+    const surfaceRippleAmp = (0.018 + surf.rumbleIntensity * 0.022 + tyreWobbleAmp) * suspDamageBoost * this._suspensionTravelMult;
     const roadRipple =
       Math.abs(speedMs) > 1.5
         ? Math.sin(this._roadPhase * (1 + surf.rumbleIntensity * 1.2)) *
           surfaceRippleAmp *
           Math.min(1, Math.abs(speedMs) / 14)
         : 0;
-    const loadSag = -Math.min(0.05, (s.passengersOnboard / 60) * 0.035);
+    const loadSag = -Math.min(0.05, (s.passengersOnboard / 60) * 0.035) * this._suspensionTravelMult;
 
     // Deterministic speed breakers & monsoon potholes outside intersections
     let bumpImpulse = 0;
@@ -1739,9 +1883,9 @@ export class BusPhysics {
       if (inBumpStrip && bucket !== this._lastBumpBucket && ((bx * 31 + bz * 17) & 3) === 0) {
         this._lastBumpBucket = bucket;
         const surfBumpBoost = surf.type === 'pothole' ? 1.45 : surf.type === 'gravel' ? 1.25 : 1.0;
-        const bumpStrength = (0.042 + s.roadWetness * 0.028) * surfBumpBoost * suspDamageBoost * Math.min(1.4, absSpd / 36);
+        const bumpStrength = (0.042 + s.roadWetness * 0.028) * surfBumpBoost * suspDamageBoost * this._suspensionTravelMult * Math.min(1.4, absSpd / 36);
         bumpImpulse = bumpStrength;
-        s.pitchTilt += (Math.random() - 0.5) * 0.022 * suspDamageBoost;
+        s.pitchTilt += (Math.random() - 0.5) * 0.022 * suspDamageBoost * this._suspensionTravelMult;
         busAudio.playSuspensionThud(Math.min(1, absSpd / 48));
         if (absSpd > 58 && this._damageMultiplier >= 1.0) {
           this.condition.suspension = Math.max(10, Number((this.condition.suspension - 0.6).toFixed(1)));
@@ -1756,14 +1900,19 @@ export class BusPhysics {
     s.suspensionBounce += (roadRipple + loadSag - s.suspensionBounce) * Math.min(1, 14 * dt) + bumpImpulse;
     s.y = getTerrainHeight(s.x, s.z) + this._rideHeightOffset + s.suspensionBounce;
 
-    const loadRollMult = (1.0 + Math.min(0.32, (s.passengersOnboard / 60) * 0.25)) * (1 + (100 - this.condition.suspension) * 0.004);
+    const loadRollMult = (1.0 + Math.min(0.32, (s.passengersOnboard / 60) * 0.25)) * (1 + (100 - this.condition.suspension) * 0.004) * this._suspensionRollMult;
     const targetRoll = (-s.steerAngle * (speedMs / 11.5) * 0.13 + s.driftAngle * 0.09) * loadRollMult;
     s.rollTilt += (targetRoll - s.rollTilt) * Math.min(1, 7.5 * dt);
 
-    const targetPitch = s.isBraking && absSpd > 2 ? 0.052 : -Math.max(0, effectiveThrottle) * 0.024;
+    const luggagePitchBias =
+      s.luggageBalance === 'front' ? 0.008 : s.luggageBalance === 'rear' ? -0.008 : 0;
+    const targetPitch =
+      (s.isBraking && absSpd > 2 ? 0.052 : s.retarderActive ? 0.022 : -Math.max(0, effectiveThrottle) * 0.024) +
+      luggagePitchBias;
     s.pitchTilt += (targetPitch - s.pitchTilt) * Math.min(1, 9.5 * dt);
 
     busAudio.updateEngine(s.speedKmh, effectiveThrottle, s.rpm);
+    busAudio.setRetarderState(s.retarderActive && s.engineRunning, s.speedKmh);
     return { hitObstacle, collisionApplied, obstacleOutcome };
   }
 }

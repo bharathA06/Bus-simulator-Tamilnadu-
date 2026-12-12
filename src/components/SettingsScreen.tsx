@@ -19,6 +19,12 @@ import {
 } from 'lucide-react';
 import { CAMERA_MODES } from '../game/constants';
 import {
+  FESTIVAL_PROFILES,
+  FestivalId,
+  SEASON_PROFILES,
+  SeasonId,
+} from '../game/controlRoomSystem';
+import {
   AdvancedGraphicsSettings,
   AppLanguage,
   CockpitHudMode,
@@ -1341,6 +1347,67 @@ export function SettingsScreen({
                       {opt.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] lg:text-[11px] font-bold text-slate-300 mb-1">
+                    Seasonal World Climate
+                  </label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['summer', 'monsoon', 'winter'] as SeasonId[]).map((sid) => {
+                      const sp = SEASON_PROFILES[sid];
+                      const active = (settings.season ?? 'summer') === sid;
+                      return (
+                        <button
+                          key={sid}
+                          onClick={() => patch({ season: sid })}
+                          title={sp.desc}
+                          className={`min-h-[30px] lg:min-h-[34px] py-0.5 px-1 rounded-lg text-[10px] font-bold border cursor-pointer truncate ${
+                            active
+                              ? 'sim-btn-amber border-amber-300'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {sp.name.split(' ')[1] || sp.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] lg:text-[11px] font-bold text-slate-300 mb-1">
+                    Tamil Nadu Festival Crowd
+                  </label>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: 'none', label: 'Normal' },
+                        { id: 'pongal', label: 'Pongal' },
+                        { id: 'deepavali', label: 'Deepavali' },
+                        { id: 'temple_fest', label: 'Temple' },
+                      ] as Array<{ id: FestivalId; label: string }>
+                    ).map((f) => {
+                      const active = (settings.festival ?? 'none') === f.id;
+                      const fp = FESTIVAL_PROFILES[f.id];
+                      return (
+                        <button
+                          key={f.id}
+                          onClick={() => patch({ festival: f.id })}
+                          title={fp.desc}
+                          className={`min-h-[30px] lg:min-h-[34px] py-0.5 px-1 rounded-lg text-[9px] lg:text-[10px] font-bold border cursor-pointer truncate ${
+                            active
+                              ? 'sim-btn-amber border-amber-300'
+                              : 'sim-card text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </section>

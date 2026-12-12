@@ -19,6 +19,7 @@ import {
 import {
   checkWrongWay,
   getCurvedRoadAt,
+  getRoadHighwayInfoAt,
   getSignalState,
   getZoneSpeedLimit,
   navigationGraph,
@@ -35,15 +36,18 @@ test('Every Bus Livery has matching Shop Spec and unique IDs across stops/routes
   assert.equal(new Set(ROUTES.map((r) => r.id)).size, ROUTES.length, 'Route IDs must be unique');
   assert.equal(new Set(HIGHWAY_FACILITIES.map((f) => f.id)).size, HIGHWAY_FACILITIES.length, 'Facility IDs must be unique');
   assert.equal(new Set(UPGRADE_CATALOG.map((u) => u.id)).size, UPGRADE_CATALOG.length, 'Upgrade IDs must be unique');
-  assert.equal(BUS_STOPS.length, 35, 'Expected 35 Tamil Nadu bus terminals');
-  assert.equal(ROUTES.length, 20, 'Expected 20 preset routes');
-  assert.equal(HIGHWAY_CORRIDORS.length, 19, 'Expected 19 statewide highway corridor segments');
+  assert.equal(BUS_STOPS.length, 43, 'Expected 43 Tamil Nadu & regional bus terminals');
+  assert.equal(ROUTES.length, 28, 'Expected 28 preset routes');
+  assert.equal(HIGHWAY_CORRIDORS.length, 25, 'Expected 25 statewide highway corridor segments');
   assert.ok(BUS_STOPS.some((s) => s.id === 'stop_cbt_mtp_road'), 'Expected Coimbatore MTP Road Bus Stand');
+  assert.ok(BUS_STOPS.some((s) => s.id === 'stop_mysore'), 'Expected Mysore KSRTC Bus Stand');
+  assert.ok(BUS_STOPS.some((s) => s.id === 'stop_thanjavur'), 'Expected Thanjavur New Bus Stand');
   assert.ok(ROUTES.some((r) => r.id === 'route_kovai_mtp'), 'Expected Kovai-Mettupalayam route');
   assert.ok(ROUTES.some((r) => r.id === 'route_kovai_pollachi'), 'Expected Kovai-Pollachi route');
+  assert.ok(ROUTES.some((r) => r.id === 'route_ooty_mysore'), 'Expected Ooty-Mysore ghat route');
 });
 
-test('All 20 preset Routes have valid stops, positive routed distances, and realistic ETAs', () => {
+test('All 28 preset Routes have valid stops, positive routed distances, and realistic ETAs', () => {
   const stopMap = new Map(BUS_STOPS.map((s) => [s.id, s]));
   for (const route of ROUTES) {
     assert.ok(route.stops.length >= 2, `Route ${route.id} must have >= 2 stops`);
@@ -60,7 +64,7 @@ test('All 20 preset Routes have valid stops, positive routed distances, and real
   }
 });
 
-test('All 9 major Tamil Nadu intercity routes have authentic real-world km distances', () => {
+test('Major Tamil Nadu & regional intercity routes have authentic real-world km distances', () => {
   const stopMap = new Map(BUS_STOPS.map((s) => [s.id, s]));
   const expectedRangesKm: Array<[string, number, number]> = [
     ['route_kovai_salem', 140, 200],
@@ -72,6 +76,14 @@ test('All 9 major Tamil Nadu intercity routes have authentic real-world km dista
     ['route_kovai_palakkad', 40, 80],
     ['route_chennai_madurai', 410, 520],
     ['route_madurai_kanyakumari', 210, 290],
+    ['route_kovai_erode', 85, 130],
+    ['route_kovai_dindigul', 135, 195],
+    ['route_kovai_thanjavur', 235, 320],
+    ['route_madurai_rameswaram', 150, 215],
+    ['route_salem_chennai', 240, 380],
+    ['route_erode_tiruppur', 45, 85],
+    ['route_trichy_chennai', 280, 385],
+    ['route_ooty_mysore', 105, 165],
   ];
   for (const [routeId, minKm, maxKm] of expectedRangesKm) {
     const route = ROUTES.find((r) => r.id === routeId);
@@ -86,7 +98,7 @@ test('All 9 major Tamil Nadu intercity routes have authentic real-world km dista
   }
 });
 
-test('Navigation graph connects every pair of the 35 Bus Stops', () => {
+test('Navigation graph connects every pair of the 43 Bus Stops', () => {
   for (let i = 0; i < BUS_STOPS.length; i++) {
     const a = BUS_STOPS[i];
     for (let j = 0; j < BUS_STOPS.length; j++) {
@@ -158,34 +170,56 @@ test('Left-Hand Traffic (LHT) wrong-way detection on grid, ghats, and statewide 
   );
 });
 
-test('Zone speed limits, regional Tamil Nadu biomes, and continuous terrain elevation across the map', () => {
+test('Zone speed limits, road categories, regional Tamil Nadu biomes, and continuous terrain elevation', () => {
   // Gandhipuram city hub -> 60 km/h
   assert.equal(getZoneSpeedLimit(-14394.8, -9900), 60);
   // Open 6-lane NH-544 highway near Perundurai -> 100 km/h
   const nhPerundurai = getCorridorSamples('nh544_cbt_salem')[Math.floor(getCorridorSamples('nh544_cbt_salem').length * 0.35)];
   assert.equal(getZoneSpeedLimit(nhPerundurai.x, nhPerundurai.z), 100);
-  // Ooty hill station -> 45 km/h
+  // Ooty hill station -> 45 km/h & ghat elevation descent to Gudalur -> Mysore
   const ootyStop = BUS_STOPS.find((s) => s.id === 'stop_ooty')!;
+  const gudalurStop = BUS_STOPS.find((s) => s.id === 'stop_gudalur')!;
+  const mysoreStop = BUS_STOPS.find((s) => s.id === 'stop_mysore')!;
   assert.equal(getZoneSpeedLimit(ootyStop.x, ootyStop.z), 45);
   // Biomes cover diverse Tamil Nadu districts
   assert.equal(getDistrictBiomeAt(ootyStop.x, ootyStop.z), 'tea_estates');
   const kkStop = BUS_STOPS.find((s) => s.id === 'stop_kanyakumari')!;
   assert.equal(getDistrictBiomeAt(kkStop.x, kkStop.z), 'coastal_windmills');
-  // Terrain height finite everywhere across all 34 bus stops
+  // Terrain height finite everywhere across all 43 bus stops
   for (const s of BUS_STOPS) {
     const h = getTerrainHeight(s.x, s.z);
     assert.ok(Number.isFinite(h) && h >= 0, `Invalid terrain height at ${s.id}: ${h}`);
   }
-  assert.ok(getTerrainHeight(ootyStop.x, ootyStop.z) > 120, 'Ooty elevation should be well above plains');
+  const hOoty = getTerrainHeight(ootyStop.x, ootyStop.z);
+  const hGudalur = getTerrainHeight(gudalurStop.x, gudalurStop.z);
+  const hMysore = getTerrainHeight(mysoreStop.x, mysoreStop.z);
+  assert.ok(hOoty > 120, 'Ooty elevation should be well above plains');
+  assert.ok(hOoty > hGudalur && hGudalur > hMysore, `Expected Ooty (${hOoty.toFixed(1)}) > Gudalur (${hGudalur.toFixed(1)}) > Mysore (${hMysore.toFixed(1)})`);
+
+  // Road categories & ghat no-overtaking metadata
+  const ootyMysoreMid = getCorridorSamples('nh181_ooty_mysore')[Math.floor(getCorridorSamples('nh181_ooty_mysore').length * 0.4)];
+  const ghatInfo = getRoadHighwayInfoAt(ootyMysoreMid.x, ootyMysoreMid.z);
+  assert.ok(ghatInfo, 'Expected highway info on NH-181 Ooty-Mysore ghat');
+  assert.equal(ghatInfo!.roadCategory, 'ghat_mountain');
+  assert.equal(ghatInfo!.noOvertaking, true);
+
+  const bypassMid = getCorridorSamples('cbt_lnt_bypass')[Math.floor(getCorridorSamples('cbt_lnt_bypass').length * 0.5)];
+  const bypassInfo = getRoadHighwayInfoAt(bypassMid.x, bypassMid.z);
+  assert.equal(bypassInfo?.roadCategory, 'bypass');
+
+  const villageMid = getCorridorSamples('kongu_village_pollachi_dharapuram')[Math.floor(getCorridorSamples('kongu_village_pollachi_dharapuram').length * 0.5)];
+  const villageInfo = getRoadHighwayInfoAt(villageMid.x, villageMid.z);
+  assert.equal(villageInfo?.roadCategory, 'village');
 });
 
-test('Highway corridor navigation metadata populates highwayCode and upcoming town', () => {
+test('Highway corridor navigation metadata populates highwayCode, roadCategory, and upcoming town', () => {
   const nhSamples = getCorridorSamples('nh544_cbt_salem');
   const p = nhSamples[Math.floor(nhSamples.length * 0.25)];
   const salemStop = BUS_STOPS.find((s) => s.id === 'stop_salem')!;
   const heading = Math.atan2(p.tx, p.tz);
   const advice = navigationGraph.computeAdvice(p.x + p.tz * 5.2, p.z - p.tx * 5.2, heading, salemStop, 0);
   assert.equal(advice.highwayCode, 'NH-544');
+  assert.equal(advice.roadCategory, 'nh_expressway');
   assert.ok(advice.nextTownName && advice.nextTownName.length > 0, 'Expected upcoming town name on NH-544');
   assert.ok((advice.nextTownDistanceMeters ?? 0) > 0, 'Expected positive next town distance on NH-544');
 });
