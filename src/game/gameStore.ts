@@ -434,15 +434,16 @@ export interface GameSettings {
   realism?: RealismSettings;
   advancedGraphics?: AdvancedGraphicsSettings;
   language?: AppLanguage;
-  hudScale?: number; // 0.85..1.15
+  hudScale?: number; // 0.70..1.30
   hudLayout?: HudLayoutMode;
   cockpitHudMode?: CockpitHudMode;
-  steeringWheelSize?: number; // 0.75..1.25 (scales 220-260px phone wheel & 280-320px hit zone)
+  showDashboardHud?: boolean; // Toggle bottom dashboard telemetry strip visibility
+  steeringWheelSize?: number; // 0.70..1.35 (scales virtual wheel & hit zone)
   steeringWheelOffsetX?: number; // -24..48 px
   steeringWheelOffsetY?: number; // -16..64 px
   cockpitCamHeight?: number; // -0.12..0.16 m
   cockpitCamDistance?: number; // -0.14..0.14 m
-  cockpitFov?: number; // 58..84 deg
+  cockpitFov?: number; // 55..90 deg
   hudEditor?: HudEditorConfig;
   season?: SeasonId;
   festival?: FestivalId;
@@ -989,6 +990,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   hudScale: 1.0,
   hudLayout: 'standard',
   cockpitHudMode: 'full_cockpit',
+  showDashboardHud: true,
   steeringWheelSize: 1.0,
   steeringWheelOffsetX: 0,
   steeringWheelOffsetY: 0,
@@ -1514,13 +1516,15 @@ export function sanitizeLoadedProgress(rawInput: unknown): PlayerProgress {
         steeringSensitivity: clampNum(rawSettings.steeringSensitivity, 0.4, 2.0, DEFAULT_SETTINGS.steeringSensitivity),
         cameraSensitivity: clampNum(rawSettings.cameraSensitivity, 0.4, 2.0, DEFAULT_SETTINGS.cameraSensitivity),
         hudOpacity: clampNum(rawSettings.hudOpacity, 0.5, 1.0, DEFAULT_SETTINGS.hudOpacity),
-        hudScale: clampNum(rawSettings.hudScale, 0.85, 1.15, 1.0),
-        steeringWheelSize: clampNum(rawSettings.steeringWheelSize, 0.75, 1.25, 1.0),
+        hudScale: clampNum(rawSettings.hudScale, 0.7, 1.3, 1.0),
+        showDashboardHud:
+          typeof rawSettings.showDashboardHud === 'boolean' ? rawSettings.showDashboardHud : true,
+        steeringWheelSize: clampNum(rawSettings.steeringWheelSize, 0.7, 1.35, 1.0),
         steeringWheelOffsetX: clampNum(rawSettings.steeringWheelOffsetX, -24, 48, 0),
         steeringWheelOffsetY: clampNum(rawSettings.steeringWheelOffsetY, -16, 64, 0),
         cockpitCamHeight: clampNum(rawSettings.cockpitCamHeight, -0.12, 0.16, 0),
         cockpitCamDistance: clampNum(rawSettings.cockpitCamDistance, -0.14, 0.14, 0),
-        cockpitFov: clampNum(rawSettings.cockpitFov, 58, 84, 72),
+        cockpitFov: clampNum(rawSettings.cockpitFov, 55, 90, 72),
         hudLayout,
         cockpitHudMode,
         orientationPreference,
@@ -1545,9 +1549,11 @@ export function resetHudLayoutOnly(progress: PlayerProgress): PlayerProgress {
       hudOpacity: DEFAULT_SETTINGS.hudOpacity,
       hudScale: DEFAULT_SETTINGS.hudScale,
       hudLayout: DEFAULT_SETTINGS.hudLayout,
+      showDashboardHud: true,
       steeringWheelSize: DEFAULT_SETTINGS.steeringWheelSize,
       steeringWheelOffsetX: 0,
       steeringWheelOffsetY: 0,
+      cockpitFov: DEFAULT_SETTINGS.cockpitFov,
       hudEditor: sanitizeHudEditorConfig(DEFAULT_HUD_EDITOR_CONFIG),
     },
   };

@@ -1,3 +1,33 @@
+import {
+  COASTAL_ZONES,
+  DAMS_AND_RESERVOIRS,
+  ELEVATED_STRUCTURES,
+  PEDESTRIAN_FOOTBRIDGES,
+  RIVERS_AND_CANALS,
+  TUNNEL_STRUCTURES,
+  UNDERPASS_STRUCTURES,
+  applyGeographicalGroundShaping,
+  getDrivableStructureAt,
+  getOverheadStructureAt,
+  getWaterSurfaceAt,
+  isInWaterOrStructureZone,
+} from './worldGeography';
+
+export {
+  COASTAL_ZONES,
+  DAMS_AND_RESERVOIRS,
+  ELEVATED_STRUCTURES,
+  PEDESTRIAN_FOOTBRIDGES,
+  RIVERS_AND_CANALS,
+  TUNNEL_STRUCTURES,
+  UNDERPASS_STRUCTURES,
+  applyGeographicalGroundShaping,
+  getDrivableStructureAt,
+  getOverheadStructureAt,
+  getWaterSurfaceAt,
+  isInWaterOrStructureZone,
+};
+
 export type EnvironmentZone = 'city' | 'highway' | 'hill' | 'village' | 'coastal';
 
 export type DistrictBiome =
@@ -898,9 +928,7 @@ export function getCorridorSamples(corridorId: string): CorridorSample[] {
       const t = s / subCount;
       const x = evalCatmullRomScalar(p0.x, p1.x, p2.x, p3.x, t);
       const z = evalCatmullRomScalar(p0.z, p1.z, p2.z, p3.z, t);
-      const h1 = p1.flyoverHeightM ?? 0;
-      const h2 = p2.flyoverHeightM ?? 0;
-      const flyoverY = h1 + (h2 - h1) * t;
+      const flyoverY = 0;
 
       if (samples.length > 0) {
         const prev = samples[samples.length - 1];
@@ -937,7 +965,7 @@ export function getCorridorSamples(corridorId: string): CorridorSample[] {
   samples.push({
     x: last.x,
     z: last.z,
-    flyoverY: last.flyoverHeightM ?? 0,
+    flyoverY: 0,
     tx: 0,
     tz: 1,
     distFromStart: accumDist,
@@ -1050,15 +1078,48 @@ export function getDistrictBiomeAt(x: number, z: number): DistrictBiome {
   return 'coimbatore_industrial';
 }
 
+let _geographyAlignedToSplines = false;
+
 /**
- * Multi-biome continuous Tamil Nadu terrain elevation function:
- * - Legacy (-28800, -26700) Nilgiri foothills > 20m preserved
- * - Real Nilgiri 36-Hairpin Ascent (Kallar -> Coonoor -> Ooty) climbing smoothly to ~185m
- * - Valparai Western Ghats ridge (SW) up to ~95m
- * - Kodaikanal Palani Hills plateau up to ~90m
- * - Highway flyover elevation ramps seamlessly blended above terrain
+ * Aligns curved-corridor bridges & mountain tunnels once to exact Catmull-Rom
+ * road centerline samples so every portal and viaduct deck aligns seamlessly.
  */
-export function getTerrainHeight(x: number, z: number): number {
+export function ensureGeographyAlignedToCorridors(): void {
+  if (_geographyAlignedToSplines) return;
+  _geographyAlignedToSplines = true;
+
+  const gridSnapIds = new Set([
+    'struct_noyyal_ukkadam',
+    'struct_noyyal_west',
+    'struct_noyyal_center',
+    'struct_noyyal_east',
+    'flyover_cbt_avinashi',
+    'flyover_cbt_neelambur_byp',
+  ]);
+
+  for (let i = 0; i < ELEVATED_STRUCTURES.length; i++) {
+    const st = ELEVATED_STRUCTURES[i];
+    if (gridSnapIds.has(st.id)) continue;
+    const hit = getNearestHighwayCorridor(st.centerX, st.centerZ, 380);
+    if (hit) {
+      st.centerX = hit.projX;
+      st.centerZ = hit.projZ;
+      st.rotY = Math.atan2(hit.tx, hit.tz);
+    }
+  }
+
+  for (let i = 0; i < TUNNEL_STRUCTURES.length; i++) {
+    const tn = TUNNEL_STRUCTURES[i];
+    const hit = getNearestHighwayCorridor(tn.centerX, tn.centerZ, 380);
+    if (hit) {
+      tn.centerX = hit.projX;
+      tn.centerZ = hit.projZ;
+      tn.rotY = Math.atan2(hit.tx, hit.tz);
+    }
+  }
+}
+
+export function getRawBaseTerrainHeight(x: number, z: number): number {
   const smoothstep = (edge0: number, edge1: number, v: number) => {
     const t = Math.max(0, Math.min(1, (v - edge0) / (edge1 - edge0)));
     return t * t * (3 - 2 * t);
@@ -1099,18 +1160,81 @@ export function getTerrainHeight(x: number, z: number): number {
     (inInnerGridZ && ROAD_NETWORK.horizontalZ.some((hz) => Math.abs(z - hz) < 16));
   const swellFactor = nearMajorTrunk ? 0.16 : 1.0;
 
-  let baseElev = Math.max(
+  return Math.max(
     0,
     nilgiriBase + ootySummit + Math.max(valparaiLift, legacyVal) + kodaiLift + Math.max(0, undulation * swellFactor)
   );
+}
 
-  // Add smooth highway flyover / viaduct height when driving on an elevated corridor deck
-  const corridorHit = getNearestHighwayCorridor(x, z, 2);
-  if (corridorHit && corridorHit.flyoverY > 0.05 && corridorHit.dist <= corridorHit.corridor.width * 0.56) {
-    baseElev += corridorHit.flyoverY;
+/**
+ * Ground terrain elevation including carved riverbeds, canals, ocean seabeds,
+ * dam reservoir basins, and sunken road underpasses (ignores elevated bridge decks).
+ */
+export function getGroundTerrainHeight(x: number, z: number): number {
+  ensureGeographyAlignedToCorridors();
+  return applyGeographicalGroundShaping(x, z, getRawBaseTerrainHeight(x, z));
+}
+
+export interface DrivableSurfaceQuery {
+  y: number;
+  groundY: number;
+  onElevatedStructure: boolean;
+  surfaceKind: 'ground' | 'bridge' | 'flyover' | 'dam_road';
+  isExpansionJoint: boolean;
+  underStructure: boolean;
+  overheadKind: 'flyover' | 'rail_overbridge' | 'tunnel' | 'footbridge' | null;
+  shadowFactor: number;
+  echoFactor: number;
+  tunnelFactor: number;
+  clearanceM: number;
+  structureName: string;
+  waterDepthM: number;
+  inDeepWater: boolean;
+}
+
+/**
+ * Multi-level drivable surface query:
+ * Handles ground roads, carved riverbeds/seabeds, single-level river/sea bridges,
+ * and multi-level flyovers (driving BOTH atop viaduct deck AND underneath on lower arterial).
+ */
+export function getDrivableSurfaceInfo(x: number, z: number, currentBusY?: number): DrivableSurfaceQuery {
+  const groundY = getGroundTerrainHeight(x, z);
+  const structHit = getDrivableStructureAt(x, z, groundY, currentBusY);
+  const y = structHit.onStructure ? structHit.deckY : groundY;
+  const overhead = getOverheadStructureAt(x, z, y);
+  const water = getWaterSurfaceAt(x, z);
+  const waterDepthM = !structHit.onStructure && water.isWater ? Math.max(0, water.waterY - groundY) : 0;
+
+  return {
+    y,
+    groundY,
+    onElevatedStructure: structHit.onStructure,
+    surfaceKind: structHit.surfaceKind,
+    isExpansionJoint: structHit.isExpansionJoint,
+    underStructure: overhead.underStructure,
+    overheadKind: overhead.kind,
+    shadowFactor: overhead.shadowFactor,
+    echoFactor: overhead.echoFactor,
+    tunnelFactor: overhead.tunnelFactor,
+    clearanceM: overhead.clearanceM,
+    structureName: structHit.onStructure ? structHit.label : overhead.structureName,
+    waterDepthM,
+    inDeepWater: waterDepthM > 0.35,
+  };
+}
+
+/**
+ * Backward-compatible terrain height query:
+ * Returns ground elevation + single-level river/sea/canal bridge deck elevation
+ * (while keeping multi-level `hasUnderRoad` flyovers separate so lower roads stay level).
+ */
+export function getTerrainHeight(x: number, z: number): number {
+  const groundY = getGroundTerrainHeight(x, z);
+  const structHit = getDrivableStructureAt(x, z, groundY, undefined);
+  if (structHit.onStructure && structHit.spec && !structHit.spec.hasUnderRoad) {
+    return structHit.deckY;
   }
-
-  return baseElev;
+  return groundY;
 }
 
 export type RoadSurfaceType = 'smooth_asphalt' | 'rough_asphalt' | 'gravel' | 'pothole' | 'ghat_hill';
@@ -1764,13 +1888,16 @@ export const HIGHWAY_FACILITIES: HighwayFacility[] = [
   { id: 'petrol_dharapuram', type: 'petrol', name: 'IndianOil Dharapuram SH-21 Bunk', x: 60000, z: 28000, axis: 'horizontal', radius: 18 },
   { id: 'petrol_ramanathapuram', type: 'petrol', name: 'IndianOil Ramnad Coastal Bunk', x: 204000, z: 156000, axis: 'horizontal', radius: 18 },
 
-  // Landmark River Bridges & Railway Crossings
+  // Landmark River Bridges, Dams & Railway Crossings
+  { id: 'bridge_noyyal_ukkadam', type: 'bridge', name: 'Noyyal River Concrete Viaduct (Coimbatore)', x: -14400, z: 2450, axis: 'vertical', radius: 28 },
+  { id: 'bridge_bhavani_mtp', type: 'bridge', name: 'Bhavani Steel Truss Bridge (Mettupalayam)', x: -22200, z: -43400, axis: 'vertical', radius: 28 },
+  { id: 'bridge_aliyar_dam', type: 'bridge', name: 'Aliyar Dam Spillway & Reservoir Viewpoint (SH-78)', x: -24800, z: 46500, axis: 'horizontal', radius: 32 },
   { id: 'bridge_bhavani', type: 'bridge', name: 'Bhavani–Cauvery NH-544 Four-Lane Bridge', x: 84000, z: -39500, axis: 'horizontal', radius: 28 },
   { id: 'bridge_kaveri', type: 'bridge', name: 'Cauvery Heritage Bridge (Velur)', x: 137500, z: 4500, axis: 'vertical', radius: 28 },
-  { id: 'bridge_trichy_kaveri', type: 'bridge', name: 'Grand Kaveri–Kollidam Viaduct (Trichy)', x: 208000, z: 14000, axis: 'vertical', radius: 28 },
+  { id: 'bridge_trichy_kaveri', type: 'bridge', name: 'Grand Kaveri–Kollidam Viaduct (Trichy)', x: 208000, z: 14550, axis: 'vertical', radius: 28 },
   { id: 'bridge_vaigai', type: 'bridge', name: 'Vaigai River Highway Bridge (Madurai)', x: 123000, z: 137000, axis: 'vertical', radius: 28 },
-  { id: 'bridge_thamirabarani', type: 'bridge', name: 'Thamirabarani River Bridge (Tirunelveli)', x: 90000, z: 294000, axis: 'vertical', radius: 28 },
-  { id: 'bridge_pamban', type: 'bridge', name: 'Pamban Sea Viaduct (Mandapam–Rameswaram)', x: 232000, z: 162000, axis: 'horizontal', radius: 32 },
+  { id: 'bridge_thamirabarani', type: 'bridge', name: 'Thamirabarani River Bridge (Tirunelveli)', x: 90000, z: 294320, axis: 'vertical', radius: 28 },
+  { id: 'bridge_pamban', type: 'bridge', name: 'Pamban Cable-Stayed Sea Bridge (Rameswaram)', x: 233700, z: 162410, axis: 'horizontal', radius: 36 },
   { id: 'rail_central', type: 'rail_crossing', name: 'Southern Railway Crossing (Palladam)', x: 34000, z: 12000, axis: 'horizontal', radius: 16 },
   { id: 'rail_south', type: 'rail_crossing', name: 'Madurai–Tirunelveli Rail Gate', x: 114000, z: 182000, axis: 'vertical', radius: 16 },
   { id: 'rail_erode_west', type: 'rail_crossing', name: 'Erode–Karur Railway Gate', x: 103000, z: -7500, axis: 'horizontal', radius: 16 },

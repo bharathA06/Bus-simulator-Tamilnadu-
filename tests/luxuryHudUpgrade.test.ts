@@ -193,12 +193,15 @@ test('BusPhysics steering and gearbox behavior remains decoupled from HUD custom
   assert.equal(sanitized.globalOpacity, 0.2);
 });
 
-test('Luxury Black & Gold identity, 18 GameHUD elements, showroom switcher, and WebGL zero backdrop-blur audit pass', () => {
+test('Premium Electric Blue & Cyan theme, 18 GameHUD elements, showroom switcher, and WebGL zero backdrop-blur audit pass', () => {
   const rootDir = path.resolve(process.cwd());
   const read = (rel: string) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
 
   const css = read('src/index.css');
-  assert.ok(css.includes('--lux-bg') && css.includes('--lux-gold'), 'index.css defines Luxury Black & Gold CSS variables');
+  assert.ok(
+    css.includes('--surface-base') && css.includes('--accent-blue') && css.includes('--accent-cyan'),
+    'index.css defines Charcoal, Electric Blue & Cyan CSS variables'
+  );
 
   const mainMenu = read('src/components/MainMenu.tsx');
   assert.ok(mainMenu.includes('onChangeAtmosphere'), 'MainMenu exposes live 3D atmosphere switcher');

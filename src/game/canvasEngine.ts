@@ -399,6 +399,8 @@ export class CanvasEngine {
       this.physics.setInputs(0, 0, false, undefined, false);
       busAudio.stopHorn();
       busAudio.cancelSpeech();
+    } else if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => this.handleResize());
     }
   }
 
@@ -623,14 +625,18 @@ export class CanvasEngine {
     }
     this.orientationResizeTimer = window.setTimeout(() => {
       this.handleResize();
-    }, 150);
+    }, 90);
+    window.setTimeout(() => {
+      this.handleResize();
+    }, 260);
   };
 
   private handleResize = () => {
     if (!this.mount || !this.canvas) return;
     const rect = this.mount.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width || this.mount.clientWidth || window.innerWidth));
-    const h = Math.max(1, Math.round(rect.height || this.mount.clientHeight || window.innerHeight));
+    const vv = window.visualViewport;
+    const w = Math.max(1, Math.round(rect.width || this.mount.clientWidth || vv?.width || window.innerWidth));
+    const h = Math.max(1, Math.round(rect.height || this.mount.clientHeight || vv?.height || window.innerHeight));
     if (w <= 0 || h <= 0) return;
     const qualityCap = this.currentQuality === 'low' ? 1 : this.currentQuality === 'medium' ? 1.35 : 2;
     const dpr = Math.min(window.devicePixelRatio || 1, qualityCap);

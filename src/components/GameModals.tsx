@@ -103,18 +103,18 @@ export function PauseModal({
   ];
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101114]/94 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
-      <div className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#C8A45B]/30 shadow-2xl text-[#F5F3ED]">
-        <div className="px-3 lg:px-4 py-2 lg:py-2.5 bg-[#191A1F] border-b border-[#C8A45B]/20 flex items-center justify-between gap-2">
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101318]/94 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
+      <div className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#168BFF]/35 shadow-2xl text-[#F8FAFC]">
+        <div className="px-3 lg:px-4 py-2 lg:py-2.5 bg-[#1B222C] border-b border-[#168BFF]/25 flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <span className="text-[10px] font-mono uppercase tracking-widest text-[#C8A45B] block truncate">
+            <span className="text-[10px] font-mono uppercase tracking-widest text-[#00D4E8] block truncate">
               Tamil Nadu Bus Simulator · {gameMode === 'career' ? 'Career Trip' : 'Free Roam'}
             </span>
-            <h2 className="font-heading text-base lg:text-xl tracking-wide leading-tight text-[#F5F3ED]">Simulation Paused</h2>
+            <h2 className="font-heading text-base lg:text-xl tracking-wide leading-tight text-[#F8FAFC]">Simulation Paused</h2>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#0b0e14] border border-white/10">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#101318] border border-white/10">
               <button
                 onClick={() => setTab('session')}
                 className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
@@ -150,12 +150,12 @@ export function PauseModal({
             <>
               <div className="px-3 py-2 rounded-xl sim-card flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-amber-300 truncate">
+                  <div className="text-xs font-bold text-[#00D4E8] truncate">
                     Route {route.code}: {route.titleEn}
                   </div>
                   <div className="text-[11px] text-slate-400 truncate">{livery.name}</div>
                 </div>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#0e1525] border border-white/10 text-slate-200 shrink-0">
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#101318] border border-white/10 text-slate-200 shrink-0">
                   {livery.defaultReg}
                 </span>
               </div>
@@ -172,7 +172,7 @@ export function PauseModal({
                         onClick={() => onChangeTraffic(trafficDensity, sp)}
                         className={`min-h-[28px] px-2.5 rounded-lg text-[10px] font-bold capitalize border cursor-pointer ${
                           trafficSpeed === sp
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
                         }`}
                       >
@@ -194,7 +194,7 @@ export function PauseModal({
                       onClick={() => onChangeTraffic(td.id, trafficSpeed)}
                       className={`min-h-[34px] rounded-lg text-[11px] font-bold border cursor-pointer ${
                         trafficDensity === td.id
-                          ? 'bg-amber-500 text-[#0b0e14] border-amber-300 font-black'
+                          ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8] font-black'
                           : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -208,10 +208,10 @@ export function PauseModal({
                 <div className="p-2.5 lg:p-3 rounded-xl sim-card space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                      <Camera className="w-3.5 h-3.5 text-amber-400" />
+                      <Camera className="w-3.5 h-3.5 text-[#00D4E8]" />
                       Active Camera Angle
                     </span>
-                    <span className="text-[10px] font-mono text-amber-300">
+                    <span className="text-[10px] font-mono text-[#00D4E8]">
                       {CAMERA_MODES[cameraMode]?.name ?? 'Chase Cam'}
                     </span>
                   </div>
@@ -222,7 +222,7 @@ export function PauseModal({
                         onClick={() => onSelectCamera(cam.id)}
                         className={`min-h-[32px] px-1.5 rounded-lg text-[10px] font-bold border cursor-pointer truncate ${
                           cameraMode === cam.id
-                            ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                            ? 'bg-[#168BFF]/25 border-[#00D4E8] text-[#F8FAFC]'
                             : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
                         }`}
                         title={cam.hint}
@@ -242,9 +242,9 @@ export function PauseModal({
                         setPendingConfirm(null);
                         onOpenSettings();
                       }}
-                      className="min-h-[38px] px-3 rounded-xl bg-[#222329] hover:bg-[#2a2b33] border border-[#C8A45B]/25 text-xs font-bold text-[#F5F3ED] flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="min-h-[38px] px-3 rounded-xl bg-[#222B38] hover:bg-[#2c3747] border border-[#168BFF]/30 text-xs font-bold text-[#F8FAFC] flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Settings className="w-3.5 h-3.5 text-[#C8A45B]" />
+                      <Settings className="w-3.5 h-3.5 text-[#00D4E8]" />
                       <span className="truncate">Settings</span>
                     </button>
                   )}
@@ -254,9 +254,9 @@ export function PauseModal({
                         setPendingConfirm(null);
                         onOpenHudEditor();
                       }}
-                      className="min-h-[38px] px-3 rounded-xl bg-[#222329] hover:bg-[#C8A45B]/15 border border-[#C8A45B]/35 text-xs font-bold text-[#C8A45B] flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="min-h-[38px] px-3 rounded-xl bg-[#222B38] hover:bg-[#168BFF]/15 border border-[#168BFF]/35 text-xs font-bold text-[#00D4E8] flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Compass className="w-3.5 h-3.5 text-[#C8A45B]" />
+                      <Compass className="w-3.5 h-3.5 text-[#00D4E8]" />
                       <span className="truncate">HUD Editor</span>
                     </button>
                   )}
@@ -266,7 +266,7 @@ export function PauseModal({
                       className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                         savedNotice
                           ? 'bg-emerald-600/25 border-emerald-400/60 text-emerald-200'
-                          : 'bg-[#222329] hover:bg-[#2a2b33] border-[#C8A45B]/25 text-[#F5F3ED]'
+                          : 'bg-[#222B38] hover:bg-[#2c3747] border-[#168BFF]/30 text-[#F8FAFC]'
                       }`}
                     >
                       {savedNotice ? (
@@ -276,7 +276,7 @@ export function PauseModal({
                         </>
                       ) : (
                         <>
-                          <Save className="w-3.5 h-3.5 text-[#C8A45B]" />
+                          <Save className="w-3.5 h-3.5 text-[#00D4E8]" />
                           Save Progress
                         </>
                       )}
@@ -292,7 +292,7 @@ export function PauseModal({
                   key={key}
                   className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg sim-card"
                 >
-                  <span className="font-mono font-bold text-amber-400 shrink-0">{key}</span>
+                  <span className="font-mono font-bold text-[#00D4E8] shrink-0">{key}</span>
                   <span className="text-slate-300 truncate">{action}</span>
                 </div>
               ))}
@@ -349,7 +349,7 @@ export function PauseModal({
                 }}
                 className="min-h-[40px] py-2 px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Map className="w-4 h-4 text-amber-400" />
+                <Map className="w-4 h-4 text-[#00D4E8]" />
                 GPS Map
               </button>
               <button
@@ -417,24 +417,24 @@ export function GameOverModal({
   const netProfit = earnings - fuelSpent - tollsPaid;
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101114]/94 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
-      <div className="w-full max-w-4xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#C8A45B]/30 shadow-2xl text-[#F5F3ED]">
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101318]/94 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
+      <div className="w-full max-w-4xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#168BFF]/35 shadow-2xl text-[#F8FAFC]">
         {/* Compact Header */}
         <div
-          className={`px-3 lg:px-4 py-2 lg:py-2.5 border-b border-[#C8A45B]/20 flex items-center justify-between gap-3 ${
-            isVictory ? 'bg-[#191A1F]' : 'bg-red-950/45'
+          className={`px-3 lg:px-4 py-2 lg:py-2.5 border-b border-[#168BFF]/25 flex items-center justify-between gap-3 ${
+            isVictory ? 'bg-[#1B222C]' : 'bg-red-950/45'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-8 h-8 lg:w-9 lg:h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                isVictory ? 'bg-amber-500 text-[#0b0e14]' : 'bg-red-500/20 text-red-400'
+                isVictory ? 'bg-gradient-to-br from-[#168BFF] to-[#00D4E8] text-[#F8FAFC]' : 'bg-red-500/20 text-red-400'
               }`}
             >
               {isVictory ? <Trophy className="w-4 h-4 lg:w-5 lg:h-5" /> : <Compass className="w-4 h-4 lg:w-5 lg:h-5" />}
             </div>
             <div className="min-w-0">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 truncate">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#00D4E8] truncate">
                 {route.code} · {route.titleEn}
               </div>
               <h2 className="text-xs sm:text-sm lg:text-lg font-black leading-tight truncate">
@@ -443,10 +443,10 @@ export function GameOverModal({
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 shrink-0">
-            <Award className="w-4 h-4 text-amber-400" />
+          <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-xl bg-[#168BFF]/12 border border-[#168BFF]/35 text-xs text-[#CBD5E1] shrink-0">
+            <Award className="w-4 h-4 text-[#00D4E8]" />
             <span>
-              Rank: <strong className="text-white">{newRank}</strong>
+              Rank: <strong className="text-[#F8FAFC]">{newRank}</strong>
             </span>
           </div>
         </div>
@@ -489,7 +489,7 @@ export function GameOverModal({
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="p-2 rounded-xl sim-card">
                 <div className="text-[10px] text-slate-400">Rating</div>
-                <div className="text-xs sm:text-sm font-black text-amber-400 font-mono tabular-nums">
+                <div className="text-xs sm:text-sm font-black text-[#00D4E8] font-mono tabular-nums">
                   {satisfaction}%
                 </div>
                 {typeof reputationDelta === 'number' && (
@@ -505,7 +505,7 @@ export function GameOverModal({
               </div>
               <div className="p-2 rounded-xl sim-card">
                 <div className="text-[10px] text-slate-400">XP Gained</div>
-                <div className="text-xs sm:text-sm font-black text-sky-400 font-mono tabular-nums">
+                <div className="text-xs sm:text-sm font-black text-[#168BFF] font-mono tabular-nums">
                   +{xpEarned} XP
                 </div>
               </div>
@@ -518,7 +518,7 @@ export function GameOverModal({
             {hasReplay && onWatchReplay && (
               <button
                 onClick={onWatchReplay}
-                className="w-full min-h-[36px] py-1.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 font-black text-xs flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[36px] py-1.5 px-3 rounded-xl bg-[#168BFF]/15 hover:bg-[#168BFF]/25 border border-[#00D4E8]/40 text-[#00D4E8] font-black text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Film className="w-4 h-4" />
                 Watch Trip Replay
@@ -558,7 +558,7 @@ export function GameOverModal({
                 onClick={onOpenMap}
                 className="min-h-[38px] py-2 px-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1 cursor-pointer"
               >
-                <Map className="w-3.5 h-3.5 text-amber-400" />
+                <Map className="w-3.5 h-3.5 text-[#00D4E8]" />
                 Map
               </button>
               <button
@@ -609,8 +609,8 @@ export function AccidentReportModal({
         : 'bg-amber-950/75 border-amber-500/50 text-amber-200';
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101114]/94 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
-      <div className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-red-500/45 shadow-2xl text-[#F5F3ED]">
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101318]/94 flex items-center justify-center safe-area-screen lg:p-4 overflow-hidden select-none">
+      <div className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-red-500/45 shadow-2xl text-[#F8FAFC]">
         <div className="px-3 lg:px-4 py-2.5 bg-red-950/55 border-b border-red-500/25 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 lg:w-9 lg:h-9 rounded-xl bg-red-500/20 border border-red-400/40 flex items-center justify-center shrink-0">
@@ -695,7 +695,7 @@ export function AccidentReportModal({
               onClick={onInspectDamage}
               className="min-h-[40px] py-2 px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Eye className="w-4 h-4 text-amber-400" />
+              <Eye className="w-4 h-4 text-[#00D4E8]" />
               Inspect Bus
             </button>
             <button

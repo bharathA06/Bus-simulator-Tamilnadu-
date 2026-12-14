@@ -1,4 +1,4 @@
-import { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -95,6 +95,12 @@ import {
   HudEditorConfig,
   HudElementId,
 } from '../game/hudLayoutConfig';
+import {
+  clampResponsive,
+  classifyViewport,
+  getViewportDimensions,
+  resolveSyncedHudScale,
+} from '../game/responsiveHud';
 
 interface HudDialTick {
   key: string;
@@ -228,6 +234,8 @@ interface GameHUDProps {
   hudEditorConfig?: HudEditorConfig;
   cockpitHudMode?: CockpitHudMode;
   onToggleCockpitHudMode?: () => void;
+  showDashboardHud?: boolean;
+  onToggleDashboardHud?: () => void;
   vibrationEnabled: boolean;
   showPerformanceHud?: boolean;
   onAirHorn: () => void;
@@ -343,6 +351,8 @@ export function GameHUD({
   hudEditorConfig,
   cockpitHudMode = 'full_cockpit',
   onToggleCockpitHudMode,
+  showDashboardHud = true,
+  onToggleDashboardHud,
   vibrationEnabled,
   showPerformanceHud = false,
   onAirHorn,
@@ -437,6 +447,25 @@ export function GameHUD({
   const showMobileDrawer = activeMenu === 'drawer';
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [viewportDims, setViewportDims] = useState<{ width: number; height: number }>(() =>
+    getViewportDimensions()
+  );
+  useEffect(() => {
+    const syncViewport = () => setViewportDims(getViewportDimensions());
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+    };
+  }, []);
+  const vp = useMemo(
+    () => classifyViewport(viewportDims.width, viewportDims.height),
+    [viewportDims.width, viewportDims.height]
   );
   const [wheelSteerVisual, setWheelSteerVisual] = useState(0);
   const [pedalPressed, setPedalPressed] = useState<{ gas: boolean; brake: boolean; clutch: boolean; horn: boolean }>({
@@ -981,33 +1010,52 @@ export function GameHUD({
   const fmtDist = (meters: number) =>
     meters >= 1000 ? `${(meters / 1000).toFixed(1)}km` : `${meters}m`;
 
-  const safeHudScale = Math.max(0.85, Math.min(1.15, hudScale));
+  const rawHudScale = resolveSyncedHudScale(hudScale, hudEditorConfig);
+  const safeHudScale = Math.min(rawHudScale, vp.safeHudScaleCap);
   const isCompactHud = hudLayout === 'compact';
   const isWideHud = hudLayout === 'wide';
+  const isSwappedControls = hudEditorConfig?.handedness === 'swapped';
+  const layoutDensityMult = isCompactHud ? 0.92 : isWideHud ? 1.06 : 1.0;
 
-  const getHudStyle = (id: HudElementId, origin: string = 'center'): CSSProperties => {
-    if (!hudEditorConfig) return {};
-    const el = hudEditorConfig.elements[id] ?? DEFAULT_HUD_EDITOR_CONFIG.elements[id];
+  const getHudStyle = (
+    id: HudElementId,
+    origin: string = 'center',
+    options?: { skipScale?: boolean; skipTranslate?: boolean }
+  ): CSSProperties => {
     const base = DEFAULT_HUD_EDITOR_CONFIG.elements[id];
+    const el = hudEditorConfig?.elements[id] ?? base;
     if (!el.visible) {
       return { display: 'none' };
     }
+    const swappedSet = new Set<HudElementId>([
+      'steering',
+      'accelerator',
+      'brake',
+      'clutch',
+      'gears',
+      'horn',
+    ]);
+    const refX = isSwappedControls && swappedSet.has(id) ? 100 - base.x : base.x;
+    const dxVw = clampResponsive(el.x - refX, -18, 18);
+    const dyVh = clampResponsive(el.y - base.y, -18, 18);
+
     const catMult =
       id === 'steering'
-        ? hudEditorConfig.wheelScale
+        ? hudEditorConfig?.wheelScale ?? steeringWheelSize
         : id === 'accelerator' || id === 'brake' || id === 'clutch'
-          ? hudEditorConfig.pedalScale
+          ? hudEditorConfig?.pedalScale ?? 1.0
           : id === 'gps'
-            ? hudEditorConfig.gpsScale
+            ? hudEditorConfig?.gpsScale ?? 1.0
             : 1;
-    const scale = Math.max(0.55, Math.min(1.65, hudEditorConfig.globalScale * el.scale * catMult));
-    const dxVw = el.x - base.x;
-    const dyVh = el.y - base.y;
+    const rawScale = safeHudScale * el.scale * catMult;
+    const maxElementScale = vp.isShortLandscape || (vp.isPortrait && !vp.isTablet) ? 1.15 : 1.45;
+    const scale = clampResponsive(rawScale, 0.6, maxElementScale);
+
     const transforms: string[] = [];
-    if (Math.abs(dxVw) > 0.25 || Math.abs(dyVh) > 0.25) {
+    if (!options?.skipTranslate && (Math.abs(dxVw) > 0.35 || Math.abs(dyVh) > 0.35)) {
       transforms.push(`translate(${dxVw.toFixed(2)}vw, ${dyVh.toFixed(2)}vh)`);
     }
-    if (Math.abs(scale - 1) > 0.01) {
+    if (!options?.skipScale && Math.abs(scale - 1) > 0.01) {
       transforms.push(`scale(${scale.toFixed(3)})`);
     }
     return {
@@ -1056,8 +1104,8 @@ export function GameHUD({
       <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-4 safe-area-hud select-none text-white">
         <div className="pointer-events-auto hud-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-2.5">
           <div className="flex items-center gap-2.5">
-            <Film className="w-4 h-4 text-amber-400" />
-            <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+            <Film className="w-4 h-4 text-[#00D4E8]" />
+            <span className="text-xs font-black uppercase tracking-wider text-[#00D4E8]">
               Trip Replay · {telemetry.activeRoute.code}
             </span>
             <span className="text-xs font-mono text-slate-300 tabular-nums">
@@ -1086,7 +1134,7 @@ export function GameHUD({
               onClick={onCycleCamera}
               className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
-              <Camera className="w-3.5 h-3.5 text-amber-300" />
+              <Camera className="w-3.5 h-3.5 text-[#00D4E8]" />
               {activeCamera.name}
             </button>
             <button
@@ -1101,7 +1149,7 @@ export function GameHUD({
         <div className="pointer-events-auto max-w-2xl w-full mx-auto space-y-1.5">
           {telemetry.replayIncidents && telemetry.replayIncidents.length > 0 && onJumpReplayBookmark && (
             <div className="hud-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto">
-              <span className="text-[10px] font-mono uppercase text-amber-300 shrink-0">Bookmarks:</span>
+              <span className="text-[10px] font-mono uppercase text-[#00D4E8] shrink-0">Bookmarks:</span>
               {telemetry.replayIncidents.map((bm) => (
                 <button
                   key={bm.id}
@@ -1142,7 +1190,7 @@ export function GameHUD({
               max={100}
               value={telemetry.replayProgressPct}
               onChange={(e) => onScrubReplay(Number(e.target.value))}
-              className="flex-1 accent-amber-400 cursor-pointer"
+              className="flex-1 accent-[#168BFF] cursor-pointer"
             />
 
             <span className="text-xs font-mono font-bold text-slate-300 w-10 text-right tabular-nums">
@@ -1220,8 +1268,8 @@ export function GameHUD({
         {/* Top Inspection Bar */}
         <div className="hud-panel flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 pointer-events-auto">
           <div className="flex items-center gap-2 min-w-0">
-            <RotateCw className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+            <RotateCw className="w-4 h-4 text-[#00D4E8] shrink-0" />
+            <span className="text-xs font-black uppercase tracking-wider text-[#00D4E8]">
               360° Coach Inspection
             </span>
             <span
@@ -1347,7 +1395,7 @@ export function GameHUD({
       {telemetry.specialCameraView === 'reverse' && (
         <div className="absolute inset-0 z-[2] pointer-events-none flex items-end justify-center pb-14">
           <div className="relative w-[min(78vw,460px)] h-[36vh] flex flex-col items-center justify-end">
-            <div className="mb-auto px-2.5 py-0.5 rounded-lg bg-[#0b0e14]/90 border border-red-400/50 text-[10px] font-mono font-bold tracking-wider text-red-300">
+            <div className="mb-auto px-2.5 py-0.5 rounded-lg bg-[#101318]/90 border border-red-400/50 text-[10px] font-mono font-bold tracking-wider text-red-300">
               REAR BACKUP CAM · {telemetry.gear}
             </div>
             <svg viewBox="0 0 320 150" className="w-full h-full opacity-85">
@@ -1442,29 +1490,36 @@ export function GameHUD({
         style={{ opacity: hudEditorConfig ? hudEditorConfig.globalOpacity : hudOpacity }}
       >
         {/* TOP HUD ROW */}
-        <div className="flex items-start justify-between gap-1.5 sm:gap-2 min-w-0">
+        <div
+          className={`flex items-start justify-between gap-1.5 sm:gap-2 min-w-0 w-full ${
+            vp.profile === 'portrait_phone' ? 'flex-wrap' : 'flex-nowrap'
+          }`}
+        >
           {/* Top-Left: Route Progress, GPS Navigator Radar & Next Stop */}
           <div
-            className={`pointer-events-auto flex flex-col gap-1 shrink-0 ${
-              isCompactHud
-                ? 'w-[136px] sm:w-[162px] lg:w-52'
-                : isWideHud
-                  ? 'w-[162px] sm:w-[205px] lg:w-72'
-                  : 'w-[148px] sm:w-[178px] lg:w-64'
-            }`}
+            className="pointer-events-auto flex flex-col gap-1 shrink-0"
+            style={{
+              width: `${Math.round(
+                clampResponsive(
+                  vp.topLeftWidthPx * layoutDensityMult * (0.78 + 0.22 * safeHudScale),
+                  128,
+                  vp.isPortrait && !vp.isTablet ? Math.round(vp.width * 0.43) : 288
+                )
+              )}px`,
+            }}
           >
             {/* Route Progress & Next Stop Strip */}
             <div
               data-hud-element="distance"
-              style={getHudStyle('distance', 'top left')}
-              className="hud-panel rounded-xl px-2 py-1 border-[#C8A45B]/25"
+              style={getHudStyle('distance', 'top left', { skipScale: true })}
+              className="hud-panel rounded-xl px-2 py-1 border-[#168BFF]/30"
             >
               <div className="flex items-center justify-between gap-1 text-[9px] lg:text-[10px]">
-                <span className="font-mono font-black text-[#C8A45B] truncate">
+                <span className="font-mono font-black text-[#00D4E8] truncate">
                   {telemetry.activeRoute.code} · {finalStopName}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
-                  {telemetry.scheduleStatus && (
+                  {telemetry.scheduleStatus && !vp.isShortLandscape && (
                     <span
                       className={`px-1 py-0.2 rounded text-[8px] font-mono font-black ${
                         telemetry.scheduleStatus.status === 'DELAYED'
@@ -1485,16 +1540,18 @@ export function GameHUD({
               </div>
               <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden mt-0.5">
                 <div
-                  className="h-full bg-gradient-to-r from-[#A98A4E] via-[#C8A45B] to-emerald-400 transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-[#168BFF] via-[#00D4E8] to-emerald-400 transition-all duration-300"
                   style={{ width: `${tripProgressPct}%` }}
                 />
               </div>
-              <div className="mt-0.5 flex items-center justify-between gap-1 text-[9px] lg:text-[10px]">
-                <div className="font-bold text-emerald-400 truncate">{telemetry.currentStopName}</div>
-                <span className="font-mono font-bold text-[#F5F3ED] shrink-0 tabular-nums">
-                  {fmtDist(telemetry.nextStopDistanceMeters)} · {etaText}
-                </span>
-              </div>
+              {!vp.isShortLandscape && (
+                <div className="mt-0.5 flex items-center justify-between gap-1 text-[9px] lg:text-[10px]">
+                  <div className="font-bold text-emerald-400 truncate">{telemetry.currentStopName}</div>
+                  <span className="font-mono font-bold text-[#F8FAFC] shrink-0 tabular-nums">
+                    {fmtDist(telemetry.nextStopDistanceMeters)} · {etaText}
+                  </span>
+                </div>
+              )}
               {telemetry.gpsRecalculating && (
                 <div className="mt-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[8px] lg:text-[9px] font-mono font-black text-amber-200 truncate">
                   GPS Rerouting · Off-route {Math.round(telemetry.routeDeviationM ?? 0)}m
@@ -1504,15 +1561,14 @@ export function GameHUD({
 
             <div
               data-hud-element="gps"
-              style={getHudStyle('gps', 'top left')}
-              className="hud-panel rounded-xl lg:rounded-2xl p-1.5 lg:p-2.5 border-[#C8A45B]/25"
+              style={getHudStyle('gps', 'top left', { skipScale: true })}
+              className="hud-panel rounded-xl lg:rounded-2xl p-1.5 lg:p-2 border-[#168BFF]/30"
             >
-
-              <div className="flex items-center justify-between gap-1 mb-1 lg:mb-1.5">
+              <div className="flex items-center justify-between gap-1 mb-0.5 lg:mb-1.5">
                 <div className="flex items-center gap-1 min-w-0">
                   {renderManeuverIcon()}
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1 text-[10px] lg:text-xs font-black text-white font-mono tabular-nums truncate">
+                    <div className="flex items-center gap-1 text-[9.5px] lg:text-xs font-black text-white font-mono tabular-nums truncate">
                       {telemetry.highwayCode && (
                         <span className="px-1 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[8px] lg:text-[9px] shrink-0">
                           {telemetry.highwayCode}
@@ -1522,7 +1578,7 @@ export function GameHUD({
                         <span className="px-1 py-0.2 rounded bg-amber-500/25 border border-amber-400/60 text-amber-300 text-[8px] lg:text-[9px] shrink-0">
                           GHAT · NO OVERTAKE
                         </span>
-                      ) : telemetry.roadCategory && (
+                      ) : telemetry.roadCategory && !vp.isShortLandscape && (
                         <span className="hidden sm:inline px-1 py-0.2 rounded bg-white/10 border border-white/15 text-slate-200 text-[8px] shrink-0">
                           {telemetry.roadCategory === 'nh_expressway'
                             ? '6-LANE NH'
@@ -1543,9 +1599,11 @@ export function GameHUD({
                         {fmtDist(telemetry.maneuverDistance)} · {telemetry.nextManeuver.toUpperCase()}
                       </span>
                     </div>
-                    <div className="text-[8px] lg:text-[10px] text-slate-300 truncate">
-                      {telemetry.upcomingJunctionName || telemetry.nextRoadName}
-                    </div>
+                    {!vp.isShortLandscape && (
+                      <div className="text-[8px] lg:text-[10px] text-slate-300 truncate">
+                        {telemetry.upcomingJunctionName || telemetry.nextRoadName}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <button
@@ -1558,9 +1616,16 @@ export function GameHUD({
 
               {/* SVG Minimap (Bounded City Grid + Statewide Highway Corridors + Convoy Peers) */}
               <div
-                className={`w-full rounded-lg lg:rounded-xl bg-[#0b0e14] border border-white/10 overflow-hidden relative ${
-                  isCompactHud ? 'h-12 short:h-10 lg:h-24' : 'h-14 short:h-12 lg:h-28'
-                }`}
+                className="w-full rounded-lg lg:rounded-xl bg-[#101318] border border-white/10 overflow-hidden relative"
+                style={{
+                  height: `${Math.round(
+                    clampResponsive(
+                      vp.gpsMapHeightPx * (isCompactHud ? 0.88 : 1.0),
+                      34,
+                      124
+                    )
+                  )}px`,
+                }}
               >
                 <svg
                   viewBox={
@@ -1711,7 +1776,7 @@ export function GameHUD({
                   </span>
                 </div>
                 {telemetry.nextTownName && telemetry.nextTownName !== telemetry.currentStopName && (
-                  <div className="text-[8px] lg:text-[9px] text-amber-300/90 font-mono truncate">
+                  <div className="text-[8px] lg:text-[9px] text-[#00D4E8]/90 font-mono truncate">
                     Next town: {telemetry.nextTownName} ({fmtDist(telemetry.nextTownDistanceMeters)})
                   </div>
                 )}
@@ -1724,8 +1789,13 @@ export function GameHUD({
           </div>
 
           {/* Top-Center: Speed Limit, Signal, Weather & Dynamic Action Prompts */}
-          <div className="flex flex-col items-center gap-1 min-w-0 max-w-[230px] sm:max-w-xs lg:max-w-md shrink">
-            <div className="pointer-events-auto hud-panel flex items-center gap-1 sm:gap-1.5 rounded-xl lg:rounded-2xl px-1.5 sm:px-2.5 py-1">
+          <div
+            className={`flex flex-col items-center gap-1 min-w-0 shrink ${
+              vp.profile === 'portrait_phone' ? 'order-last w-full pt-0.5' : ''
+            }`}
+            style={{ maxWidth: `${vp.topCenterMaxWidthPx}px` }}
+          >
+            <div className="pointer-events-auto hud-panel flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 sm:gap-1.5 rounded-xl lg:rounded-2xl px-1.5 sm:px-2 py-1 max-w-full overflow-x-auto">
               {/* Speed Limit Sign */}
               <div
                 className={`w-7 h-7 lg:w-9 lg:h-9 rounded-full border-2 lg:border-4 flex flex-col items-center justify-center font-mono font-black leading-none shrink-0 ${
@@ -1786,7 +1856,7 @@ export function GameHUD({
               {/* Quick 1-Tap Windshield Wipers Toggle [P] */}
               <button
                 data-hud-element="wipers"
-                style={getHudStyle('wipers', 'top center')}
+                style={getHudStyle('wipers', 'top center', { skipScale: true })}
                 onClick={() => {
                   haptic(10);
                   onToggleWipers();
@@ -1807,19 +1877,19 @@ export function GameHUD({
               {/* Quick 1-Tap Headlights Toggle [L] */}
               <button
                 data-hud-element="headlights"
-                style={getHudStyle('headlights', 'top center')}
+                style={getHudStyle('headlights', 'top center', { skipScale: true })}
                 onClick={() => {
                   haptic(10);
                   onToggleHeadlights();
                 }}
                 className={`inline-flex items-center gap-1 px-1.5 py-1 lg:px-2 lg:py-1.5 rounded-lg lg:rounded-xl border text-[10px] lg:text-[11px] font-bold cursor-pointer shrink-0 ${
                   telemetry.headlightsOn
-                    ? 'bg-[#C8A45B]/25 border-[#C8A45B] text-[#F5F3ED]'
-                    : 'bg-white/10 border-white/10 text-neutral-300 hover:bg-white/20'
+                    ? 'bg-[#168BFF]/25 border-[#00D4E8] text-[#F8FAFC]'
+                    : 'bg-white/10 border-white/10 text-slate-300 hover:bg-white/20'
                 }`}
                 title="Toggle Headlights [L]"
               >
-                <Lightbulb className={`w-3.5 h-3.5 ${telemetry.headlightsOn ? 'text-[#C8A45B]' : ''}`} />
+                <Lightbulb className={`w-3.5 h-3.5 ${telemetry.headlightsOn ? 'text-[#00D4E8]' : ''}`} />
                 <span className="hidden xl:inline">{telemetry.headlightsOn ? 'Lights ON' : 'Lights'}</span>
               </button>
 
@@ -1863,10 +1933,10 @@ export function GameHUD({
                     haptic(10);
                     onInspectBus();
                   }}
-                  className="inline-flex items-center gap-1 px-1.5 py-1 lg:px-2 lg:py-1.5 rounded-lg lg:rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-[10px] lg:text-[11px] font-bold text-neutral-200 cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-1.5 py-1 lg:px-2 lg:py-1.5 rounded-lg lg:rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-[10px] lg:text-[11px] font-bold text-slate-200 cursor-pointer shrink-0"
                   title="360° Exterior Damage Inspection"
                 >
-                  <Eye className="w-3.5 h-3.5 text-amber-300" />
+                  <Eye className="w-3.5 h-3.5 text-[#00D4E8]" />
                   <span className="hidden xl:inline">Inspect</span>
                 </button>
               )}
@@ -1878,7 +1948,7 @@ export function GameHUD({
                     ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
                     : telemetry.surfaceType === 'ghat_hill'
                       ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
-                      : 'bg-white/5 border-white/10 text-neutral-300'
+                      : 'bg-white/5 border-white/10 text-slate-300'
                 }`}
                 title="Active Road Surface"
               >
@@ -1893,8 +1963,8 @@ export function GameHUD({
                   }}
                   className={`inline-flex items-center gap-1 px-1.5 py-1 lg:px-2 lg:py-1.5 rounded-lg lg:rounded-xl border text-[10px] lg:text-[11px] font-bold cursor-pointer shrink-0 ${
                     showBusInfoSheet
-                      ? 'bg-[#C8A45B]/30 border-[#C8A45B] text-[#F5F3ED]'
-                      : 'bg-white/10 border-white/10 text-[#C8A45B] hover:bg-white/20'
+                      ? 'bg-[#168BFF]/30 border-[#168BFF] text-[#F8FAFC]'
+                      : 'bg-white/10 border-white/10 text-[#00D4E8] hover:bg-white/20'
                   }`}
                   title="Bus Service Manifest & Route Schedule"
                 >
@@ -1913,8 +1983,8 @@ export function GameHUD({
                   telemetry.controlRoomCall && !telemetry.controlRoomCall.resolved
                     ? 'bg-amber-500 border-amber-200 text-neutral-950 shadow-md shadow-amber-500/30'
                     : showControlRoomModal
-                      ? 'bg-[#C8A45B]/30 border-[#C8A45B] text-[#F5F3ED]'
-                      : 'bg-white/10 border-white/15 text-[#C8A45B] hover:bg-white/20'
+                      ? 'bg-[#168BFF]/30 border-[#168BFF] text-[#F8FAFC]'
+                      : 'bg-white/10 border-white/15 text-[#00D4E8] hover:bg-white/20'
                 }`}
                 title="Tamil Nadu Transport Control Room Dispatch"
               >
@@ -1930,7 +2000,7 @@ export function GameHUD({
 
             <div
               data-hud-element="warnings"
-              style={getHudStyle('warnings', 'top center')}
+              style={getHudStyle('warnings', 'top center', { skipScale: true })}
               className="flex flex-col items-center gap-1 max-w-full"
             >
             {latestCrash && visibleCrashId === latestCrash.id && (
@@ -2064,7 +2134,7 @@ export function GameHUD({
 
             {/* Incoming Live Control Room Dispatch Banner */}
             {telemetry.controlRoomCall && !telemetry.controlRoomCall.resolved && (
-              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-sm rounded-xl bg-[#101114]/96 border border-amber-400/70 p-2.5 shadow-2xl space-y-1.5 text-left">
+              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-sm rounded-xl bg-[#101318]/96 border border-amber-400/70 p-2.5 shadow-2xl space-y-1.5 text-left">
                 <div className="flex items-center justify-between gap-2 text-[10px]">
                   <span className="font-mono font-black uppercase text-amber-300 flex items-center gap-1 truncate">
                     <PhoneCall className="w-3 h-3 shrink-0" />
@@ -2104,7 +2174,7 @@ export function GameHUD({
                   ))}
                   <button
                     onClick={() => setShowControlRoomModal(true)}
-                    className="ml-auto px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[9px] font-bold text-amber-300 cursor-pointer"
+                    className="ml-auto px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[9px] font-bold text-[#00D4E8] cursor-pointer"
                   >
                     Radio Console
                   </button>
@@ -2284,14 +2354,14 @@ export function GameHUD({
 
             {/* Terminal Operations HUD Card (visible inside terminal zone) */}
             {telemetry.terminalOps?.isInTerminalZone && (
-              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-[380px] rounded-xl bg-[#101114]/95 border border-[#C8A45B]/45 p-2.5 shadow-xl text-left space-y-1.5">
+              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-[380px] rounded-xl bg-[#101318]/95 border border-[#168BFF]/40 p-2.5 shadow-xl text-left space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1 text-[10px] font-bold text-[#C8A45B] truncate">
+                    <div className="flex items-center gap-1 text-[10px] font-bold text-[#00D4E8] truncate">
                       <Building2 className="w-3 h-3 shrink-0" />
                       <span className="truncate">{telemetry.terminalOps.terminalNameTa}</span>
                     </div>
-                    <div className="text-[11px] font-black text-[#F5F3ED] truncate">
+                    <div className="text-[11px] font-black text-[#F8FAFC] truncate">
                       {telemetry.terminalOps.terminalNameEn}
                     </div>
                   </div>
@@ -2300,7 +2370,7 @@ export function GameHUD({
                       className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-black tabular-nums ${
                         telemetry.terminalOps.isGateSpeedViolation
                           ? 'bg-red-950 border-red-400 text-red-200'
-                          : 'bg-[#C8A45B]/15 border-[#C8A45B]/40 text-[#C8A45B]'
+                          : 'bg-[#168BFF]/15 border-[#168BFF]/40 text-[#00D4E8]'
                       }`}
                     >
                       GATE {telemetry.terminalOps.speedLimitKmh} KM/H
@@ -2332,7 +2402,7 @@ export function GameHUD({
                       </strong>
                     </span>
                   </div>
-                  <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9px] font-bold text-amber-200">
+                  <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9px] font-bold text-slate-200">
                     {telemetry.terminalOps.crowdLevelLabel} · {telemetry.terminalOps.demandMultiplier.toFixed(2)}x
                   </span>
                 </div>
@@ -2357,7 +2427,7 @@ export function GameHUD({
                         }}
                         className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border cursor-pointer transition-colors ${
                           isSelected
-                            ? 'bg-[#C8A45B] border-[#F5F3ED] text-[#101114]'
+                            ? 'bg-[#168BFF] border-[#00D4E8] text-white'
                             : isAssigned
                               ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-200 hover:bg-emerald-900'
                               : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/15'
@@ -2370,7 +2440,7 @@ export function GameHUD({
                   })}
                   <button
                     onClick={() => setShowDepartureBoard((v) => !v)}
-                    className="ml-auto px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 border border-white/15 text-[9px] font-bold text-[#C8A45B] cursor-pointer"
+                    className="ml-auto px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 border border-white/15 text-[9px] font-bold text-[#00D4E8] cursor-pointer"
                   >
                     {showDepartureBoard ? 'Hide Board' : 'Departures'}
                   </button>
@@ -2448,14 +2518,14 @@ export function GameHUD({
 
                 {/* Expandable Live Departure Board */}
                 {showDepartureBoard && (
-                  <div className="mt-1 pt-1.5 border-t border-[#C8A45B]/25 space-y-1 max-h-32 overflow-y-auto">
+                  <div className="mt-1 pt-1.5 border-t border-[#168BFF]/25 space-y-1 max-h-32 overflow-y-auto">
                     {telemetry.terminalOps.departures.map((row, idx) => (
                       <div
                         key={`${row.serviceNo}_${idx}`}
                         className="flex items-center justify-between gap-2 text-[9px] px-1.5 py-0.5 rounded bg-black/50 border border-white/5"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-mono font-black text-[#C8A45B] shrink-0">
+                          <span className="font-mono font-black text-[#00D4E8] shrink-0">
                             {row.serviceNo}
                           </span>
                           <span className="text-slate-200 truncate">
@@ -2487,28 +2557,30 @@ export function GameHUD({
 
           {/* Top-Right: Compact Stats + Camera + Fullscreen + Mute + Pause */}
           <div className="pointer-events-auto flex flex-col items-end gap-1 relative shrink-0">
-            <div className="flex items-center gap-1 lg:gap-1.5">
+            <div className="flex items-center gap-1 lg:gap-1.5 flex-wrap justify-end">
               <div
                 data-hud-element="passengers"
-                style={getHudStyle('passengers', 'top right')}
-                className="hud-panel rounded-xl lg:rounded-2xl px-2 lg:px-3 py-1 lg:py-1.5 flex items-center gap-1.5 lg:gap-2.5 text-[10px] lg:text-[11px] border-[#C8A45B]/25"
+                style={getHudStyle('passengers', 'top right', { skipScale: true })}
+                className="hud-panel rounded-xl lg:rounded-2xl px-1.5 sm:px-2 lg:px-3 py-1 lg:py-1.5 flex items-center gap-1.5 lg:gap-2.5 text-[9.5px] sm:text-[10px] lg:text-[11px] border-[#168BFF]/30"
               >
                 <div>
-                  <div className="text-[8px] lg:text-[9px] text-neutral-400">Fares</div>
+                  <div className="text-[7.5px] lg:text-[9px] text-slate-400">Fares</div>
                   <div className="font-mono font-black text-emerald-400 tabular-nums">
                     ₹{telemetry.totalEarnings}
                   </div>
                 </div>
-                <div className="hidden lg:block">
-                  <div className="text-[9px] text-neutral-400 flex items-center gap-0.5">
-                    <Ticket className="w-2.5 h-2.5" /> Tix
+                {!vp.hideSecondaryTopStats && (
+                  <div className="hidden lg:block">
+                    <div className="text-[9px] text-slate-400 flex items-center gap-0.5">
+                      <Ticket className="w-2.5 h-2.5" /> Tix
+                    </div>
+                    <div className="font-mono font-bold text-sky-300 tabular-nums">
+                      {telemetry.ticketsIssued}
+                    </div>
                   </div>
-                  <div className="font-mono font-bold text-sky-300 tabular-nums">
-                    {telemetry.ticketsIssued}
-                  </div>
-                </div>
+                )}
                 <div>
-                  <div className="text-[8px] lg:text-[9px] text-neutral-400 flex items-center gap-0.5">
+                  <div className="text-[7.5px] lg:text-[9px] text-slate-400 flex items-center gap-0.5">
                     <Users className="w-2.5 h-2.5" /> Pax
                   </div>
                   <div className="font-mono font-bold tabular-nums">
@@ -2518,14 +2590,16 @@ export function GameHUD({
                     )}
                   </div>
                 </div>
-                <div className="hidden xl:block">
-                  <div className="text-[9px] text-neutral-400">Happy</div>
-                  <div className="font-mono font-bold text-[#C8A45B] tabular-nums">
-                    {telemetry.passengerSatisfaction}%
+                {!vp.hideSecondaryTopStats && (
+                  <div className="hidden xl:block">
+                    <div className="text-[9px] text-slate-400">Happy</div>
+                    <div className="font-mono font-bold text-[#00D4E8] tabular-nums">
+                      {telemetry.passengerSatisfaction}%
+                    </div>
                   </div>
-                </div>
+                )}
                 <div>
-                  <div className="text-[8px] lg:text-[9px] text-neutral-400">
+                  <div className="text-[7.5px] lg:text-[9px] text-slate-400">
                     {telemetry.gameMode === 'free' ? 'Mode' : 'Time'}
                   </div>
                   <div className="font-mono font-bold text-sky-300 tabular-nums">
@@ -2536,12 +2610,12 @@ export function GameHUD({
 
               <button
                 data-hud-element="camera"
-                style={getHudStyle('camera', 'top right')}
+                style={getHudStyle('camera', 'top right', { skipScale: true })}
                 onClick={() => toggleMenu('camera')}
-                className={`min-w-[34px] min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] px-2 lg:px-2.5 rounded-xl border cursor-pointer shadow-lg flex items-center gap-1 text-[10px] lg:text-[11px] font-bold transition-colors ${
+                className={`min-w-[32px] min-h-[32px] sm:min-w-[34px] sm:min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] px-1.5 sm:px-2 lg:px-2.5 rounded-xl border cursor-pointer shadow-lg flex items-center gap-1 text-[10px] lg:text-[11px] font-bold transition-colors ${
                   showCameraMenu
-                    ? 'sim-btn-amber border-[#C8A45B]'
-                    : 'hud-panel hover:border-[#C8A45B]/55 text-[#C8A45B]'
+                    ? 'sim-btn-amber border-[#00D4E8]'
+                    : 'hud-panel hover:border-[#168BFF]/55 text-[#00D4E8]'
                 }`}
                 title="Switch Camera Angle [C]"
               >
@@ -2555,11 +2629,11 @@ export function GameHUD({
 
               <button
                 onClick={toggleFullscreen}
-                className="min-w-[34px] min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] p-1.5 lg:p-2 rounded-xl hud-panel hover:border-white/25 cursor-pointer flex items-center justify-center"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[34px] sm:min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] p-1.5 lg:p-2 rounded-xl hud-panel hover:border-white/25 cursor-pointer flex items-center justify-center"
                 title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Gameplay'}
               >
                 {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4 text-[#C8A45B]" />
+                  <Minimize2 className="w-4 h-4 text-[#00D4E8]" />
                 ) : (
                   <Maximize2 className="w-4 h-4 text-slate-200" />
                 )}
@@ -2567,7 +2641,7 @@ export function GameHUD({
 
               <button
                 onClick={onToggleMute}
-                className="min-w-[34px] min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] p-1.5 lg:p-2 rounded-xl hud-panel hover:border-white/25 cursor-pointer flex items-center justify-center"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[34px] sm:min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] p-1.5 lg:p-2 rounded-xl hud-panel hover:border-white/25 cursor-pointer flex items-center justify-center"
                 title={isMuted ? 'Unmute' : 'Mute'}
               >
                 {isMuted ? (
@@ -2579,12 +2653,12 @@ export function GameHUD({
 
               <button
                 data-hud-element="pause"
-                style={getHudStyle('pause', 'top right')}
+                style={getHudStyle('pause', 'top right', { skipScale: true })}
                 onClick={onPause}
-                className="min-w-[34px] min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] p-1.5 lg:p-2 rounded-xl hud-panel hover:border-[#C8A45B]/55 cursor-pointer flex items-center justify-center"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[34px] sm:min-h-[34px] lg:min-w-[40px] lg:min-h-[40px] p-1.5 lg:p-2 rounded-xl hud-panel hover:border-[#168BFF]/55 cursor-pointer flex items-center justify-center"
                 title="Pause [Esc]"
               >
-                <Pause className="w-4 h-4 text-[#F5F3ED]" />
+                <Pause className="w-4 h-4 text-[#F8FAFC]" />
               </button>
             </div>
 
@@ -2618,34 +2692,34 @@ export function GameHUD({
                 </div>
               )}
 
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 flex-wrap justify-end">
                 <button
                   onClick={() => {
                     haptic(8);
                     onPeekMirror(telemetry.mirrorPeek === 'left' ? null : 'left');
                   }}
-                  className={`px-2 py-0.5 rounded-lg border text-[9px] lg:text-[10px] font-bold cursor-pointer ${
+                  className={`px-1.5 sm:px-2 py-0.5 rounded-lg border text-[8.5px] sm:text-[9px] lg:text-[10px] font-bold cursor-pointer ${
                     telemetry.mirrorPeek === 'left'
-                      ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
-                      : 'bg-[#0b0e14]/85 border-white/10 text-slate-300 hover:text-white'
+                      ? 'bg-[#168BFF] text-white border-[#00D4E8]'
+                      : 'bg-[#101318]/85 border-white/10 text-slate-300 hover:text-white'
                   }`}
                   title="Glance Left Side Mirror"
                 >
-                  ◀ L-Mirror
+                  ◀ L-Mir
                 </button>
                 <button
                   onClick={() => {
                     haptic(8);
                     onPeekMirror(telemetry.mirrorPeek === 'right' ? null : 'right');
                   }}
-                  className={`px-2 py-0.5 rounded-lg border text-[9px] lg:text-[10px] font-bold cursor-pointer ${
+                  className={`px-1.5 sm:px-2 py-0.5 rounded-lg border text-[8.5px] sm:text-[9px] lg:text-[10px] font-bold cursor-pointer ${
                     telemetry.mirrorPeek === 'right'
-                      ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
-                      : 'bg-[#0b0e14]/85 border-white/10 text-slate-300 hover:text-white'
+                      ? 'bg-[#168BFF] text-white border-[#00D4E8]'
+                      : 'bg-[#101318]/85 border-white/10 text-slate-300 hover:text-white'
                   }`}
                   title="Glance Right Side Mirror"
                 >
-                  R-Mirror ▶
+                  R-Mir ▶
                 </button>
                 {onToggleCockpitHudMode && (
                   <button
@@ -2653,22 +2727,24 @@ export function GameHUD({
                       haptic(8);
                       onToggleCockpitHudMode();
                     }}
-                    className={`px-2 py-0.5 rounded-lg border text-[9px] lg:text-[10px] font-bold cursor-pointer ${
+                    className={`px-1.5 sm:px-2 py-0.5 rounded-lg border text-[8.5px] sm:text-[9px] lg:text-[10px] font-bold cursor-pointer ${
                       cockpitHudMode === 'full_cockpit'
-                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                        ? 'bg-[#168BFF]/25 border-[#00D4E8]/55 text-sky-100'
                         : 'bg-emerald-600/30 border-emerald-400/50 text-emerald-200'
                     }`}
                     title="Switch between Full Cockpit minimal bar and Driving Assistance analog dials"
                   >
-                    {cockpitHudMode === 'full_cockpit' ? 'Cockpit HUD' : 'Assist HUD'}
+                    {cockpitHudMode === 'full_cockpit' ? 'Cockpit' : 'Assist'}
                   </button>
                 )}
-                <button
-                  onClick={onResetCameraLook}
-                  className="px-2 py-0.5 rounded-lg bg-[#0b0e14]/85 border border-white/10 text-[9px] lg:text-[10px] text-slate-300 hover:text-white cursor-pointer"
-                >
-                  Reset View
-                </button>
+                {!vp.isShortLandscape && (
+                  <button
+                    onClick={onResetCameraLook}
+                    className="px-1.5 sm:px-2 py-0.5 rounded-lg bg-[#101318]/85 border border-white/10 text-[8.5px] sm:text-[9px] lg:text-[10px] text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    Reset View
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2682,7 +2758,7 @@ export function GameHUD({
                       onCycleCamera();
                       setActiveMenu('none');
                     }}
-                    className="text-amber-400 cursor-pointer"
+                    className="text-[#00D4E8] cursor-pointer"
                   >
                     Cycle [C]
                   </button>
@@ -2730,8 +2806,8 @@ export function GameHUD({
                           }}
                           className={`px-2 py-1.5 rounded-xl text-center text-[11px] font-bold border cursor-pointer ${
                             telemetry.specialCameraView === sv.id
-                              ? 'sim-btn-amber border-amber-300'
-                              : 'bg-[#0b0e14]/85 border-white/10 text-slate-200 hover:bg-white/10'
+                              ? 'sim-btn-amber border-[#00D4E8]'
+                              : 'bg-[#101318]/85 border-white/10 text-slate-200 hover:bg-white/10'
                           }`}
                         >
                           {sv.label}
@@ -2746,29 +2822,40 @@ export function GameHUD({
         </div>
 
         {/* BOTTOM MOBILE-FIRST DRIVING INTERFACE */}
-        <div className="flex flex-wrap sm:flex-nowrap items-end justify-between gap-1.5 sm:gap-2 w-full min-w-0">
-          {/* LEFT SIDE: Steering Control + Indicators + Hazard */}
+        <div
+          className={
+            vp.isPortrait
+              ? 'grid grid-cols-2 items-end gap-x-2 gap-y-1.5 w-full min-w-0'
+              : 'flex flex-nowrap items-end justify-between gap-1.5 sm:gap-2 w-full min-w-0'
+          }
+        >
+          {/* STEERING DOCK (Left by default; Right when Left/Right Control Layout is Swapped) */}
           <div
-            className="pointer-events-auto flex flex-col items-start gap-1.5 shrink-0 origin-bottom-left"
-            style={{
-              transform: !hudEditorConfig && safeHudScale !== 1 ? `scale(${safeHudScale})` : undefined,
-            }}
+            className={`pointer-events-auto flex flex-col gap-1 shrink-0 ${
+              vp.isPortrait
+                ? isSwappedControls
+                  ? 'col-start-2 row-start-2 justify-self-end items-end origin-bottom-right'
+                  : 'col-start-1 row-start-2 justify-self-start items-start origin-bottom-left'
+                : isSwappedControls
+                  ? 'order-3 items-end origin-bottom-right'
+                  : 'order-1 items-start origin-bottom-left'
+            }`}
           >
             {/* Indicator & Hazard Row */}
             <div
               data-hud-element="indicators"
-              style={getHudStyle('indicators', 'bottom left')}
-              className="flex items-center gap-1 hud-panel rounded-xl p-1 border-[#C8A45B]/25"
+              style={getHudStyle('indicators', isSwappedControls ? 'bottom right' : 'bottom left')}
+              className="flex items-center gap-1 hud-panel rounded-xl p-0.5 sm:p-1 border-[#168BFF]/30"
             >
               <button
                 onClick={() => {
                   haptic(10);
                   onToggleLeftIndicator();
                 }}
-                className={`min-w-[36px] min-h-[32px] lg:min-w-[44px] lg:min-h-[40px] px-1.5 lg:px-2.5 rounded-lg text-[10px] lg:text-xs font-black border cursor-pointer ${
+                className={`min-w-[34px] min-h-[30px] lg:min-w-[44px] lg:min-h-[40px] px-1.5 lg:px-2.5 rounded-lg text-[10px] lg:text-xs font-black border cursor-pointer ${
                   telemetry.leftIndicator || telemetry.hazardLights
                     ? 'bg-amber-500 border-amber-300 text-neutral-950'
-                    : 'bg-white/5 border-white/10 text-neutral-300'
+                    : 'bg-white/5 border-white/10 text-slate-300'
                 }`}
                 title="Left Indicator [Q]"
               >
@@ -2779,10 +2866,10 @@ export function GameHUD({
                   haptic(10);
                   onToggleHazardLights();
                 }}
-                className={`min-w-[34px] min-h-[32px] lg:min-w-[44px] lg:min-h-[40px] px-1.5 lg:px-2.5 rounded-lg text-[10px] lg:text-xs font-black border cursor-pointer ${
+                className={`min-w-[32px] min-h-[30px] lg:min-w-[44px] lg:min-h-[40px] px-1.5 lg:px-2.5 rounded-lg text-[10px] lg:text-xs font-black border cursor-pointer ${
                   telemetry.hazardLights
                     ? 'bg-red-500 border-red-300 text-white'
-                    : 'bg-white/5 border-white/10 text-neutral-300'
+                    : 'bg-white/5 border-white/10 text-slate-300'
                 }`}
                 title="Hazard Lights [X]"
               >
@@ -2793,10 +2880,10 @@ export function GameHUD({
                   haptic(10);
                   onToggleRightIndicator();
                 }}
-                className={`min-w-[36px] min-h-[32px] lg:min-w-[44px] lg:min-h-[40px] px-1.5 lg:px-2.5 rounded-lg text-[10px] lg:text-xs font-black border cursor-pointer ${
+                className={`min-w-[34px] min-h-[30px] lg:min-w-[44px] lg:min-h-[40px] px-1.5 lg:px-2.5 rounded-lg text-[10px] lg:text-xs font-black border cursor-pointer ${
                   telemetry.rightIndicator || telemetry.hazardLights
                     ? 'bg-amber-500 border-amber-300 text-neutral-950'
-                    : 'bg-white/5 border-white/10 text-neutral-300'
+                    : 'bg-white/5 border-white/10 text-slate-300'
                 }`}
                 title="Right Indicator [Z]"
               >
@@ -2806,11 +2893,24 @@ export function GameHUD({
 
             {/* Steering Modes: Large Realistic Ashok Leyland Virtual Wheel / Multi-Touch Arrows / Gyro Tilt */}
             {steeringMode === 'wheel' && (() => {
-              const safeWheelSize = Math.max(0.75, Math.min(1.25, steeringWheelSize));
+              const rawWheelScale = clampResponsive(
+                hudEditorConfig?.wheelScale ?? steeringWheelSize,
+                0.7,
+                1.35
+              );
               const safeOffsetX = Math.max(-24, Math.min(48, steeringWheelOffsetX));
               const safeOffsetY = Math.max(-16, Math.min(64, steeringWheelOffsetY));
-              const visualWheelPx = Math.round(236 * safeWheelSize);
-              const hitTargetPx = Math.round(296 * safeWheelSize);
+              const responsiveBaseWheel = Math.min(220, Math.round(vp.maxWheelPx * 0.92));
+              const visualWheelPx = Math.round(
+                clampResponsive(
+                  responsiveBaseWheel * rawWheelScale * (0.68 + 0.32 * safeHudScale),
+                  92,
+                  vp.maxWheelPx
+                )
+              );
+              const hitTargetPx = Math.round(
+                clampResponsive(visualWheelPx * 1.16, visualWheelPx + 8, vp.maxWheelHitPx)
+              );
               const keyboardVisualSteer =
                 Math.abs(telemetry.steerAngle) > 0.005
                   ? Math.max(-1, Math.min(1, telemetry.steerAngle / 0.62))
@@ -2819,10 +2919,14 @@ export function GameHUD({
                 Math.abs(wheelSteerVisual) > 0.004 ? wheelSteerVisual : keyboardVisualSteer;
               const isActivelyTurning = Math.abs(displayedWheelSteer) > 0.04;
 
-              const wheelHudStyle = getHudStyle('steering', 'bottom left');
+              const wheelHudStyle = getHudStyle(
+                'steering',
+                isSwappedControls ? 'bottom right' : 'bottom left',
+                { skipScale: true }
+              );
               const baseOffsetTx =
                 safeOffsetX !== 0 || safeOffsetY !== 0
-                  ? `translate(${safeOffsetX}px, ${-safeOffsetY}px)`
+                  ? `translate(${isSwappedControls ? -safeOffsetX : safeOffsetX}px, ${-safeOffsetY}px)`
                   : '';
               const mergedWheelTransform = [wheelHudStyle.transform, baseOffsetTx]
                 .filter(Boolean)
@@ -2836,25 +2940,25 @@ export function GameHUD({
                   onPointerUp={handleWheelPointerUp}
                   onPointerCancel={handleWheelPointerUp}
                   onLostPointerCapture={handleWheelPointerUp}
-                  className="relative -m-2 sm:-m-3 rounded-full flex items-center justify-center touch-none cursor-grab active:cursor-grabbing select-none"
+                  className="relative -m-1 sm:-m-2 rounded-full flex items-center justify-center touch-none cursor-grab active:cursor-grabbing select-none"
                   style={{
                     ...wheelHudStyle,
-                    width: `min(${hitTargetPx}px, 50vw, 60dvh)`,
-                    height: `min(${hitTargetPx}px, 50vw, 60dvh)`,
+                    width: `${hitTargetPx}px`,
+                    height: `${hitTargetPx}px`,
                     transform: mergedWheelTransform || undefined,
                   }}
                   aria-label="Virtual Steering Wheel"
                 >
-                  {/* Visual Ashok Leyland Wheel (220-260px default, nested inside 280-320px expanded thumb touch target) */}
+                  {/* Visual Ashok Leyland Wheel scaled smoothly by viewport + user size without overlapping GPS */}
                   <div
                     className={`relative rounded-full flex items-center justify-center shadow-[0_14px_34px_rgba(0,0,0,0.75)] border transition-colors ${
                       isActivelyTurning
-                        ? 'bg-neutral-950/60 border-amber-400/50'
-                        : 'bg-neutral-950/50 border-white/15'
+                        ? 'bg-[#101318]/65 border-[#168BFF]/65'
+                        : 'bg-[#101318]/50 border-white/15'
                     }`}
                     style={{
-                      width: `min(${visualWheelPx}px, 42vw, 52dvh)`,
-                      height: `min(${visualWheelPx}px, 42vw, 52dvh)`,
+                      width: `${visualWheelPx}px`,
+                      height: `${visualWheelPx}px`,
                     }}
                   >
                     <svg
@@ -2879,8 +2983,8 @@ export function GameHUD({
                       {/* Molded thumb rests at 9:30 and 2:30 */}
                       <path d="M23 94 Q32 104 24 116" fill="none" stroke="#334155" strokeWidth="8" strokeLinecap="round" />
                       <path d="M217 94 Q208 104 216 116" fill="none" stroke="#334155" strokeWidth="8" strokeLinecap="round" />
-                      {/* Top 12 o'clock amber alignment stripe */}
-                      <rect x="113" y="8" width="14" height="24" rx="4" fill="#f59e0b" stroke="#fde68a" strokeWidth="1" />
+                      {/* Top 12 o'clock cyan-silver alignment stripe */}
+                      <rect x="113" y="8" width="14" height="24" rx="4" fill="#00D4E8" stroke="#E2E8F0" strokeWidth="1" />
 
                       {/* 3 Contoured Ashok Leyland metallic spokes (top window kept clear) */}
                       <path d="M28 111 L86 113 L86 131 L28 129 Z" fill="#1e293b" stroke="#475569" strokeWidth="1.5" />
@@ -2892,11 +2996,11 @@ export function GameHUD({
 
                       {/* Cushioned Central Horn Pad */}
                       <circle cx="120" cy="122" r="36" fill="#0b111b" stroke="#334155" strokeWidth="4" />
-                      <circle cx="120" cy="122" r="29" fill="#111827" stroke="#f59e0b" strokeWidth="2" />
-                      <text x="120" y="118" textAnchor="middle" fill="#fbbf24" fontSize="11.5" fontWeight="900" letterSpacing="1.2">
+                      <circle cx="120" cy="122" r="29" fill="#101318" stroke="#168BFF" strokeWidth="2" />
+                      <text x="120" y="118" textAnchor="middle" fill="#F8FAFC" fontSize="11.5" fontWeight="900" letterSpacing="1.2">
                         ASHOK
                       </text>
-                      <text x="120" y="131" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontWeight="800" letterSpacing="1.4">
+                      <text x="120" y="131" textAnchor="middle" fill="#00D4E8" fontSize="8.5" fontWeight="800" letterSpacing="1.4">
                         TNSTC
                       </text>
                     </svg>
@@ -2908,7 +3012,7 @@ export function GameHUD({
             {steeringMode === 'arrows' && (
               <div
                 data-hud-element="steering"
-                style={getHudStyle('steering', 'bottom left')}
+                style={getHudStyle('steering', isSwappedControls ? 'bottom right' : 'bottom left')}
                 className="flex items-center gap-2"
               >
                 <button
@@ -2961,7 +3065,7 @@ export function GameHUD({
             {steeringMode === 'tilt' && (
               <div
                 data-hud-element="steering"
-                style={getHudStyle('steering', 'bottom left')}
+                style={getHudStyle('steering', isSwappedControls ? 'bottom right' : 'bottom left')}
                 className="flex flex-col gap-1.5"
               >
                 {!tiltPermitted ? (
@@ -3026,9 +3130,17 @@ export function GameHUD({
 
           {/* CENTER-BOTTOM: Full Cockpit Minimal Bar OR Ashok Leyland Analog Assistance Cluster */}
           <div
-            className="pointer-events-auto relative order-first sm:order-none w-full sm:w-auto flex flex-col items-center gap-1 min-w-0 shrink origin-bottom"
+            className={`pointer-events-auto relative flex flex-col items-center gap-1 min-w-0 shrink origin-bottom ${
+              vp.isPortrait ? 'col-span-2 row-start-1 justify-self-center w-full' : 'order-2 w-auto'
+            }`}
             style={{
-              transform: !hudEditorConfig && safeHudScale !== 1 ? `scale(${safeHudScale})` : undefined,
+              transform: `scale(${Number(
+                clampResponsive(
+                  vp.clusterScale * (0.72 + 0.28 * safeHudScale),
+                  0.66,
+                  1.18
+                ).toFixed(3)
+              )})`,
             }}
           >
             {/* Collapsible Cab & Lights Popover Drawer */}
@@ -3087,8 +3199,8 @@ export function GameHUD({
                     onClick={onToggleHeadlights}
                     className={`min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer ${
                       telemetry.headlightsOn
-                        ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                        : 'bg-white/5 border-white/10 text-neutral-300'
+                        ? 'bg-[#168BFF]/25 border-[#168BFF] text-sky-100'
+                        : 'bg-white/5 border-white/10 text-slate-300'
                     }`}
                   >
                     <Lightbulb className="w-3.5 h-3.5" />
@@ -3099,7 +3211,7 @@ export function GameHUD({
                     className={`min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer ${
                       telemetry.highBeam
                         ? 'bg-sky-500 border-sky-300 text-white'
-                        : 'bg-white/5 border-white/10 text-neutral-300'
+                        : 'bg-white/5 border-white/10 text-slate-300'
                     }`}
                   >
                     <Zap className="w-3.5 h-3.5" />
@@ -3110,7 +3222,7 @@ export function GameHUD({
                     className={`min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer ${
                       telemetry.wiperSpeed > 0 || telemetry.wipersOn
                         ? 'bg-sky-600 border-sky-400 text-white'
-                        : 'bg-white/5 border-white/10 text-neutral-300'
+                        : 'bg-white/5 border-white/10 text-slate-300'
                     }`}
                   >
                     <Wind className="w-3.5 h-3.5" />
@@ -3120,15 +3232,15 @@ export function GameHUD({
                     onClick={() => onToggleCabinLight?.()}
                     className={`min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer ${
                       telemetry.cabinLightOn
-                        ? 'bg-amber-400/25 border-amber-300 text-amber-200'
-                        : 'bg-white/5 border-white/10 text-neutral-300'
+                        ? 'bg-[#168BFF]/25 border-[#00D4E8] text-sky-100'
+                        : 'bg-white/5 border-white/10 text-slate-300'
                     }`}
                   >
                     Cabin Light
                   </button>
                   <button
                     onClick={() => onCycleDashBrightness?.()}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-neutral-200 cursor-pointer"
+                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-slate-200 cursor-pointer"
                   >
                     Dash {telemetry.dashBrightness > 1 ? 'HI' : telemetry.dashBrightness < 0.6 ? 'LO' : 'STD'}
                   </button>
@@ -3147,14 +3259,14 @@ export function GameHUD({
                     className={`min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
                       telemetry.cruiseSpeed !== null
                         ? 'bg-emerald-600 border-emerald-400 text-white'
-                        : 'bg-white/5 border-white/10 text-neutral-300'
+                        : 'bg-white/5 border-white/10 text-slate-300'
                     }`}
                   >
                     {telemetry.cruiseSpeed !== null ? `CC ${telemetry.cruiseSpeed}` : 'CC [V]'}
                   </button>
                   <button
                     onClick={onConductorWhistle}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-neutral-200 cursor-pointer"
+                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-slate-200 cursor-pointer"
                   >
                     Whistle [B]
                   </button>
@@ -3167,20 +3279,20 @@ export function GameHUD({
                   </button>
                   <button
                     onClick={() => toggleMenu('horn')}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-mono bg-amber-500/20 border border-amber-400/40 text-amber-200 cursor-pointer"
+                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#168BFF]/20 border border-[#168BFF]/45 text-sky-200 cursor-pointer"
                   >
                     Horn ♪{telemetry.activeHornId + 1}
                   </button>
                   <button
                     onClick={() => toggleMenu('radio')}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-neutral-200 flex items-center gap-1 cursor-pointer"
+                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-slate-200 flex items-center gap-1 cursor-pointer"
                   >
-                    <Radio className="w-3.5 h-3.5 text-amber-400" />
+                    <Radio className="w-3.5 h-3.5 text-[#00D4E8]" />
                     {activeStation.freq === '---' ? 'FM' : activeStation.freq}
                   </button>
                   <button
                     onClick={() => toggleMenu('cab')}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-neutral-200 flex items-center gap-1 cursor-pointer"
+                    className="min-h-[38px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/5 border border-white/10 text-slate-200 flex items-center gap-1 cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     Seat &amp; Mirrors
@@ -3197,8 +3309,8 @@ export function GameHUD({
                         title={preset.name}
                         className={`p-1.5 rounded-lg cursor-pointer ${
                           telemetry.timeOfDay === preset.id
-                            ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
-                            : 'text-neutral-400 hover:text-white'
+                            ? 'bg-[#168BFF]/25 text-[#00D4E8] border border-[#168BFF]/50'
+                            : 'text-slate-400 hover:text-white'
                         }`}
                       >
                         {preset.id === 'sunrise' ? (
@@ -3259,7 +3371,7 @@ export function GameHUD({
                       }}
                       className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         telemetry.cabinComfort?.curtainsClosed
-                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          ? 'bg-[#168BFF]/25 border-[#168BFF] text-sky-100'
                           : 'bg-white/5 border-white/10 text-slate-300'
                       }`}
                     >
@@ -3289,7 +3401,7 @@ export function GameHUD({
                       }}
                       className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         telemetry.cabinComfort?.readingLightsOn
-                          ? 'bg-amber-500/30 border-amber-300 text-amber-100'
+                          ? 'bg-[#168BFF]/25 border-[#00D4E8] text-sky-100'
                           : 'bg-white/5 border-white/10 text-slate-300'
                       }`}
                     >
@@ -3304,7 +3416,7 @@ export function GameHUD({
                       }}
                       className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         telemetry.cabinComfort?.seatsReclined
-                          ? 'bg-violet-600/35 border-violet-400 text-violet-100'
+                          ? 'bg-[#168BFF]/35 border-[#00D4E8] text-sky-100'
                           : 'bg-white/5 border-white/10 text-slate-300'
                       }`}
                     >
@@ -3314,7 +3426,7 @@ export function GameHUD({
                   {telemetry.preTripState && (
                     <button
                       onClick={() => setShowPreTripModal(true)}
-                      className="min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border bg-white/8 hover:bg-white/15 border-white/15 text-amber-300 cursor-pointer ml-auto"
+                      className="min-h-[32px] px-2 py-1 rounded-lg text-[10px] font-bold border bg-white/8 hover:bg-white/15 border-white/15 text-[#00D4E8] cursor-pointer ml-auto"
                     >
                       Pre-Trip ({telemetry.preTripState.scorePct}%)
                     </button>
@@ -3324,7 +3436,7 @@ export function GameHUD({
                 {/* Scheduled AI Route Bus Convoy Intervals */}
                 {telemetry.aiRouteConvoy && telemetry.aiRouteConvoy.length > 0 && (
                   <div className="pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-slate-300">
-                    <span className="text-[#C8A45B] font-bold">Route Convoy:</span>
+                    <span className="text-[#00D4E8] font-bold">Route Convoy:</span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {telemetry.aiRouteConvoy.map((c) => (
                         <span
@@ -3354,7 +3466,7 @@ export function GameHUD({
                           }}
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border cursor-pointer ${
                             telemetry.luggageManifest?.balance === bal
-                              ? 'sim-btn-amber border-amber-300'
+                              ? 'sim-btn-amber border-[#00D4E8]'
                               : 'bg-white/5 border-white/10 text-slate-300'
                           }`}
                         >
@@ -3421,11 +3533,11 @@ export function GameHUD({
               <div className="w-64 max-h-[calc(100dvh-7.5rem)] overflow-y-auto p-2.5 rounded-xl aaa-panel border border-white/15 shadow-2xl space-y-2 z-40 text-xs absolute bottom-full mb-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-200">Cockpit &amp; Mirrors</span>
-                  <span className="text-[10px] font-mono text-amber-300 truncate max-w-[120px]">
+                  <span className="text-[10px] font-mono text-[#00D4E8] truncate max-w-[120px]">
                     {telemetry.cockpitVariantLabel}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-lg bg-[#0b0e14] border border-white/10 font-mono text-[10px] tabular-nums">
+                <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-lg bg-[#101318] border border-white/10 font-mono text-[10px] tabular-nums">
                   <div>
                     <span className="text-slate-400">ODO </span>
                     <span className="text-white font-bold">{telemetry.odometerKm.toFixed(1)}</span>
@@ -3591,7 +3703,7 @@ export function GameHUD({
             )}
 
             {/* Dedicated Warning & Semantic Tell-Tale Strip (synced with 3D Ashok Leyland cluster) */}
-            {(telemetry.leftIndicator ||
+            {showDashboardHud && (telemetry.leftIndicator ||
               telemetry.rightIndicator ||
               telemetry.hazardLights ||
               telemetry.headlightsOn ||
@@ -3609,7 +3721,7 @@ export function GameHUD({
               telemetry.retarderOn) && (
               <div
                 data-hud-element="dashboard_warnings"
-                className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#07090d]/95 border border-slate-700/80 text-[9px] font-mono font-black tracking-wide shadow-lg"
+                className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#101318]/95 border border-slate-700/80 text-[9px] font-mono font-black tracking-wide shadow-lg"
               >
                 {(telemetry.leftIndicator || telemetry.hazardLights) && (
                   <span className="text-emerald-400">◀ L</span>
@@ -3641,9 +3753,51 @@ export function GameHUD({
               </div>
             )}
 
-            {showMinimalCockpitHud ? (
+            {!showDashboardHud ? (
+              <div className="rounded-xl px-2 py-1 flex items-center gap-1.5 bg-[#101318]/90 border border-[#168BFF]/35 shadow-lg">
+                <button
+                  onClick={() => {
+                    haptic(10);
+                    onToggleDoors();
+                  }}
+                  className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                    telemetry.doorsOpen
+                      ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                      : 'bg-[#1B222C] border-slate-600 text-white hover:bg-slate-700'
+                  }`}
+                >
+                  {telemetry.doorsOpen ? 'Doors Open' : 'Doors [E]'}
+                </button>
+                {onToggleDashboardHud && (
+                  <button
+                    onClick={() => {
+                      haptic(8);
+                      onToggleDashboardHud();
+                    }}
+                    className="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#168BFF]/20 hover:bg-[#168BFF]/35 border border-[#00D4E8]/50 text-[10px] font-bold text-[#00D4E8] cursor-pointer"
+                    title="Show dashboard gauges"
+                  >
+                    Show Dash
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    haptic(8);
+                    toggleMenu('drawer');
+                  }}
+                  className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0 ${
+                    showMobileDrawer
+                      ? 'sim-btn-amber border-[#00D4E8]'
+                      : 'bg-[#1B222C] border-slate-600 text-white'
+                  }`}
+                >
+                  <span>Cab</span>
+                  {showMobileDrawer ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            ) : showMinimalCockpitHud ? (
               /* Full Cockpit Mode: dark charcoal high-contrast slim bar leaving unobstructed 3D dashboard clear */
-              <div className="rounded-xl px-2.5 py-1 flex items-center gap-2 text-[10px] lg:text-[11px] bg-[#080a0f]/95 border border-slate-700/85 shadow-xl">
+              <div className="rounded-xl px-2.5 py-1 flex flex-wrap justify-center sm:flex-nowrap items-center gap-1.5 sm:gap-2 max-w-full text-[10px] lg:text-[11px] bg-[#101318]/95 border border-[#168BFF]/35 shadow-xl">
                 <div
                   data-hud-element="gear_indicator"
                   style={getHudStyle('gear_indicator', 'bottom center')}
@@ -3652,7 +3806,7 @@ export function GameHUD({
                       ? 'bg-red-950/90 border-red-400 text-red-300'
                       : telemetry.gear === 'P'
                         ? 'bg-amber-950/90 border-amber-400 text-amber-300'
-                        : 'bg-slate-800/95 border-slate-500 text-white'
+                        : 'bg-[#1B222C] border-slate-500 text-white'
                   }`}
                 >
                   {telemetry.gear}
@@ -3670,21 +3824,21 @@ export function GameHUD({
                 <div
                   data-hud-element="fuel"
                   style={getHudStyle('fuel', 'bottom center')}
-                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#111520] border ${
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1B222C] border ${
                     isLowFuel ? 'border-yellow-400/80 text-yellow-300' : 'border-slate-700 text-white'
                   }`}
                 >
                   <span className="text-[8px] font-bold text-slate-300">F</span>
                   <div className="w-8 h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
-                      className={`h-full transition-all duration-150 ${isLowFuel ? 'bg-yellow-400' : 'bg-white'}`}
+                      className={`h-full transition-all duration-150 ${isLowFuel ? 'bg-yellow-400' : 'bg-[#00D4E8]'}`}
                       style={{ width: `${fuelGaugePct}%` }}
                     />
                   </div>
                   <span className="font-mono font-bold tabular-nums text-[9px]">{telemetry.fuelPct}%</span>
                 </div>
                 <div
-                  className={`hidden md:flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#111520] border ${
+                  className={`hidden md:flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1B222C] border ${
                     isHotTemp
                       ? 'border-red-500 text-red-400'
                       : isWarmTemp
@@ -3703,7 +3857,7 @@ export function GameHUD({
                   className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                     telemetry.doorsOpen
                       ? 'bg-amber-950/90 border-amber-400 text-amber-200'
-                      : 'bg-slate-800/90 border-slate-600 text-white hover:bg-slate-700'
+                      : 'bg-[#1B222C] border-slate-600 text-white hover:bg-slate-700'
                   }`}
                 >
                   {telemetry.doorsOpen ? 'Doors Open' : 'Doors [E]'}
@@ -3714,7 +3868,7 @@ export function GameHUD({
                       haptic(8);
                       onToggleCockpitHudMode();
                     }}
-                    className="min-h-[30px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-500 text-[10px] font-bold text-white cursor-pointer"
+                    className="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#1B222C] hover:bg-slate-700 border border-slate-500 text-[10px] font-bold text-white cursor-pointer"
                     title="Show full analog instrument cluster"
                   >
                     Dials
@@ -3727,8 +3881,8 @@ export function GameHUD({
                   }}
                   className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0 ${
                     showMobileDrawer
-                      ? 'sim-btn-amber border-amber-300'
-                      : 'bg-slate-800/90 border-slate-600 text-white'
+                      ? 'sim-btn-amber border-[#00D4E8]'
+                      : 'bg-[#1B222C] border-slate-600 text-white'
                   }`}
                 >
                   <span>Cab</span>
@@ -3736,10 +3890,10 @@ export function GameHUD({
                 </button>
               </div>
             ) : (
-              /* High-Contrast Ashok Leyland Commercial Instrument Cluster (Dark Charcoal + White Scales + Red Needles) */
+              /* High-Contrast Ashok Leyland Commercial Instrument Cluster (Deep Charcoal + Electric Blue Trim + White Scales + Red Needles) */
               <div
                 data-hud-element="instrument_cluster"
-                className="rounded-xl lg:rounded-2xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 lg:py-2 flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 bg-[#080a0f]/96 border border-slate-600/85 shadow-2xl"
+                className="rounded-xl lg:rounded-2xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 lg:py-2 flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 bg-[#101318]/96 border border-[#168BFF]/40 shadow-2xl"
               >
                 {/* Left Instrument: RPM Tachometer (0–30 x100 RPM, crisp white scale + redline) */}
                 <div
@@ -3747,7 +3901,7 @@ export function GameHUD({
                   title={`Engine RPM: ${Math.round(liveRpm)}`}
                 >
                   <svg viewBox="0 0 100 100" className="w-full h-full block">
-                    <circle cx="50" cy="50" r="48" fill="#05070b" stroke="#64748b" strokeWidth="2.4" />
+                    <circle cx="50" cy="50" r="48" fill="#0B1017" stroke="#64748b" strokeWidth="2.4" />
                     <circle cx="50" cy="50" r="44.8" fill="none" stroke="#1e293b" strokeWidth="1" />
                     <path d={HUD_RPM_SCALE_ARC} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.4" />
                     <path d={HUD_RPM_REDLINE_ARC} fill="none" stroke="#ef4444" strokeWidth="3.8" strokeLinecap="butt" />
@@ -3812,7 +3966,7 @@ export function GameHUD({
                   title={`Speed: ${displaySpeed} ${speedUnitLabel}`}
                 >
                   <svg viewBox="0 0 112 112" className="w-full h-full block">
-                    <circle cx="56" cy="56" r="54" fill="#05070b" stroke="#94a3b8" strokeWidth="2.8" />
+                    <circle cx="56" cy="56" r="54" fill="#0B1017" stroke="#94a3b8" strokeWidth="2.8" />
                     <circle cx="56" cy="56" r="50.5" fill="none" stroke="#1e293b" strokeWidth="1.1" />
                     <path d={HUD_SPEEDO_SCALE_ARC} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
                     <path d={HUD_SPEEDO_RED_ARC} fill="none" stroke="#ef4444" strokeWidth="3.6" strokeLinecap="butt" />
@@ -3882,7 +4036,7 @@ export function GameHUD({
                         ? 'bg-red-950/90 border-red-400 text-red-300'
                         : telemetry.gear === 'P'
                           ? 'bg-amber-950/90 border-amber-400 text-amber-300'
-                          : 'bg-slate-800/95 border-slate-400/80 text-white'
+                          : 'bg-[#1B222C] border-slate-400/80 text-white'
                     }`}
                   >
                     {telemetry.gear}
@@ -3911,7 +4065,7 @@ export function GameHUD({
                       <span className={`text-[8px] font-mono font-bold ${isLowFuel ? 'text-yellow-300' : 'text-slate-400'}`}>
                         E
                       </span>
-                      <div className="relative flex-1 h-2 rounded-full bg-[#121722] border border-slate-700 overflow-hidden">
+                      <div className="relative flex-1 h-2 rounded-full bg-[#1B222C] border border-slate-700 overflow-hidden">
                         <div
                           className={`h-full transition-all duration-150 ${isLowFuel ? 'bg-yellow-400' : 'bg-white'}`}
                           style={{ width: `${fuelGaugePct}%` }}
@@ -3936,7 +4090,7 @@ export function GameHUD({
                     </div>
                     <div className="flex items-center gap-1">
                       <span className="text-[8px] font-mono font-bold text-slate-400">C</span>
-                      <div className="relative flex-1 h-2 rounded-full bg-[#121722] border border-slate-700 overflow-hidden">
+                      <div className="relative flex-1 h-2 rounded-full bg-[#1B222C] border border-slate-700 overflow-hidden">
                         <div className="absolute inset-y-0 right-0 w-[22%] bg-red-500/25" />
                         <div
                           className={`h-full transition-all duration-150 ${
@@ -3971,8 +4125,8 @@ export function GameHUD({
                   }}
                   className={`min-h-[34px] lg:min-h-[38px] px-2 lg:px-2.5 py-1 rounded-xl border text-[10px] lg:text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0 ${
                     showMobileDrawer
-                      ? 'sim-btn-amber border-amber-300'
-                      : 'bg-slate-800/90 border-slate-600 text-white hover:bg-slate-700'
+                      ? 'sim-btn-amber border-[#00D4E8]'
+                      : 'bg-[#1B222C] border-slate-600 text-white hover:bg-slate-700'
                   }`}
                 >
                   <span>Cab</span>
@@ -3982,18 +4136,34 @@ export function GameHUD({
             )}
           </div>
 
-          {/* RIGHT SIDE: Handbrake, Air Horn, Gearbox + Clutch/Brake/Gas Pedals */}
+          {/* PEDALS & GEAR DOCK (Right by default; Left when Left/Right Control Layout is Swapped) */}
           <div
-            className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0 origin-bottom-right"
+            className={`pointer-events-auto flex flex-col gap-1.5 shrink-0 ${
+              vp.isPortrait
+                ? isSwappedControls
+                  ? 'col-start-1 row-start-2 justify-self-start items-start origin-bottom-left'
+                  : 'col-start-2 row-start-2 justify-self-end items-end origin-bottom-right'
+                : isSwappedControls
+                  ? 'order-1 items-start origin-bottom-left'
+                  : 'order-3 items-end origin-bottom-right'
+            }`}
             style={{
-              transform: !hudEditorConfig && safeHudScale !== 1 ? `scale(${safeHudScale})` : undefined,
+              transform: `scale(${Number(
+                clampResponsive(
+                  vp.pedalScale *
+                    (0.72 + 0.28 * safeHudScale) *
+                    clampResponsive(hudEditorConfig?.pedalScale ?? 1.0, 0.7, 1.35),
+                  0.66,
+                  1.26
+                ).toFixed(3)
+              )})`,
             }}
           >
             {/* Upper Utility Row: Handbrake, Air Horn, Reverse, Manual Gears */}
-            <div className="flex items-center gap-1 lg:gap-1.5">
+            <div className={`flex items-center gap-1 lg:gap-1.5 ${isSwappedControls ? 'flex-row-reverse' : ''}`}>
               <button
                 data-hud-element="clutch"
-                style={getHudStyle('clutch', 'bottom right')}
+                style={getHudStyle('clutch', isSwappedControls ? 'bottom left' : 'bottom right', { skipScale: true })}
                 onClick={() => {
                   haptic(14);
                   onToggleParkingBrake();
@@ -4001,7 +4171,7 @@ export function GameHUD({
                 className={`min-w-[36px] min-h-[36px] lg:min-w-[44px] lg:min-h-[42px] px-2 rounded-xl text-[11px] lg:text-xs font-black border cursor-pointer ${
                   telemetry.parkingBrake
                     ? 'bg-red-600 border-red-300 text-white'
-                    : 'hud-panel text-neutral-200 border-[#C8A45B]/25'
+                    : 'hud-panel text-slate-200 border-[#168BFF]/30'
                 }`}
                 title="Handbrake [N]"
               >
@@ -4019,7 +4189,7 @@ export function GameHUD({
                       ? 'bg-cyan-500 border-cyan-200 text-slate-950'
                       : telemetry.retarderOn
                         ? 'bg-sky-600/80 border-sky-300 text-white'
-                        : 'hud-panel text-neutral-200 border-[#C8A45B]/25'
+                        : 'hud-panel text-slate-200 border-[#168BFF]/30'
                   }`}
                   title="Exhaust Retarder [;]"
                 >
@@ -4029,7 +4199,7 @@ export function GameHUD({
 
               <button
                 data-hud-element="horn"
-                style={getHudStyle('horn', 'bottom right')}
+                style={getHudStyle('horn', isSwappedControls ? 'bottom left' : 'bottom right', { skipScale: true })}
                 onPointerDown={handleHornDown}
                 onPointerUp={handleHornUp}
                 onPointerCancel={handleHornUp}
@@ -4040,18 +4210,18 @@ export function GameHUD({
                 }}
                 className={`min-w-[40px] min-h-[36px] lg:min-w-[48px] lg:min-h-[42px] px-2 rounded-xl border text-[11px] lg:text-xs font-black flex items-center justify-center gap-1 touch-none cursor-pointer ${
                   pedalPressed.horn
-                    ? 'bg-[#C8A45B] border-[#F5F3ED] text-[#101114]'
-                    : 'bg-[#C8A45B]/20 border-[#C8A45B]/55 text-[#F5F3ED]'
+                    ? 'bg-[#168BFF] border-[#00D4E8] text-white'
+                    : 'bg-[#168BFF]/20 border-[#168BFF]/55 text-[#F8FAFC]'
                 }`}
                 title="Hold Air Horn [H]"
               >
-                <Bell className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-[#C8A45B]" />
+                <Bell className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-[#00D4E8]" />
                 <span className="hidden lg:inline">HORN</span>
               </button>
 
               <div
                 data-hud-element="gears"
-                style={getHudStyle('gears', 'bottom right')}
+                style={getHudStyle('gears', isSwappedControls ? 'bottom left' : 'bottom right', { skipScale: true })}
                 className="flex items-center gap-1"
               >
                 <button
@@ -4062,7 +4232,7 @@ export function GameHUD({
                   className={`min-w-[36px] min-h-[36px] lg:min-w-[44px] lg:min-h-[42px] px-2 rounded-xl text-[11px] lg:text-xs font-black border cursor-pointer ${
                     telemetry.gear === 'R'
                       ? 'bg-red-500/35 border-red-400 text-red-200'
-                      : 'hud-panel text-neutral-200 border-[#C8A45B]/25'
+                      : 'hud-panel text-slate-200 border-[#168BFF]/30'
                   }`}
                   title="Reverse Gear [R]"
                 >
@@ -4076,7 +4246,7 @@ export function GameHUD({
                         haptic(10);
                         onShiftGearDown();
                       }}
-                      className="w-8 h-[36px] lg:w-10 lg:h-[42px] rounded-xl hud-panel border-[#C8A45B]/25 font-mono font-black text-sm hover:bg-white/15 cursor-pointer"
+                      className="w-8 h-[36px] lg:w-10 lg:h-[42px] rounded-xl hud-panel border-[#168BFF]/30 font-mono font-black text-sm hover:bg-white/15 cursor-pointer"
                     >
                       -
                     </button>
@@ -4085,7 +4255,7 @@ export function GameHUD({
                         haptic(10);
                         onShiftGearUp();
                       }}
-                      className="w-8 h-[36px] lg:w-10 lg:h-[42px] rounded-xl hud-panel border-[#C8A45B]/25 font-mono font-black text-sm hover:bg-white/15 cursor-pointer"
+                      className="w-8 h-[36px] lg:w-10 lg:h-[42px] rounded-xl hud-panel border-[#168BFF]/30 font-mono font-black text-sm hover:bg-white/15 cursor-pointer"
                     >
                       +
                     </button>
@@ -4095,10 +4265,10 @@ export function GameHUD({
             </div>
 
             {/* Pedal Bank: Clutch (when manual), Service Brake, Accelerator */}
-            <div className="flex items-end gap-1.5 lg:gap-2">
+            <div className={`flex items-end gap-1.5 lg:gap-2 ${isSwappedControls ? 'flex-row-reverse' : ''}`}>
               {telemetry.manualGearbox && (
                 <button
-                  style={getHudStyle('clutch', 'bottom right')}
+                  style={getHudStyle('clutch', isSwappedControls ? 'bottom left' : 'bottom right', { skipScale: true })}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     e.currentTarget.setPointerCapture(e.pointerId);
@@ -4132,7 +4302,7 @@ export function GameHUD({
               {/* Service Brake Pedal */}
               <button
                 data-hud-element="brake"
-                style={getHudStyle('brake', 'bottom right')}
+                style={getHudStyle('brake', isSwappedControls ? 'bottom left' : 'bottom right', { skipScale: true })}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -4165,7 +4335,7 @@ export function GameHUD({
               {/* Accelerator Pedal */}
               <button
                 data-hud-element="accelerator"
-                style={getHudStyle('accelerator', 'bottom right')}
+                style={getHudStyle('accelerator', isSwappedControls ? 'bottom left' : 'bottom right', { skipScale: true })}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -4202,17 +4372,17 @@ export function GameHUD({
       {/* Bus Service Manifest & Schedule Modal */}
       {showBusInfoSheet && telemetry.terminalOps?.busServiceInfo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 pointer-events-auto">
-          <div className="w-full max-w-md rounded-2xl bg-[#101114] border border-[#C8A45B]/50 p-4 shadow-2xl space-y-3 text-left">
+          <div className="w-full max-w-md rounded-2xl bg-[#101318] border border-[#168BFF]/45 p-4 shadow-2xl space-y-3 text-left">
             <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#C8A45B]/15 border border-[#C8A45B]/45 flex items-center justify-center shrink-0">
-                  <Bus className="w-4 h-4 text-[#C8A45B]" />
+                <div className="w-8 h-8 rounded-lg bg-[#168BFF]/15 border border-[#168BFF]/45 flex items-center justify-center shrink-0">
+                  <Bus className="w-4 h-4 text-[#00D4E8]" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#C8A45B]">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#00D4E8]">
                     {telemetry.terminalOps.busServiceInfo.operator} · {telemetry.terminalOps.busServiceInfo.categoryLabel}
                   </div>
-                  <div className="text-sm font-black text-[#F5F3ED] truncate">
+                  <div className="text-sm font-black text-[#F8FAFC] truncate">
                     {telemetry.terminalOps.busServiceInfo.serviceNumber} ·{' '}
                     {telemetry.terminalOps.busServiceInfo.registration}
                   </div>
@@ -4238,9 +4408,9 @@ export function GameHUD({
               </div>
               <div className="p-2 rounded-xl bg-black/40 border border-white/10">
                 <div className="text-[9px] uppercase text-slate-400 flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-[#C8A45B]" /> Schedule · Platform
+                  <Clock className="w-3 h-3 text-[#00D4E8]" /> Schedule · Platform
                 </div>
-                <div className="font-mono font-bold text-[#C8A45B] mt-0.5">
+                <div className="font-mono font-bold text-[#00D4E8] mt-0.5">
                   {telemetry.terminalOps.busServiceInfo.scheduledDeparture} – {telemetry.terminalOps.busServiceInfo.scheduledArrival} · Bay {telemetry.terminalOps.busServiceInfo.platformBay}
                 </div>
               </div>
@@ -4309,7 +4479,7 @@ export function GameHUD({
               </span>
               <button
                 onClick={() => setShowBusInfoSheet(false)}
-                className="px-3 py-1.5 rounded-lg bg-[#C8A45B] text-[#101114] font-black text-xs cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-[#168BFF] text-white font-black text-xs cursor-pointer"
               >
                 Close
               </button>
@@ -4324,10 +4494,10 @@ export function GameHUD({
         telemetry.preTripState.status === 'pending' &&
         Math.abs(telemetry.speedKmh) < 3 && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 pointer-events-auto">
-            <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#101114] border border-[#C8A45B]/55 p-4 shadow-2xl space-y-3 text-left">
+            <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#101318] border border-[#168BFF]/50 p-4 shadow-2xl space-y-3 text-left">
               <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                 <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#C8A45B]">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#00D4E8]">
                     Pre-Trip Walkaround · {telemetry.vehicleDocuments?.registrationNo || 'TN 38 N 1402'}
                   </div>
                   <h2 className="text-sm sm:text-base font-black text-white">
@@ -4354,7 +4524,7 @@ export function GameHUD({
                     className={`p-2 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                       item.checked
                         ? 'bg-emerald-950/60 border-emerald-400/60'
-                        : 'bg-black/45 border-white/10 hover:border-[#C8A45B]/45'
+                        : 'bg-black/45 border-white/10 hover:border-[#168BFF]/55'
                     }`}
                   >
                     <div className="min-w-0">
@@ -4421,14 +4591,14 @@ export function GameHUD({
       {/* Realistic Transport Control Room Dispatch Console */}
       {showControlRoomModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 pointer-events-auto">
-          <div className="w-full max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#101114] border border-[#C8A45B]/55 p-4 shadow-2xl space-y-3 text-left">
+          <div className="w-full max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#101318] border border-[#168BFF]/50 p-4 shadow-2xl space-y-3 text-left">
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#C8A45B]/15 border border-[#C8A45B]/45 flex items-center justify-center shrink-0">
-                  <PhoneCall className="w-4 h-4 text-[#C8A45B]" />
+                <div className="w-8 h-8 rounded-lg bg-[#168BFF]/15 border border-[#168BFF]/45 flex items-center justify-center shrink-0">
+                  <PhoneCall className="w-4 h-4 text-[#00D4E8]" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#C8A45B]">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#00D4E8]">
                     TNSTC / SETC State Transport Command VHF
                   </div>
                   <h2 className="text-sm sm:text-base font-black text-white truncate">
@@ -4505,9 +4675,9 @@ export function GameHUD({
                       haptic(10);
                       onCallControlRoom?.(act.id);
                     }}
-                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/16 border border-white/15 text-[11px] font-bold text-[#F5F3ED] flex items-center gap-1.5 cursor-pointer text-left"
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/16 border border-white/15 text-[11px] font-bold text-[#F8FAFC] flex items-center gap-1.5 cursor-pointer text-left"
                   >
-                    <Send className="w-3 h-3 text-[#C8A45B] shrink-0" />
+                    <Send className="w-3 h-3 text-[#00D4E8] shrink-0" />
                     <span className="truncate">{act.label}</span>
                   </button>
                 ))}
@@ -4526,7 +4696,7 @@ export function GameHUD({
                   >
                     <span
                       className={`font-mono font-black shrink-0 ${
-                        entry.sender === 'CONTROL' ? 'text-[#C8A45B]' : 'text-emerald-400'
+                        entry.sender === 'CONTROL' ? 'text-[#00D4E8]' : 'text-emerald-400'
                       }`}
                     >
                       [{entry.timeLabel}] {entry.sender}:
@@ -4543,12 +4713,12 @@ export function GameHUD({
       {/* IOCL Highway Diesel Refuelling & Payment Modal */}
       {showFuelPumpModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 pointer-events-auto">
-          <div className="w-full max-w-md rounded-2xl bg-[#101114] border border-amber-400/55 p-4 shadow-2xl space-y-3 text-left">
+          <div className="w-full max-w-md rounded-2xl bg-[#101318] border border-[#168BFF]/50 p-4 shadow-2xl space-y-3 text-left">
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
               <div className="flex items-center gap-2">
-                <Fuel className="w-4 h-4 text-amber-400" />
+                <Fuel className="w-4 h-4 text-[#00D4E8]" />
                 <div>
-                  <div className="text-[10px] font-mono uppercase text-amber-300">
+                  <div className="text-[10px] font-mono uppercase text-[#00D4E8]">
                     IndianOil Highway Bunk · ₹94 / Litre
                   </div>
                   <h3 className="text-sm font-black text-white">Diesel Pump &amp; Payment</h3>

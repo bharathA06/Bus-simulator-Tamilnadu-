@@ -1452,7 +1452,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-[#0b0e14] font-sans">
+      <main className="fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-[#101318] font-sans">
         {/* Persistent Live 3D / 2D Simulation Viewport */}
         <div
           ref={canvasMountRef}
@@ -1464,10 +1464,10 @@ export default function App() {
 
         {/* Optional Landscape Orientation Guard when explicitly locked to Landscape */}
         {isPortrait && orientationPref === 'landscape' && (
-          <div className="fixed inset-0 z-[100] bg-[#0b0e14]/96 flex items-center justify-center safe-area-screen p-4 text-white select-none overflow-hidden">
-            <div className="max-w-sm w-full rounded-2xl aaa-panel border border-amber-400/40 p-5 text-center space-y-3.5 shadow-2xl">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center mx-auto">
-                <RotateCw className="w-6 h-6 text-amber-400" />
+          <div className="fixed inset-0 z-[100] bg-[#101318]/96 flex items-center justify-center safe-area-screen p-4 text-[#F8FAFC] select-none overflow-hidden">
+            <div className="max-w-sm w-full rounded-2xl aaa-panel border border-[#168BFF]/40 p-5 text-center space-y-3.5 shadow-2xl">
+              <div className="w-12 h-12 rounded-2xl bg-[#168BFF]/15 border border-[#00D4E8]/35 flex items-center justify-center mx-auto">
+                <RotateCw className="w-6 h-6 text-[#00D4E8]" />
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-black tracking-tight">Rotate Device to Landscape</h2>
@@ -1501,15 +1501,15 @@ export default function App() {
 
         {/* Async Chunk Streaming Overlay on Distant Route Launch */}
         {isStreamingRoute && (
-          <div className="fixed inset-0 z-50 bg-[#101114]/94 flex items-center justify-center safe-area-screen p-4 text-[#F5F3ED] select-none">
-            <div className="px-6 py-5 rounded-2xl aaa-panel border border-[#C8A45B]/40 text-center space-y-2 shadow-2xl max-w-sm w-full">
-              <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#C8A45B]">
+          <div className="fixed inset-0 z-50 bg-[#101318]/94 flex items-center justify-center safe-area-screen p-4 text-[#F8FAFC] select-none">
+            <div className="px-6 py-5 rounded-2xl aaa-panel border border-[#168BFF]/40 text-center space-y-2 shadow-2xl max-w-sm w-full">
+              <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#00D4E8]">
                 Streaming Tamil Nadu Corridor Chunks
               </div>
-              <div className="text-sm font-black text-[#F5F3ED]">
+              <div className="text-sm font-black text-[#F8FAFC]">
                 {selectedRoute.code} · {selectedRoute.titleEn}
               </div>
-              <div className="text-xs text-[#A6A6A6]">
+              <div className="text-xs text-[#94A3B8]">
                 Preparing Highway Sector &amp; Live AI Traffic...
               </div>
             </div>
@@ -1518,7 +1518,7 @@ export default function App() {
 
         {/* 2D Fallback Notice */}
         {is2DMode && screen === 'PLAYING' && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-mono pointer-events-none">
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-lg bg-[#168BFF]/20 border border-[#00D4E8]/40 text-[#00D4E8] text-[11px] font-mono pointer-events-none">
             Safe 2D Canvas Mode
           </div>
         )}
@@ -1540,6 +1540,7 @@ export default function App() {
             progress={progress}
             previewBusId={showcaseLivery.id}
             isMuted={isMuted}
+            doorsOpen={telemetry.doorsOpen}
             onToggleMute={handleToggleMute}
             onSelectMode={handleSelectMode}
             onContinueJourney={handleContinueJourney}
@@ -1560,6 +1561,10 @@ export default function App() {
             onToggleShowcaseRotate={(enabled) =>
               engineRef.current?.setShowcaseAutoRotate?.(enabled)
             }
+            onShowcasePreset={(preset) =>
+              engineRef.current?.setShowcasePreset?.(preset)
+            }
+            onToggleDoors={() => engineRef.current?.toggleDoors()}
             onOpenMapPlanner={handleOpenMapPlanner}
             onOpenGarage={() => {
               setGarageInitialTab('paint');
@@ -1729,6 +1734,9 @@ export default function App() {
               const sanitized = sanitizeHudEditorConfig(nextConfig);
               handleUpdateSettings({
                 ...progress.settings,
+                hudScale: sanitized.globalScale,
+                steeringWheelSize: sanitized.wheelScale,
+                hudOpacity: sanitized.globalOpacity,
                 hudEditor: sanitized,
               });
               setScreen(hudEditorReturnScreen);
@@ -1758,6 +1766,13 @@ export default function App() {
             hudLayout={progress.settings.hudLayout ?? 'standard'}
             hudEditorConfig={progress.settings.hudEditor}
             cockpitHudMode={progress.settings.cockpitHudMode ?? 'full_cockpit'}
+            showDashboardHud={progress.settings.showDashboardHud ?? true}
+            onToggleDashboardHud={() => {
+              handleUpdateSettings({
+                ...progress.settings,
+                showDashboardHud: !(progress.settings.showDashboardHud ?? true),
+              });
+            }}
             onToggleCockpitHudMode={() => {
               const nextMode: CockpitHudMode =
                 (progress.settings.cockpitHudMode ?? 'full_cockpit') === 'full_cockpit'
@@ -1961,16 +1976,16 @@ export default function App() {
 
         {/* 13. Exit Standby Confirmation Screen */}
         {screen === 'EXITED' && (
-          <div className="fixed inset-0 z-50 bg-[#101114]/96 flex items-center justify-center safe-area-screen p-4 text-[#F5F3ED] select-none overflow-hidden">
-            <div className="max-w-md w-full max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#C8A45B]/30 p-5 lg:p-7 text-center space-y-4 lg:space-y-5 shadow-2xl">
-              <div className="w-12 h-12 lg:w-14 lg:h-14 rounded-2xl bg-[#C8A45B]/15 border border-[#C8A45B]/40 flex items-center justify-center mx-auto">
-                <Power className="w-6 h-6 lg:w-7 lg:h-7 text-[#C8A45B]" />
+          <div className="fixed inset-0 z-50 bg-[#101318]/96 flex items-center justify-center safe-area-screen p-4 text-[#F8FAFC] select-none overflow-hidden">
+            <div className="max-w-md w-full max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl aaa-panel border border-[#168BFF]/35 p-5 lg:p-7 text-center space-y-4 lg:space-y-5 shadow-2xl">
+              <div className="w-12 h-12 lg:w-14 lg:h-14 rounded-2xl bg-[#168BFF]/15 border border-[#00D4E8]/40 flex items-center justify-center mx-auto">
+                <Power className="w-6 h-6 lg:w-7 lg:h-7 text-[#00D4E8]" />
               </div>
               <div>
                 <h2 className="font-heading text-lg lg:text-xl">Depot Shift Ended</h2>
-                <p className="text-xs text-[#A6A6A6] mt-1.5 leading-relaxed">
+                <p className="text-xs text-[#94A3B8] mt-1.5 leading-relaxed">
                   All progress, fleet vehicles, customizations, and earnings for{' '}
-                  <strong className="text-[#F5F3ED]">{progress.driverName}</strong> have been safely
+                  <strong className="text-[#F8FAFC]">{progress.driverName}</strong> have been safely
                   saved. You may close this tab or resume your Tamil Nadu driving shift below.
                 </p>
               </div>

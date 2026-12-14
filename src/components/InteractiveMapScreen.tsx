@@ -204,25 +204,25 @@ export function InteractiveMapScreen({
         : 'Standard';
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101114] text-[#F5F3ED] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101318] text-[#F8FAFC] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Compact Non-Scrolling Header */}
-      <header className="flex items-center justify-between gap-1.5 lg:gap-2 px-2.5 lg:px-4 py-1.5 lg:py-2 border-b border-[#C8A45B]/20 bg-[#191A1F] shrink-0">
+      <header className="flex items-center justify-between gap-1.5 lg:gap-2 px-2.5 lg:px-4 py-1.5 lg:py-2 border-b border-[#168BFF]/25 bg-[#1B222C] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[34px] lg:min-h-[42px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-xl bg-[#222329] hover:bg-[#2c2e36] border border-[#C8A45B]/25 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] lg:min-h-[42px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-xl bg-[#222B38] hover:bg-[#2A3444] border border-[#168BFF]/30 text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 text-[#C8A45B]" />
+            <ArrowLeft className="w-4 h-4 text-[#00D4E8]" />
             Menu
           </button>
           <div className="min-w-0">
             <h1 className="font-heading text-base lg:text-xl tracking-wide leading-none flex items-center gap-1.5 truncate">
-              <Compass className="w-4 h-4 text-[#C8A45B] shrink-0" />
+              <Compass className="w-4 h-4 text-[#00D4E8] shrink-0" />
               <span className="truncate">
                 <span className="hidden md:inline">Tamil Nadu </span>Map &amp; Route<span className="hidden lg:inline"> Planner</span>
               </span>
             </h1>
-            <p className="hidden lg:block text-[11px] text-[#A6A6A6] truncate">
+            <p className="hidden lg:block text-[11px] text-[#94A3B8] truncate">
               {mode === 'career'
                 ? `Career Mode (Lvl ${careerLevel}) · Drag map to pan, scroll/tap zoom, click terminals`
                 : `Free Mode · All ${BUS_STOPS.length} Tamil Nadu hubs & ${HIGHWAY_CORRIDORS.length} intercity highways unlocked`}
@@ -233,11 +233,11 @@ export function InteractiveMapScreen({
         {/* Mode Switcher + Preset vs Custom Selector */}
         <div className="flex items-center gap-1 lg:gap-1.5 shrink-0 min-w-0">
           {onChangeMode && (
-            <div className="flex items-center p-0.5 lg:p-1 rounded-xl bg-[#0b0e14] border border-white/10">
+            <div className="flex items-center p-0.5 lg:p-1 rounded-xl bg-[#101318] border border-white/10">
               <button
                 onClick={() => onChangeMode('career')}
                 className={`min-h-[30px] lg:min-h-[32px] px-2 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
-                  mode === 'career' ? 'bg-amber-500 text-[#0b0e14] font-black' : 'text-slate-300 hover:bg-white/5'
+                  mode === 'career' ? 'bg-[#168BFF] text-[#F8FAFC] font-black' : 'text-slate-300 hover:bg-white/5'
                 }`}
               >
                 Career
@@ -245,7 +245,7 @@ export function InteractiveMapScreen({
               <button
                 onClick={() => onChangeMode('free')}
                 className={`min-h-[30px] lg:min-h-[32px] px-2 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
-                  mode === 'free' ? 'bg-amber-500 text-[#0b0e14] font-black' : 'text-slate-300 hover:bg-white/5'
+                  mode === 'free' ? 'bg-[#168BFF] text-[#F8FAFC] font-black' : 'text-slate-300 hover:bg-white/5'
                 }`}
               >
                 Free
@@ -253,14 +253,14 @@ export function InteractiveMapScreen({
             </div>
           )}
 
-          <div className="flex items-center p-0.5 lg:p-1 rounded-xl bg-[#0b0e14] border border-white/10">
+          <div className="flex items-center p-0.5 lg:p-1 rounded-xl bg-[#101318] border border-white/10">
             <button
               onClick={() => {
                 setUseCustomTrip(false);
                 setGpsPage(0);
               }}
               className={`min-h-[30px] lg:min-h-[32px] px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
-                !useCustomTrip ? 'bg-amber-500 text-[#0b0e14] font-black' : 'text-slate-300 hover:bg-white/5'
+                !useCustomTrip ? 'bg-[#168BFF] text-[#F8FAFC] font-black' : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               Scheduled<span className="hidden lg:inline"> Line</span>
@@ -271,7 +271,7 @@ export function InteractiveMapScreen({
                 setGpsPage(0);
               }}
               className={`min-h-[30px] lg:min-h-[32px] px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-[11px] font-bold cursor-pointer whitespace-nowrap ${
-                useCustomTrip ? 'bg-amber-500 text-[#0b0e14] font-black' : 'text-slate-300 hover:bg-white/5'
+                useCustomTrip ? 'bg-[#168BFF] text-[#F8FAFC] font-black' : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               Custom<span className="hidden lg:inline"> Map</span>
@@ -285,7 +285,7 @@ export function InteractiveMapScreen({
                 setSelectedPresetId(e.target.value);
                 setGpsPage(0);
               }}
-              className="min-h-[34px] lg:min-h-[38px] max-w-[125px] sm:max-w-[170px] lg:max-w-[260px] px-2 lg:px-2.5 py-1 rounded-xl bg-[#0b0e14] border border-white/15 text-[11px] lg:text-xs font-bold text-white"
+              className="min-h-[34px] lg:min-h-[38px] max-w-[125px] sm:max-w-[170px] lg:max-w-[260px] px-2 lg:px-2.5 py-1 rounded-xl bg-[#101318] border border-white/15 text-[11px] lg:text-xs font-bold text-white"
             >
               {ROUTES.map((r) => {
                 const locked = mode === 'career' && r.unlockLevel > careerLevel;
@@ -371,14 +371,14 @@ export function InteractiveMapScreen({
             <div className="flex items-center gap-1 pointer-events-auto ml-auto">
               <button
                 onClick={() => setMapZoom((z) => Math.min(90, Number((z * 1.4).toFixed(2))))}
-                className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hud-panel hover:border-amber-400/40 text-white flex items-center justify-center cursor-pointer"
+                className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hud-panel hover:border-[#00D4E8]/45 text-white flex items-center justify-center cursor-pointer"
                 title="Zoom In"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
               <button
                 onClick={() => setMapZoom((z) => Math.max(0.85, Number((z / 1.4).toFixed(2))))}
-                className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hud-panel hover:border-amber-400/40 text-white flex items-center justify-center cursor-pointer"
+                className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hud-panel hover:border-[#00D4E8]/45 text-white flex items-center justify-center cursor-pointer"
                 title="Zoom Out"
               >
                 <ZoomOut className="w-4 h-4" />
@@ -387,8 +387,8 @@ export function InteractiveMapScreen({
                 onClick={() => setRotated((r) => !r)}
                 className={`min-h-[36px] min-w-[36px] p-1.5 rounded-lg border flex items-center justify-center cursor-pointer ${
                   rotated
-                    ? 'bg-amber-500 border-amber-300 text-[#0b0e14]'
-                    : 'hud-panel hover:border-amber-400/40 text-white'
+                    ? 'bg-[#168BFF] border-[#00D4E8] text-[#F8FAFC]'
+                    : 'hud-panel hover:border-[#00D4E8]/45 text-white'
                 }`}
                 title="Tilt / Rotate Map Perspective"
               >
@@ -400,7 +400,7 @@ export function InteractiveMapScreen({
                   setMapZoom(1);
                   setRotated(false);
                 }}
-                className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hud-panel hover:border-amber-400/40 text-white flex items-center justify-center cursor-pointer"
+                className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hud-panel hover:border-[#00D4E8]/45 text-white flex items-center justify-center cursor-pointer"
                 title="Reset Statewide Map View"
               >
                 <LocateFixed className="w-4 h-4" />
@@ -718,9 +718,9 @@ export function InteractiveMapScreen({
         </div>
 
         {/* Right: Tabbed Route Configuration + Pinned Launch Button */}
-        <div className="col-span-5 bg-[#191A1F] border-l border-[#C8A45B]/15 flex flex-col justify-between min-h-0 overflow-hidden p-2 lg:p-3.5 gap-1.5 lg:gap-2">
+        <div className="col-span-5 bg-[#1B222C] border-l border-[#168BFF]/20 flex flex-col justify-between min-h-0 overflow-hidden p-2 lg:p-3.5 gap-1.5 lg:gap-2">
           {/* Sub-Tab Selector */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0b0e14] border border-[#C8A45B]/20 shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#101318] border border-[#168BFF]/25 shrink-0">
             {(
               [
                 { id: 'route', label: 'Route & Stats' },
@@ -734,7 +734,7 @@ export function InteractiveMapScreen({
                 className={`min-h-[30px] lg:min-h-[32px] px-1.5 lg:px-2 py-0.5 lg:py-1 rounded-lg text-[10px] lg:text-xs font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
                   rightTab === t.id
                     ? 'sim-btn-amber font-black'
-                    : 'text-[#A6A6A6] hover:bg-[#222329] hover:text-[#F5F3ED]'
+                    : 'text-[#94A3B8] hover:bg-[#222B38] hover:text-[#F8FAFC]'
                 }`}
               >
                 {t.label}
@@ -747,7 +747,7 @@ export function InteractiveMapScreen({
             {rightTab === 'route' && (
               <div className="p-2 lg:p-3.5 rounded-2xl sim-card space-y-1.5 lg:space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] lg:text-xs font-bold uppercase tracking-wider text-amber-400 truncate">
+                  <span className="text-[10px] lg:text-xs font-bold uppercase tracking-wider text-[#00D4E8] truncate">
                     {useCustomTrip ? 'Custom Corridor' : `Schedule ${effectiveRoute.code}`} · {roadTypeLabel}
                   </span>
                   {(isRouteLocked || isCustomLocked) ? (
@@ -777,7 +777,7 @@ export function InteractiveMapScreen({
                     <h2 className="text-xs lg:text-sm font-black text-white leading-tight truncate">
                       {effectiveRoute.titleEn}
                     </h2>
-                    <p className="text-[11px] text-amber-300/90 mt-0.5 truncate">{effectiveRoute.titleTa}</p>
+                    <p className="text-[11px] text-[#00D4E8]/90 mt-0.5 truncate">{effectiveRoute.titleTa}</p>
                     <p className="hidden lg:block text-xs text-slate-400 mt-1 line-clamp-2">
                       {effectiveRoute.description}
                     </p>
@@ -802,7 +802,7 @@ export function InteractiveMapScreen({
                             setOriginId(nextOrigin);
                             setGpsPage(0);
                           }}
-                          className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-[#0b0e14] border border-white/15 text-[11px] text-white"
+                          className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-[#101318] border border-white/15 text-[11px] text-white"
                         >
                           {BUS_STOPS.map((s) => (
                             <option
@@ -832,7 +832,7 @@ export function InteractiveMapScreen({
                             setDestId(nextDest);
                             setGpsPage(0);
                           }}
-                          className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-[#0b0e14] border border-white/15 text-[11px] text-white"
+                          className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-[#101318] border border-white/15 text-[11px] text-white"
                         >
                           {BUS_STOPS.map((s) => (
                             <option
@@ -856,7 +856,7 @@ export function InteractiveMapScreen({
                           setViaId(e.target.value);
                           setGpsPage(0);
                         }}
-                        className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-[#0b0e14] border border-white/15 text-[11px] text-white"
+                        className="w-full min-h-[34px] px-2 py-1 rounded-lg bg-[#101318] border border-white/15 text-[11px] text-white"
                       >
                         <option value="">Direct Shortest Highway Route</option>
                         {BUS_STOPS.filter((s) => s.id !== originId && s.id !== destId).map((s) => (
@@ -890,7 +890,7 @@ export function InteractiveMapScreen({
                     </div>
                     <div className="p-1.5 rounded-xl bg-white/5 border border-white/8">
                       <div className="text-[9px] sm:text-[10px] text-slate-400 flex items-center justify-center gap-1">
-                        <Clock className="w-3 h-3 text-amber-400" /> ETA
+                        <Clock className="w-3 h-3 text-[#00D4E8]" /> ETA
                       </div>
                       <div className="text-xs font-black font-mono tabular-nums mt-0.5">
                         {routePlan.estimatedSeconds >= 3600
@@ -900,7 +900,7 @@ export function InteractiveMapScreen({
                     </div>
                     <div className="p-1.5 rounded-xl bg-white/5 border border-white/8">
                       <div className="text-[9px] sm:text-[10px] text-slate-400 flex items-center justify-center gap-1">
-                        <Flag className="w-3 h-3 text-amber-400" /> Payout
+                        <Flag className="w-3 h-3 text-[#00D4E8]" /> Payout
                       </div>
                       <div className="text-xs font-black font-mono text-emerald-400 tabular-nums mt-0.5">
                         {mode === 'career' ? `₹${effectiveRoute.baseReward}` : 'Free'}
@@ -924,7 +924,7 @@ export function InteractiveMapScreen({
                         onClick={() => setTimeOfDay(t.id)}
                         className={`min-h-[34px] flex items-center justify-center gap-1 py-1 px-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
                           timeOfDay === t.id
-                            ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                            ? 'bg-[#168BFF]/20 border-[#00D4E8] text-[#F8FAFC]'
                             : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -958,7 +958,7 @@ export function InteractiveMapScreen({
                         onClick={() => setWeather(w.id)}
                         className={`min-h-[34px] flex items-center justify-center gap-1 py-1 px-1 rounded-xl text-[10px] sm:text-[11px] font-bold border transition-all cursor-pointer ${
                           weather === w.id
-                            ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                            ? 'bg-[#168BFF]/20 border-[#00D4E8] text-[#F8FAFC]'
                             : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -986,7 +986,7 @@ export function InteractiveMapScreen({
                         onClick={() => setTrafficDensity(td.id)}
                         className={`min-h-[34px] py-1 px-1 rounded-xl text-[10px] sm:text-[11px] font-bold border transition-all cursor-pointer ${
                           trafficDensity === td.id
-                            ? 'bg-amber-500 border-amber-300 text-[#0b0e14] font-black'
+                            ? 'bg-[#168BFF] border-[#00D4E8] text-[#F8FAFC] font-black'
                             : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
                         }`}
                       >

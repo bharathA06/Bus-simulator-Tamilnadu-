@@ -57,6 +57,13 @@ import {
   getEffectiveRealism,
 } from '../game/gameStore';
 import {
+  DEFAULT_HUD_EDITOR_CONFIG,
+  HudHandedness,
+  applyHandednessToElements,
+  sanitizeHudEditorConfig,
+} from '../game/hudLayoutConfig';
+import { resolveSyncedHudScale } from '../game/responsiveHud';
+import {
   StorageBreakdown,
   clearNonEssentialCaches,
   getStorageBreakdown,
@@ -89,6 +96,9 @@ export function SettingsScreen({
 
   const effectiveRealism = getEffectiveRealism(settings);
   const effectiveGraphics = getEffectiveGraphics(settings);
+  const currentHudEditor = sanitizeHudEditorConfig(settings.hudEditor ?? DEFAULT_HUD_EDITOR_CONFIG);
+  const syncedHudScale = resolveSyncedHudScale(settings.hudScale, settings.hudEditor);
+  const syncedWheelSize = settings.hudEditor?.wheelScale ?? settings.steeringWheelSize ?? 1.0;
 
   const patch = (partial: Partial<GameSettings>) => {
     onUpdateSettings({
@@ -195,23 +205,23 @@ export function SettingsScreen({
   };
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101114]/97 text-[#F5F3ED] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101318]/97 text-[#F8FAFC] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Header */}
-      <header className="flex items-center justify-between gap-2 px-3 lg:px-5 py-1.5 lg:py-2 border-b border-[#C8A45B]/20 bg-[#191A1F] shrink-0">
+      <header className="flex items-center justify-between gap-2 px-3 lg:px-5 py-1.5 lg:py-2 border-b border-[#168BFF]/25 bg-[#1B222C] shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#222329] hover:bg-[#2a2b33] border border-[#C8A45B]/25 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#222B38] hover:bg-[#2A3444] border border-[#168BFF]/30 text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 text-[#C8A45B]" />
+            <ArrowLeft className="w-4 h-4 text-[#00D4E8]" />
             {backLabel}
           </button>
           <div className="min-w-0">
             <h1 className="font-heading text-base lg:text-xl tracking-wide flex items-center gap-1.5 truncate leading-none">
-              <Settings className="w-4 h-4 text-[#C8A45B] shrink-0" />
+              <Settings className="w-4 h-4 text-[#00D4E8] shrink-0" />
               Simulator &amp; Mobile Settings
             </h1>
-            <p className="hidden lg:block text-[11px] text-[#A6A6A6] truncate mt-0.5">
+            <p className="hidden lg:block text-[11px] text-[#94A3B8] truncate mt-0.5">
               Portrait &amp; landscape orientation, HUD scaling, traffic density, 8 cameras, hardware preset &amp; cache
             </p>
           </div>
@@ -220,14 +230,14 @@ export function SettingsScreen({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={() => void toggleFullscreen()}
-            className="min-h-[34px] lg:min-h-[38px] px-2.5 lg:px-3 py-1 rounded-xl bg-[#222329] hover:bg-[#2a2b33] border border-[#C8A45B]/25 text-xs font-bold text-[#F5F3ED] inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[34px] lg:min-h-[38px] px-2.5 lg:px-3 py-1 rounded-xl bg-[#222B38] hover:bg-[#2A3444] border border-[#168BFF]/30 text-xs font-bold text-[#F8FAFC] inline-flex items-center gap-1.5 cursor-pointer"
           >
-            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#C8A45B]" /> : <Maximize2 className="w-3.5 h-3.5 text-[#C8A45B]" />}
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#00D4E8]" /> : <Maximize2 className="w-3.5 h-3.5 text-[#00D4E8]" />}
             <span className="hidden sm:inline">{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
           </button>
           <button
             onClick={() => onUpdateSettings(DEFAULT_SETTINGS)}
-            className="min-h-[34px] lg:min-h-[38px] px-3 py-1 rounded-xl bg-[#222329] hover:bg-[#2a2b33] border border-[#C8A45B]/25 text-xs font-bold text-[#F5F3ED] cursor-pointer"
+            className="min-h-[34px] lg:min-h-[38px] px-3 py-1 rounded-xl bg-[#222B38] hover:bg-[#2A3444] border border-[#168BFF]/30 text-xs font-bold text-[#F8FAFC] cursor-pointer"
           >
             Reset Defaults
           </button>
@@ -236,7 +246,7 @@ export function SettingsScreen({
 
       {/* Category Tabs */}
       <div className="px-3 lg:px-5 pt-1.5 lg:pt-2 max-w-5xl w-full mx-auto shrink-0">
-        <div className="grid grid-cols-5 gap-1 lg:gap-2 p-1 rounded-2xl bg-[#191A1F] border border-[#C8A45B]/20">
+        <div className="grid grid-cols-5 gap-1 lg:gap-2 p-1 rounded-2xl bg-[#1B222C] border border-[#168BFF]/25">
           <button
             onClick={() => setTab('graphics')}
             className={`min-h-[32px] lg:min-h-[36px] rounded-xl text-[10px] sm:text-[11px] lg:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
@@ -306,7 +316,7 @@ export function SettingsScreen({
                     </button>
                     <button
                       onClick={handleApplyRecommended}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#168BFF]/15 hover:bg-[#168BFF]/25 border border-[#00D4E8]/40 text-[#00D4E8] text-[10px] font-bold cursor-pointer"
                     >
                       <Sparkles className="w-3 h-3" />
                       Auto ({recommendedQuality.toUpperCase()})
@@ -325,7 +335,7 @@ export function SettingsScreen({
                       }
                       className={`min-h-[32px] py-0.5 rounded-xl text-[10px] lg:text-[11px] font-bold uppercase border cursor-pointer ${
                         settings.graphicsQuality === q
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -354,7 +364,7 @@ export function SettingsScreen({
                         onClick={() => patchAdvancedGraphics({ textureQuality: t })}
                         className={`min-h-[28px] rounded-lg text-[9px] font-bold uppercase border cursor-pointer ${
                           effectiveGraphics.textureQuality === t
-                            ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
+                            ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -375,7 +385,7 @@ export function SettingsScreen({
                         onClick={() => patchAdvancedGraphics({ shadowQuality: s })}
                         className={`min-h-[28px] rounded-lg text-[9px] font-bold uppercase border cursor-pointer ${
                           effectiveGraphics.shadowQuality === s
-                            ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
+                            ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -396,7 +406,7 @@ export function SettingsScreen({
                         onClick={() => patchAdvancedGraphics({ reflectionQuality: r })}
                         className={`min-h-[28px] rounded-lg text-[9px] font-bold uppercase border cursor-pointer ${
                           effectiveGraphics.reflectionQuality === r
-                            ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
+                            ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -417,7 +427,7 @@ export function SettingsScreen({
                         onClick={() => patchAdvancedGraphics({ drawDistance: d })}
                         className={`min-h-[28px] rounded-lg text-[9px] font-bold uppercase border cursor-pointer ${
                           effectiveGraphics.drawDistance === d
-                            ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
+                            ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -438,7 +448,7 @@ export function SettingsScreen({
                         onClick={() => patchAdvancedGraphics({ vehicleDetail: v })}
                         className={`min-h-[28px] rounded-lg text-[9px] font-bold uppercase border cursor-pointer ${
                           effectiveGraphics.vehicleDetail === v
-                            ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
+                            ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -459,7 +469,7 @@ export function SettingsScreen({
                         onClick={() => patchAdvancedGraphics({ buildingDetail: b })}
                         className={`min-h-[28px] rounded-lg text-[9px] font-bold uppercase border cursor-pointer ${
                           effectiveGraphics.buildingDetail === b
-                            ? 'bg-amber-500 text-[#0b0e14] border-amber-300'
+                            ? 'bg-[#168BFF] text-[#F8FAFC] border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -473,7 +483,7 @@ export function SettingsScreen({
               <div>
                 <div className="flex justify-between text-[10px] font-bold mb-0.5">
                   <span className="text-slate-300">Render Resolution Scale</span>
-                  <span className="font-mono text-amber-400 tabular-nums">
+                  <span className="font-mono text-[#00D4E8] tabular-nums">
                     {effectiveGraphics.renderScale.toFixed(2)}×
                   </span>
                 </div>
@@ -484,7 +494,7 @@ export function SettingsScreen({
                   step={0.05}
                   value={effectiveGraphics.renderScale}
                   onChange={(e) => patchAdvancedGraphics({ renderScale: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
             </section>
@@ -507,7 +517,7 @@ export function SettingsScreen({
                         onClick={() => patch({ targetFps: opt.val })}
                         className={`min-h-[30px] rounded-lg text-[10px] font-bold border cursor-pointer ${
                           settings.targetFps === opt.val
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -531,7 +541,7 @@ export function SettingsScreen({
                         onClick={() => patch({ speedUnit: u.id })}
                         className={`min-h-[30px] rounded-lg text-[10px] font-bold border cursor-pointer ${
                           settings.speedUnit === u.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -560,7 +570,7 @@ export function SettingsScreen({
                       type="checkbox"
                       checked={item.checked}
                       onChange={(e) => patchAdvancedGraphics({ [item.key]: e.target.checked })}
-                      className="w-3.5 h-3.5 accent-amber-500 cursor-pointer shrink-0"
+                      className="w-3.5 h-3.5 accent-[#168BFF] cursor-pointer shrink-0"
                     />
                   </label>
                 ))}
@@ -568,7 +578,7 @@ export function SettingsScreen({
 
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-300 flex items-center gap-1.5">
-                  <Car className="w-3.5 h-3.5 text-amber-400" />
+                  <Car className="w-3.5 h-3.5 text-[#00D4E8]" />
                   Traffic Density &amp; AI Speed
                 </label>
                 <div className="grid grid-cols-5 gap-1">
@@ -584,7 +594,7 @@ export function SettingsScreen({
                       onClick={() => patch({ trafficDensity: td.id })}
                       className={`min-h-[32px] py-0.5 px-1 rounded-lg border flex flex-col items-center justify-center cursor-pointer ${
                         (settings.trafficDensity ?? 'normal') === td.id
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -604,7 +614,7 @@ export function SettingsScreen({
                       onClick={() => patch({ trafficSpeed: sp.id })}
                       className={`min-h-[28px] py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         (settings.trafficSpeed ?? 'normal') === sp.id
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -621,7 +631,7 @@ export function SettingsScreen({
                     type="checkbox"
                     checked={settings.adaptiveQuality ?? true}
                     onChange={(e) => patch({ adaptiveQuality: e.target.checked })}
-                    className="w-3.5 h-3.5 accent-amber-500 cursor-pointer shrink-0"
+                    className="w-3.5 h-3.5 accent-[#168BFF] cursor-pointer shrink-0"
                   />
                 </label>
                 <label className="flex items-center justify-between px-2 py-1 rounded-xl sim-card cursor-pointer gap-1.5">
@@ -630,7 +640,7 @@ export function SettingsScreen({
                     type="checkbox"
                     checked={settings.showPerformanceHud ?? false}
                     onChange={(e) => patch({ showPerformanceHud: e.target.checked })}
-                    className="w-3.5 h-3.5 accent-amber-500 cursor-pointer shrink-0"
+                    className="w-3.5 h-3.5 accent-[#168BFF] cursor-pointer shrink-0"
                   />
                 </label>
               </div>
@@ -644,7 +654,7 @@ export function SettingsScreen({
               <div>
                 <div className="flex justify-between text-xs font-bold mb-1">
                   <span className="text-slate-300">Engine, Traffic &amp; Ambience</span>
-                  <span className="font-mono text-amber-400 tabular-nums">{settings.masterVolume}%</span>
+                  <span className="font-mono text-[#00D4E8] tabular-nums">{settings.masterVolume}%</span>
                 </div>
                 <input
                   type="range"
@@ -652,14 +662,14 @@ export function SettingsScreen({
                   max={100}
                   value={settings.masterVolume}
                   onChange={(e) => patch({ masterVolume: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
 
               <div>
                 <div className="flex justify-between text-xs font-bold mb-1">
                   <span className="text-slate-300">Tamil FM Radio &amp; Music</span>
-                  <span className="font-mono text-amber-400 tabular-nums">{settings.musicVolume}%</span>
+                  <span className="font-mono text-[#00D4E8] tabular-nums">{settings.musicVolume}%</span>
                 </div>
                 <input
                   type="range"
@@ -667,14 +677,14 @@ export function SettingsScreen({
                   max={100}
                   value={settings.musicVolume}
                   onChange={(e) => patch({ musicVolume: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
 
               <div>
                 <div className="flex justify-between text-xs font-bold mb-1">
                   <span className="text-slate-300">HUD Control Opacity</span>
-                  <span className="font-mono text-amber-400 tabular-nums">
+                  <span className="font-mono text-[#00D4E8] tabular-nums">
                     {Math.round((settings.hudOpacity ?? 0.92) * 100)}%
                   </span>
                 </div>
@@ -685,14 +695,14 @@ export function SettingsScreen({
                   step={0.05}
                   value={settings.hudOpacity ?? 0.92}
                   onChange={(e) => patch({ hudOpacity: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
             </section>
 
             <section className="p-2.5 lg:p-4 rounded-2xl aaa-panel border border-white/10 space-y-1.5 lg:space-y-2">
               <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                <Camera className="w-3.5 h-3.5 text-amber-400" />
+                <Camera className="w-3.5 h-3.5 text-[#00D4E8]" />
                 Default Spawn Camera View
               </label>
               <div className="grid grid-cols-2 gap-1.5">
@@ -702,7 +712,7 @@ export function SettingsScreen({
                     onClick={() => patch({ defaultCamera: cam.id as GameSettings['defaultCamera'] })}
                     className={`min-h-[32px] lg:min-h-[38px] px-2 lg:px-2.5 py-1 lg:py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
                       settings.defaultCamera === cam.id
-                        ? 'bg-amber-500/20 border-amber-400 text-amber-100'
+                        ? 'bg-[#168BFF]/20 border-[#00D4E8] text-[#F8FAFC]'
                         : 'sim-card text-slate-300 hover:bg-white/10'
                     }`}
                   >
@@ -734,7 +744,7 @@ export function SettingsScreen({
                         onClick={() => patch({ steeringMode: sm.id })}
                         className={`min-h-[32px] py-0.5 px-1 rounded-xl text-[10px] font-bold border cursor-pointer ${
                           settings.steeringMode === sm.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -746,7 +756,7 @@ export function SettingsScreen({
 
                 <div>
                   <label className="block text-[10px] font-bold text-slate-300 mb-1 flex items-center gap-1">
-                    <Globe className="w-3 h-3 text-amber-400" />
+                    <Globe className="w-3 h-3 text-[#00D4E8]" />
                     Language / மொழி
                   </label>
                   <div className="grid grid-cols-2 gap-1">
@@ -759,7 +769,7 @@ export function SettingsScreen({
                         onClick={() => patch({ language: lang.id })}
                         className={`min-h-[32px] py-0.5 px-1.5 rounded-xl text-[10px] font-bold border cursor-pointer ${
                           (settings.language ?? 'en') === lang.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -786,7 +796,7 @@ export function SettingsScreen({
                         onClick={() => patch({ controlScheme: cs.id })}
                         className={`min-h-[32px] py-0.5 px-1 rounded-xl text-[10px] font-bold border cursor-pointer ${
                           settings.controlScheme === cs.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -811,7 +821,7 @@ export function SettingsScreen({
                         onClick={() => patch({ hudLayout: hl.id })}
                         className={`min-h-[32px] py-0.5 px-1 rounded-xl text-[10px] font-bold border cursor-pointer ${
                           (settings.hudLayout ?? 'standard') === hl.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -837,7 +847,7 @@ export function SettingsScreen({
                         onClick={() => patch({ cockpitHudMode: cm.id })}
                         className={`min-h-[32px] py-0.5 px-1.5 rounded-xl text-[10px] font-bold border cursor-pointer ${
                           (settings.cockpitHudMode ?? 'full_cockpit') === cm.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -862,7 +872,7 @@ export function SettingsScreen({
                         onClick={() => patch({ orientationPreference: or.id })}
                         className={`min-h-[32px] py-0.5 px-1 rounded-xl text-[10px] font-bold border cursor-pointer ${
                           (settings.orientationPreference ?? 'auto') === or.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -873,28 +883,101 @@ export function SettingsScreen({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-300 mb-1">
+                    Left/Right Control Layout
+                  </label>
+                  <div className="grid grid-cols-2 gap-1">
+                    {([
+                      { id: 'standard', label: 'Standard (Wheel L)' },
+                      { id: 'swapped', label: 'Swapped (Wheel R)' },
+                    ] as { id: HudHandedness; label: string }[]).map((hl) => (
+                      <button
+                        key={hl.id}
+                        onClick={() => {
+                          if (currentHudEditor.handedness === hl.id) return;
+                          patch({
+                            hudEditor: sanitizeHudEditorConfig({
+                              ...currentHudEditor,
+                              preset: 'custom',
+                              handedness: hl.id,
+                              elements: applyHandednessToElements(
+                                currentHudEditor.elements,
+                                'swapped',
+                                currentHudEditor.safeMarginPct
+                              ),
+                            }),
+                          });
+                        }}
+                        className={`min-h-[32px] py-0.5 px-1.5 rounded-xl text-[10px] font-bold border cursor-pointer ${
+                          currentHudEditor.handedness === hl.id
+                            ? 'sim-btn-amber border-[#00D4E8]'
+                            : 'sim-card text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {hl.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-300 mb-1">
+                    Dashboard HUD Visibility
+                  </label>
+                  <div className="grid grid-cols-2 gap-1">
+                    {[
+                      { visible: true, label: 'Show Gauges' },
+                      { visible: false, label: 'Hide Dash' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.label}
+                        onClick={() => patch({ showDashboardHud: opt.visible })}
+                        className={`min-h-[32px] py-0.5 px-1.5 rounded-xl text-[10px] font-bold border cursor-pointer ${
+                          (settings.showDashboardHud ?? true) === opt.visible
+                            ? 'sim-btn-amber border-[#00D4E8]'
+                            : 'sim-card text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <div className="flex justify-between text-[11px] font-bold mb-0.5">
-                  <span className="text-slate-300">HUD Button Size Scale</span>
-                  <span className="font-mono text-amber-400 tabular-nums">
-                    {Math.round((settings.hudScale ?? 1.0) * 100)}%
+                  <span className="text-slate-300">HUD Scale (70%–130%)</span>
+                  <span className="font-mono text-[#00D4E8] tabular-nums">
+                    {Math.round(syncedHudScale * 100)}%
                   </span>
                 </div>
                 <input
                   type="range"
-                  min={0.85}
-                  max={1.15}
+                  min={0.7}
+                  max={1.3}
                   step={0.05}
-                  value={settings.hudScale ?? 1.0}
-                  onChange={(e) => patch({ hudScale: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  value={syncedHudScale}
+                  onChange={(e) => {
+                    const nextScale = Number(e.target.value);
+                    patch({
+                      hudScale: nextScale,
+                      hudEditor: {
+                        ...currentHudEditor,
+                        globalScale: nextScale,
+                      },
+                    });
+                  }}
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
 
               <div>
                 <div className="flex justify-between text-[11px] font-bold mb-0.5">
                   <span className="text-slate-300">Steering Sensitivity</span>
-                  <span className="font-mono text-amber-400 tabular-nums">
+                  <span className="font-mono text-[#00D4E8] tabular-nums">
                     {settings.steeringSensitivity.toFixed(2)}×
                   </span>
                 </div>
@@ -905,14 +988,14 @@ export function SettingsScreen({
                   step={0.05}
                   value={settings.steeringSensitivity}
                   onChange={(e) => patch({ steeringSensitivity: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
 
               <div>
                 <div className="flex justify-between text-[11px] font-bold mb-0.5">
                   <span className="text-slate-300">Camera Look Sensitivity</span>
-                  <span className="font-mono text-amber-400 tabular-nums">
+                  <span className="font-mono text-[#00D4E8] tabular-nums">
                     {(settings.cameraSensitivity ?? 1.0).toFixed(2)}×
                   </span>
                 </div>
@@ -923,43 +1006,52 @@ export function SettingsScreen({
                   step={0.05}
                   value={settings.cameraSensitivity ?? 1.0}
                   onChange={(e) => patch({ cameraSensitivity: Number(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
+                  className="w-full accent-[#168BFF] cursor-pointer"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-white/10">
                 <div>
                   <div className="flex justify-between text-[10px] font-bold mb-0.5">
-                    <span className="text-slate-300">Touch Wheel Size</span>
-                    <span className="font-mono text-amber-300 tabular-nums">
-                      {Math.round((settings.steeringWheelSize ?? 1.0) * 236)}px
+                    <span className="text-slate-300">Steering Wheel Size</span>
+                    <span className="font-mono text-[#00D4E8] tabular-nums">
+                      {Math.round(syncedWheelSize * 100)}% ({Math.round(syncedWheelSize * 220)}px)
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={0.75}
-                    max={1.25}
+                    min={0.7}
+                    max={1.35}
                     step={0.05}
-                    value={settings.steeringWheelSize ?? 1.0}
-                    onChange={(e) => patch({ steeringWheelSize: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    value={syncedWheelSize}
+                    onChange={(e) => {
+                      const nextWheelSize = Number(e.target.value);
+                      patch({
+                        steeringWheelSize: nextWheelSize,
+                        hudEditor: {
+                          ...currentHudEditor,
+                          wheelScale: nextWheelSize,
+                        },
+                      });
+                    }}
+                    className="w-full accent-[#168BFF] cursor-pointer"
                   />
                 </div>
                 <div>
                   <div className="flex justify-between text-[10px] font-bold mb-0.5">
-                    <span className="text-slate-300">Cockpit Field of View</span>
-                    <span className="font-mono text-amber-300 tabular-nums">
+                    <span className="text-slate-300">Camera Field of View (FOV)</span>
+                    <span className="font-mono text-[#00D4E8] tabular-nums">
                       {Math.round(settings.cockpitFov ?? 72)}°
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={58}
-                    max={84}
+                    min={55}
+                    max={90}
                     step={1}
                     value={settings.cockpitFov ?? 72}
                     onChange={(e) => patch({ cockpitFov: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    className="w-full accent-[#168BFF] cursor-pointer"
                   />
                 </div>
               </div>
@@ -968,7 +1060,7 @@ export function SettingsScreen({
                 <div>
                   <div className="flex justify-between text-[10px] font-bold mb-0.5">
                     <span className="text-slate-300">Wheel Offset X</span>
-                    <span className="font-mono text-amber-300 tabular-nums">
+                    <span className="font-mono text-[#00D4E8] tabular-nums">
                       {(settings.steeringWheelOffsetX ?? 0) >= 0 ? `+${Math.round(settings.steeringWheelOffsetX ?? 0)}` : Math.round(settings.steeringWheelOffsetX ?? 0)}px
                     </span>
                   </div>
@@ -979,13 +1071,13 @@ export function SettingsScreen({
                     step={2}
                     value={settings.steeringWheelOffsetX ?? 0}
                     onChange={(e) => patch({ steeringWheelOffsetX: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    className="w-full accent-[#168BFF] cursor-pointer"
                   />
                 </div>
                 <div>
                   <div className="flex justify-between text-[10px] font-bold mb-0.5">
                     <span className="text-slate-300">Wheel Offset Y</span>
-                    <span className="font-mono text-amber-300 tabular-nums">
+                    <span className="font-mono text-[#00D4E8] tabular-nums">
                       {(settings.steeringWheelOffsetY ?? 0) >= 0 ? `+${Math.round(settings.steeringWheelOffsetY ?? 0)}` : Math.round(settings.steeringWheelOffsetY ?? 0)}px
                     </span>
                   </div>
@@ -996,7 +1088,7 @@ export function SettingsScreen({
                     step={2}
                     value={settings.steeringWheelOffsetY ?? 0}
                     onChange={(e) => patch({ steeringWheelOffsetY: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    className="w-full accent-[#168BFF] cursor-pointer"
                   />
                 </div>
               </div>
@@ -1005,7 +1097,7 @@ export function SettingsScreen({
                 <div>
                   <div className="flex justify-between text-[10px] font-bold mb-0.5">
                     <span className="text-slate-300">Cockpit Eye Height</span>
-                    <span className="font-mono text-amber-300 tabular-nums">
+                    <span className="font-mono text-[#00D4E8] tabular-nums">
                       {Math.round((settings.cockpitCamHeight ?? 0) * 100)}cm
                     </span>
                   </div>
@@ -1016,13 +1108,13 @@ export function SettingsScreen({
                     step={0.01}
                     value={settings.cockpitCamHeight ?? 0}
                     onChange={(e) => patch({ cockpitCamHeight: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    className="w-full accent-[#168BFF] cursor-pointer"
                   />
                 </div>
                 <div>
                   <div className="flex justify-between text-[10px] font-bold mb-0.5">
                     <span className="text-slate-300">Cockpit Eye Distance</span>
-                    <span className="font-mono text-amber-300 tabular-nums">
+                    <span className="font-mono text-[#00D4E8] tabular-nums">
                       {Math.round((settings.cockpitCamDistance ?? 0) * 100)}cm
                     </span>
                   </div>
@@ -1033,7 +1125,7 @@ export function SettingsScreen({
                     step={0.01}
                     value={settings.cockpitCamDistance ?? 0}
                     onChange={(e) => patch({ cockpitCamDistance: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    className="w-full accent-[#168BFF] cursor-pointer"
                   />
                 </div>
               </div>
@@ -1092,18 +1184,18 @@ export function SettingsScreen({
                     type="checkbox"
                     checked={item.checked}
                     onChange={(e) => patch({ [item.key]: e.target.checked })}
-                    className="w-4 h-4 accent-amber-500 cursor-pointer shrink-0"
+                    className="w-4 h-4 accent-[#168BFF] cursor-pointer shrink-0"
                   />
                 </label>
               ))}
 
               {(onOpenHudEditor || onResetHudLayout) && (
-                <div className="mt-1.5 p-2.5 rounded-xl bg-[#101114] border border-[#C8A45B]/30 space-y-2">
+                <div className="mt-1.5 p-2.5 rounded-xl bg-[#101318] border border-[#168BFF]/30 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#C8A45B]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#00D4E8]">
                       Interface &amp; HUD Layout
                     </span>
-                    <span className="text-[10px] font-mono text-[#A6A6A6] uppercase">
+                    <span className="text-[10px] font-mono text-[#94A3B8] uppercase">
                       {settings.hudEditor?.preset || 'classic'}
                     </span>
                   </div>
@@ -1123,9 +1215,9 @@ export function SettingsScreen({
                           onResetHudLayout();
                           setAutoNotice('HUD layout reset to Classic (Career progress untouched)');
                         }}
-                        className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#222329] hover:bg-[#2a2b33] border border-[#C8A45B]/25 text-[11px] font-bold text-[#F5F3ED] flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#222B38] hover:bg-[#2A3444] border border-[#168BFF]/30 text-[11px] font-bold text-[#F8FAFC] flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <RefreshCw className="w-3.5 h-3.5 text-[#C8A45B]" />
+                        <RefreshCw className="w-3.5 h-3.5 text-[#00D4E8]" />
                         Reset HUD Layout
                       </button>
                     )}
@@ -1142,10 +1234,10 @@ export function SettingsScreen({
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
-                    <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                    <Gauge className="w-3.5 h-3.5 text-[#00D4E8]" />
                     Realism Preset
                   </label>
-                  <span className="text-[10px] font-mono font-bold uppercase text-amber-300">
+                  <span className="text-[10px] font-mono font-bold uppercase text-[#00D4E8]">
                     {effectiveRealism.preset}
                   </span>
                 </div>
@@ -1165,7 +1257,7 @@ export function SettingsScreen({
                       }
                       className={`min-h-[38px] lg:min-h-[44px] py-1 px-1.5 rounded-xl border flex flex-col items-center justify-center cursor-pointer transition-colors ${
                         effectiveRealism.preset === p.id
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -1213,7 +1305,7 @@ export function SettingsScreen({
                       type="checkbox"
                       checked={item.checked}
                       onChange={(e) => patchRealism({ [item.key]: e.target.checked })}
-                      className="w-4 h-4 accent-amber-500 cursor-pointer shrink-0"
+                      className="w-4 h-4 accent-[#168BFF] cursor-pointer shrink-0"
                     />
                   </label>
                 ))}
@@ -1237,7 +1329,7 @@ export function SettingsScreen({
                         onClick={() => patchRealism({ fuelBurnRate: opt.id })}
                         className={`min-h-[30px] lg:min-h-[34px] py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
                           effectiveRealism.config.fuelBurnRate === opt.id
-                            ? 'sim-btn-amber border-amber-300'
+                            ? 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -1264,7 +1356,7 @@ export function SettingsScreen({
                           effectiveRealism.config.damageMultiplier === opt.id
                             ? opt.id === 'realistic'
                               ? 'bg-red-600 border-red-400 text-white'
-                              : 'sim-btn-amber border-amber-300'
+                              : 'sim-btn-amber border-[#00D4E8]'
                             : 'sim-card text-slate-300 hover:bg-white/10'
                         }`}
                       >
@@ -1290,7 +1382,7 @@ export function SettingsScreen({
                       onClick={() => patchRealism({ weatherFrequency: opt.id })}
                       className={`min-h-[30px] lg:min-h-[34px] py-0.5 rounded-xl text-[10px] lg:text-[11px] font-bold border cursor-pointer ${
                         effectiveRealism.config.weatherFrequency === opt.id
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -1316,7 +1408,7 @@ export function SettingsScreen({
                       onClick={() => patchRealism({ dayNightCycleSpeed: opt.id })}
                       className={`min-h-[30px] lg:min-h-[34px] py-0.5 rounded-xl text-[10px] font-bold border cursor-pointer ${
                         effectiveRealism.config.dayNightCycleSpeed === opt.id
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -1340,7 +1432,7 @@ export function SettingsScreen({
                       onClick={() => patchRealism({ soundQuality: opt.id })}
                       className={`min-h-[30px] lg:min-h-[34px] py-0.5 rounded-xl text-[10px] lg:text-[11px] font-bold border cursor-pointer ${
                         effectiveRealism.config.soundQuality === opt.id
-                          ? 'sim-btn-amber border-amber-300'
+                          ? 'sim-btn-amber border-[#00D4E8]'
                           : 'sim-card text-slate-300 hover:bg-white/10'
                       }`}
                     >
@@ -1366,7 +1458,7 @@ export function SettingsScreen({
                           title={sp.desc}
                           className={`min-h-[30px] lg:min-h-[34px] py-0.5 px-1 rounded-lg text-[10px] font-bold border cursor-pointer truncate ${
                             active
-                              ? 'sim-btn-amber border-amber-300'
+                              ? 'sim-btn-amber border-[#00D4E8]'
                               : 'sim-card text-slate-300 hover:bg-white/10'
                           }`}
                         >
@@ -1399,7 +1491,7 @@ export function SettingsScreen({
                           title={fp.desc}
                           className={`min-h-[30px] lg:min-h-[34px] py-0.5 px-1 rounded-lg text-[9px] lg:text-[10px] font-bold border cursor-pointer truncate ${
                             active
-                              ? 'sim-btn-amber border-amber-300'
+                              ? 'sim-btn-amber border-[#00D4E8]'
                               : 'sim-card text-slate-300 hover:bg-white/10'
                           }`}
                         >
@@ -1419,7 +1511,7 @@ export function SettingsScreen({
             <section className="p-3 lg:p-4 rounded-2xl aaa-panel border border-white/10 space-y-2.5 flex flex-col justify-between">
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-white">
-                  <Cpu className="w-4 h-4 text-amber-400" />
+                  <Cpu className="w-4 h-4 text-[#00D4E8]" />
                   Device Hardware Auto-Calibration
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-center font-mono tabular-nums">
@@ -1456,7 +1548,7 @@ export function SettingsScreen({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-white">
-                    <HardDrive className="w-4 h-4 text-amber-400" />
+                    <HardDrive className="w-4 h-4 text-[#00D4E8]" />
                     IndexedDB &amp; Offline Cache Storage
                   </div>
                   <button
@@ -1471,7 +1563,7 @@ export function SettingsScreen({
                 <div className="rounded-xl sim-card p-2.5 space-y-1.5 text-xs font-mono tabular-nums">
                   <div className="flex justify-between">
                     <span className="text-slate-400">IndexedDB Career Mirror</span>
-                    <span className={storageInfo?.indexedDbActive ? 'text-emerald-400 font-bold' : 'text-amber-300'}>
+                    <span className={storageInfo?.indexedDbActive ? 'text-emerald-400 font-bold' : 'text-[#00D4E8]'}>
                       {storageInfo ? (storageInfo.indexedDbActive ? 'Active (Synced)' : 'LocalStorage Fallback') : 'Checking...'}
                     </span>
                   </div>
@@ -1498,7 +1590,7 @@ export function SettingsScreen({
                 onClick={() => void handleClearCaches()}
                 className="w-full min-h-[40px] rounded-xl bg-white/8 hover:bg-red-950/60 border border-white/15 hover:border-red-500/40 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <Trash2 className="w-4 h-4 text-amber-300" />
+                <Trash2 className="w-4 h-4 text-[#00D4E8]" />
                 Clear Non-Essential Asset Cache
               </button>
             </section>

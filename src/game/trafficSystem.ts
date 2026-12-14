@@ -6,6 +6,7 @@ import {
   HIGHWAY_FACILITIES,
   TimeOfDayId,
   getCorridorSamples,
+  getDrivableSurfaceInfo,
   getNearestHighwayCorridor,
   getTerrainHeight,
 } from './constants';
@@ -46,6 +47,7 @@ export interface TrafficVehicle {
   mesh: THREE.Group;
   type: 'auto' | 'car' | 'bike' | 'lorry' | 'bus' | 'scooter' | 'school_bus' | 'ambulance' | 'delivery_van';
   x: number;
+  y: number;
   z: number;
   speed: number;
   baseTargetSpeed: number;
@@ -126,7 +128,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
     busZ: number,
     busHeading?: number,
     timeSec?: number,
-    viewRadius?: number
+    viewRadius?: number,
+    busY?: number
   ) => TrafficCollisionResult;
   notifyPlayerHorn: (busX: number, busZ: number, busHeading: number, isHighBeamFlash?: boolean) => void;
   setTrafficLights: (lightsOn: boolean) => void;
@@ -612,7 +615,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
         veh.turnPhase = null;
         veh.plannedTurn = 'straight';
         veh.lastDecisionCoord = -999999;
-        veh.mesh.position.set(veh.x - renderOriginX, getTerrainHeight(veh.x, veh.z), veh.z - renderOriginZ);
+        veh.y = getDrivableSurfaceInfo(veh.x, veh.z, undefined).y;
+        veh.mesh.position.set(veh.x - renderOriginX, veh.y, veh.z - renderOriginZ);
         veh.mesh.rotation.y = veh.heading;
         return;
       }
@@ -701,7 +705,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
       veh.turnPhase = null;
       veh.plannedTurn = pickNextTurn();
       veh.lastDecisionCoord = -999999;
-      veh.mesh.position.set(veh.x - renderOriginX, getTerrainHeight(veh.x, veh.z), veh.z - renderOriginZ);
+      veh.y = getTerrainHeight(veh.x, veh.z);
+      veh.mesh.position.set(veh.x - renderOriginX, veh.y, veh.z - renderOriginZ);
       veh.mesh.rotation.y = veh.heading;
       return;
     }
@@ -774,7 +779,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
       cfg.lane === 'horizontal'
         ? getLanePosition('horizontal', roadCoord, cfg.dir, cfg.offset)
         : initSpawnZ + cfg.initAlongOffset;
-    mesh.position.set(x, getTerrainHeight(x, z), z);
+    const initY = getTerrainHeight(x, z);
+    mesh.position.set(x, initY, z);
 
     const heading =
       cfg.lane === 'vertical'
@@ -805,6 +811,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
       mesh,
       type: cfg.type,
       x,
+      y: initY,
       z,
       speed: cfg.type === 'bike' || cfg.type === 'scooter' ? 13 : 10 + Math.random() * 5,
       baseTargetSpeed,
@@ -966,7 +973,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
       busZ: number,
       busHeading: number = 0,
       timeSec: number = 0,
-      viewRadius: number = 420
+      viewRadius: number = 420,
+      busY?: number
     ): TrafficCollisionResult => {
       let collided = false;
       let hitVeh: TrafficVehicle | undefined;
@@ -1010,7 +1018,8 @@ export function createTrafficSystem(scene: THREE.Scene): {
         let nearestSpineDz = centerDz;
         let nearestSpineX = busX;
         let nearestSpineZ = busZ;
-        if (centerDistSq < 36 * 36) {
+        const sameVerticalLevel = busY === undefined || Math.abs(busY - veh.y) < 3.4;
+        if (centerDistSq < 36 * 36 && sameVerticalLevel) {
           minBusDistSq = Infinity;
           for (let sIdx = 0; sIdx < 3; sIdx++) {
             const off = busSpineOffsets[sIdx];
@@ -1053,7 +1062,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
         let desiredOffset = veh.baseLaneOffset;
         let shiftingLane = false;
 
-        if (minBusDistSq < 225) {
+        if (sameVerticalLevel && minBusDistSq < 225) {
           const forwardBus = nearestSpineDx * fx + nearestSpineDz * fz;
           const lateralBus = Math.abs(nearestSpineDx * fz - nearestSpineDz * fx);
           if (forwardBus > 0 && forwardBus < 14 && lateralBus < 2.9) {
@@ -1130,7 +1139,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
           const dxO = other.x - veh.x;
           const dzO = other.z - veh.z;
           const dSq = dxO * dxO + dzO * dzO;
-          if (dSq < 625) {
+          if (dSq < 625 && Math.abs(other.y - veh.y) < 3.4) {
             const fwdO = dxO * fx + dzO * fz;
             const latO = Math.abs(dxO * fz - dzO * fx);
             if (fwdO > 0 && fwdO < 13.5 && latO < 2.2) {
@@ -1409,13 +1418,14 @@ export function createTrafficSystem(scene: THREE.Scene): {
           }
         }
 
+        veh.y = getDrivableSurfaceInfo(veh.x, veh.z, veh.y).y;
         veh.mesh.visible = isVisible;
         if (isVisible) {
           const wheelSpin = (veh.speed * delta) / 0.32;
           for (let w = 0; w < veh.wheels.length; w++) {
             veh.wheels[w].rotation.x += wheelSpin;
           }
-          veh.mesh.position.set(veh.x - renderOriginX, getTerrainHeight(veh.x, veh.z), veh.z - renderOriginZ);
+          veh.mesh.position.set(veh.x - renderOriginX, veh.y, veh.z - renderOriginZ);
           veh.mesh.rotation.y = veh.heading;
         }
       }
@@ -1459,7 +1469,7 @@ export function createTrafficSystem(scene: THREE.Scene): {
       renderOriginZ = oz;
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles[i];
-        v.mesh.position.set(v.x - renderOriginX, getTerrainHeight(v.x, v.z), v.z - renderOriginZ);
+        v.mesh.position.set(v.x - renderOriginX, v.y, v.z - renderOriginZ);
       }
     },
     setTrafficLights: (lightsOn: boolean) => {

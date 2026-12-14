@@ -13,19 +13,52 @@ import {
   CockpitVariantId,
   createBusFloorTexture,
   createBusSideLiveryTexture,
+  createCurtainFabricTexture,
   createDamageTextures,
+  createDashLeatherStitchTexture,
   createDashPlasticTexture,
+  createDigitalClockFaceTexture,
   createEmergencyExitSignTexture,
+  createFastagStickerTexture,
+  createHGateCapTexture,
   createInteriorPanelTexture,
   createLiveDashboardController,
+  createRadioHeadUnitTexture,
   createSeatFabricTexture,
   createShopSignTexture,
   createSteeringGripTexture,
+  createTempleGopuramTexture,
+  createTempleWallTexture,
   createTerminalBoardTexture,
+  createWelcomeArchTexture,
+  createWoodTrimTexture,
   DASH_DIAL_LAYOUT,
   getCockpitVariantProfile,
   LiveCockpitMetrics,
 } from './textures';
+import {
+  makeAntimacassarCoverGeom,
+  makeCabFanGroup,
+  makeContouredArmrestGeom,
+  makeContouredSeatBackGeom,
+  makeContouredSeatCushionGeom,
+  makeContouredSeatRearShellGeom,
+  makeCurvedBinnacleHoodGeometry,
+  makeErgonomicShiftKnobGeometry,
+  makeHandStrapLoopGeom,
+  makeHelicalPaCordGeometry,
+  makePleatedCurtainGeometry,
+  makeRoundAirVentGroup,
+  makeSculptedBrassIdolGroup,
+  makeSculptedDashCowlGeometry,
+  makeSculptedDashPadGeometry,
+  makeSculptedHandAssembly,
+  makeSculptedPassengerGeometries,
+  makeSeatSuspensionBellowsGeometry,
+  makeShifterBellowsGeometry,
+  makeSteelFlaskGeometry,
+  makeTubularSeatFrameGeom,
+} from './busInteriorGeometry';
 
 export type CockpitActionId =
   | 'ignition'
@@ -252,13 +285,26 @@ export function createCoimbatoreBus(
   });
 
   const glassMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x0f172a,
+    color: 0x162436,
     roughness: 0.05,
-    metalness: 0.1,
+    metalness: 0.08,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
     transparent: true,
-    opacity: isSoftwareGl ? 0.42 : 0.48,
+    opacity: isSoftwareGl ? 0.30 : 0.34,
+    depthWrite: false,
+  });
+
+  // Crystal-clear laminated front windshield glass so cockpit drivers see outside roads brightly
+  const frontWindshieldMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdbeafe,
+    roughness: 0.03,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    transparent: true,
+    opacity: isSoftwareGl ? 0.14 : 0.17,
+    envMapIntensity: 0.65,
     depthWrite: false,
   });
 
@@ -700,15 +746,37 @@ export function createCoimbatoreBus(
   browMesh.rotation.x = 0.12;
   busGroup.add(browMesh);
 
-  // Sloped panoramic windshield glass + center split mullion + crack overlay
-  const windshieldMesh = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.12, 0.06), glassMaterial);
+  // Sloped panoramic windshield glass + ceramic black frit perimeter border + FASTag decal
+  const windshieldMesh = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.12, 0.035), frontWindshieldMat);
   windshieldMesh.position.set(0, 2.24, 4.74);
   windshieldMesh.rotation.x = -0.14;
   windshieldMesh.renderOrder = 3;
   busGroup.add(windshieldMesh);
 
+  // Inner windshield rubber gasket / ceramic frit border + FASTag RFID toll sticker
+  const windshieldFritGroup = new THREE.Group();
+  windshieldFritGroup.position.set(0, 2.24, 4.715);
+  windshieldFritGroup.rotation.x = -0.14;
+  const fritTop = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.055, 0.015), blackTrimMaterial);
+  fritTop.position.set(0, 0.53, 0);
+  const fritBot = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.045, 0.015), blackTrimMaterial);
+  fritBot.position.set(0, -0.535, 0);
+  const fritLeft = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.12, 0.015), blackTrimMaterial);
+  fritLeft.position.set(-1.10, 0, 0);
+  const fritRight = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.12, 0.015), blackTrimMaterial);
+  fritRight.position.set(1.10, 0, 0);
+  const fastagTex = createFastagStickerTexture(anisotropy);
+  const fastagSticker = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.16, 0.06),
+    new THREE.MeshBasicMaterial({ map: fastagTex, side: THREE.DoubleSide })
+  );
+  fastagSticker.position.set(0.08, 0.44, -0.012);
+  fastagSticker.rotation.y = Math.PI;
+  windshieldFritGroup.add(fritTop, fritBot, fritLeft, fritRight, fastagSticker);
+  busGroup.add(windshieldFritGroup);
+
   // Low-floor deep-cut front windshield lower glass apron + aerodynamic raked sun-visor
-  const lowFloorWindshieldDropMesh = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.24, 0.055), glassMaterial);
+  const lowFloorWindshieldDropMesh = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.24, 0.035), frontWindshieldMat);
   lowFloorWindshieldDropMesh.position.set(0, 1.62, 4.82);
   lowFloorWindshieldDropMesh.rotation.x = -0.1;
   busGroup.add(lowFloorWindshieldDropMesh);
@@ -884,7 +952,7 @@ export function createCoimbatoreBus(
   roofMesh.castShadow = true;
   busGroup.add(roofMesh);
 
-  // Light-colored commercial interior ceiling paneling + angled cant-rail trim
+  // Light-colored commercial interior ceiling paneling + angled cant-rail trim + structural ceiling ribs + cove LEDs
   const interiorCeilingLiner = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.035, 9.1), interiorPanelMat);
   interiorCeilingLiner.position.set(0, 2.915, 0.02);
   const cantRailL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 9.0), interiorPanelMat);
@@ -893,9 +961,51 @@ export function createCoimbatoreBus(
   const cantRailR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 9.0), interiorPanelMat);
   cantRailR.position.set(1.05, 2.86, 0.02);
   cantRailR.rotation.z = -0.34;
-  const frontHeaderLiner = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.36, 0.14), interiorPanelMat);
-  frontHeaderLiner.position.set(0, 2.74, 4.52);
-  busGroup.add(interiorCeilingLiner, cantRailL, cantRailR, frontHeaderLiner);
+  const frontHeaderLiner = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.34, 0.16), interiorPanelMat);
+  frontHeaderLiner.position.set(0, 2.75, 4.52);
+
+  // Recessed front overhead cab speaker grilles & destination controller trim
+  const overheadConsoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.14), blackTrimMaterial);
+  overheadConsoleBox.position.set(0.12, 2.74, 4.44);
+  const overheadSpeakerGeom = new THREE.CylinderGeometry(0.055, 0.055, 0.02, 14);
+  overheadSpeakerGeom.rotateX(Math.PI / 2);
+  const cabSpeakerL = new THREE.Mesh(overheadSpeakerGeom, blackTrimMaterial);
+  cabSpeakerL.position.set(0.78, 2.75, 4.44);
+  const cabSpeakerR = new THREE.Mesh(overheadSpeakerGeom, blackTrimMaterial);
+  cabSpeakerR.position.set(-0.96, 2.75, 4.44);
+
+  // Transverse structural ceiling rib moldings along the cabin roof
+  const ceilingRibGeom = new THREE.BoxGeometry(2.14, 0.032, 0.065);
+  for (const rz of [3.25, 1.95, 0.65, -0.65, -1.95, -3.25]) {
+    const rib = new THREE.Mesh(ceilingRibGeom, interiorPanelMat);
+    rib.position.set(0, 2.89, rz);
+    busGroup.add(rib);
+  }
+
+  // Subtle recessed LED ambient cove lighting strips along left & right cant-rails
+  const coveLedMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xfde68a,
+    emissiveIntensity: 0.35,
+    roughness: 0.3,
+  });
+  const coveStripGeom = new THREE.BoxGeometry(0.024, 0.022, 6.8);
+  const coveStripL = new THREE.Mesh(coveStripGeom, coveLedMat);
+  coveStripL.position.set(-0.94, 2.835, -0.45);
+  const coveStripR = new THREE.Mesh(coveStripGeom, coveLedMat);
+  coveStripR.position.set(0.94, 2.835, -0.45);
+
+  busGroup.add(
+    interiorCeilingLiner,
+    cantRailL,
+    cantRailR,
+    frontHeaderLiner,
+    overheadConsoleBox,
+    cabSpeakerL,
+    cabSpeakerR,
+    coveStripL,
+    coveStripR
+  );
 
   // Curved roof crown bevel + Dual Roof Emergency Escape Hatches
   const roofCrown = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.24, 9.3, 12, 1, false, 0, Math.PI), roofMaterial);
@@ -953,7 +1063,13 @@ export function createCoimbatoreBus(
   });
   busGroup.add(acPodsGroup);
 
-  // Double-tier Sleeper Berth Raised High-Deck Roof Crown + Framing & Privacy Curtains (for isSleeper coaches)
+  // Double-tier Sleeper Berth Raised High-Deck Roof Crown + Framing & Pleated Privacy Curtains
+  const curtainTexSet = createCurtainFabricTexture(anisotropy);
+  const pleatedCurtainGeom = makePleatedCurtainGeometry(0.86, 0.26);
+  const sleeperCurtainGeom = makePleatedCurtainGeometry(0.46, 0.42);
+  const curtainRailGeom = new THREE.CylinderGeometry(0.009, 0.009, 8.6, 8);
+  curtainRailGeom.rotateX(Math.PI / 2);
+
   const highDeckSleeperShellGroup = new THREE.Group();
   const highDeckShell = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.28, 9.3), bodyMaterial);
   highDeckShell.position.set(0, 3.24, -0.15);
@@ -972,27 +1088,55 @@ export function createCoimbatoreBus(
   leftBerthRail.position.set(-1.21, 2.38, 0.05);
   const rightBerthRail = new THREE.Mesh(berthRailGeom, bodyMaterial);
   rightBerthRail.position.set(1.21, 2.38, 0.05);
-  const curtainMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.75 });
+  const curtainMat = new THREE.MeshStandardMaterial({
+    color: 0xfde68a,
+    map: curtainTexSet.map,
+    bumpMap: curtainTexSet.bumpMap,
+    bumpScale: 0.015,
+    roughness: 0.85,
+    side: THREE.DoubleSide,
+  });
+  const sleeperCurtainMeshes: THREE.Mesh[] = [];
   for (let cz = -3.8; cz <= 3.0; cz += 1.7) {
-    const cL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.42), curtainMat);
-    cL.position.set(-1.14, 2.52, cz);
-    const cR = cL.clone();
-    cR.position.x = 1.14;
+    const cL = new THREE.Mesh(sleeperCurtainGeom, curtainMat);
+    cL.position.set(-1.13, 2.52, cz);
+    const cR = new THREE.Mesh(sleeperCurtainGeom, curtainMat);
+    cR.position.set(1.13, 2.52, cz);
     sleeperFramingGroup.add(cL, cR);
+    sleeperCurtainMeshes.push(cL, cR);
   }
   sleeperFramingGroup.add(leftBerthRail, rightBerthRail);
   busGroup.add(sleeperFramingGroup);
 
-  // Express / SETC / Luxury Pleated Pillar Curtains + Offside Rear Emergency Exit Frame
+  // Express / SETC / Luxury Pleated Pillar Curtains + Curtain Track Rails + Tie-Backs
   const coachCurtainsGroup = new THREE.Group();
-  const coachCurtainMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72 });
-  const coachCurtainGeom = new THREE.BoxGeometry(0.035, 0.86, 0.22);
+  const coachCurtainMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    map: curtainTexSet.map,
+    bumpMap: curtainTexSet.bumpMap,
+    bumpScale: 0.016,
+    roughness: 0.85,
+    side: THREE.DoubleSide,
+  });
+  const tieBackMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72 });
+  const curtainRailL = new THREE.Mesh(curtainRailGeom, chromeMaterial);
+  curtainRailL.position.set(-1.14, 2.79, -0.3);
+  const curtainRailR = new THREE.Mesh(curtainRailGeom, chromeMaterial);
+  curtainRailR.position.set(1.14, 2.79, -0.3);
+  coachCurtainsGroup.add(curtainRailL, curtainRailR);
+
+  const coachCurtainMeshes: THREE.Mesh[] = [];
   [-3.4, -2.05, -0.7, 0.65, 2.0].forEach((cz) => {
-    const pCurtainL = new THREE.Mesh(coachCurtainGeom, coachCurtainMat);
-    pCurtainL.position.set(-1.14, 2.34, cz);
-    const pCurtainR = new THREE.Mesh(coachCurtainGeom, coachCurtainMat);
-    pCurtainR.position.set(1.14, 2.34, cz);
-    coachCurtainsGroup.add(pCurtainL, pCurtainR);
+    const pCurtainL = new THREE.Mesh(pleatedCurtainGeom, coachCurtainMat);
+    pCurtainL.position.set(-1.135, 2.34, cz);
+    const pCurtainR = new THREE.Mesh(pleatedCurtainGeom, coachCurtainMat);
+    pCurtainR.position.set(1.135, 2.34, cz);
+    const tieL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.06, 0.24), tieBackMat);
+    tieL.position.set(-1.13, 2.24, cz);
+    const tieR = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.06, 0.24), tieBackMat);
+    tieR.position.set(1.13, 2.24, cz);
+    coachCurtainsGroup.add(pCurtainL, pCurtainR, tieL, tieR);
+    coachCurtainMeshes.push(pCurtainL, pCurtainR);
   });
   busGroup.add(coachCurtainsGroup);
 
@@ -1563,23 +1707,32 @@ export function createCoimbatoreBus(
     map: dashPlasticTexSet.map,
     bumpMap: dashPlasticTexSet.bumpMap,
     bumpScale: 0.012,
-    roughness: 0.78,
+    roughness: 0.74,
     metalness: 0.12,
+  });
+  const dashLeatherTexSet = createDashLeatherStitchTexture(anisotropy);
+  const dashLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: dashLeatherTexSet.map,
+    bumpMap: dashLeatherTexSet.bumpMap,
+    bumpScale: 0.015,
+    roughness: 0.62,
+    metalness: 0.08,
   });
   const dashAccentMat = new THREE.MeshStandardMaterial({
     color: currentCockpitProfile.trimAccentHex,
-    roughness: 0.42,
-    metalness: 0.48,
+    roughness: 0.38,
+    metalness: 0.52,
   });
   const dashBezelMat = new THREE.MeshStandardMaterial({
     color: currentCockpitProfile.bezelColorHex,
-    roughness: 0.28,
-    metalness: 0.78,
+    roughness: 0.26,
+    metalness: 0.80,
   });
   const shifterKnobMat = new THREE.MeshStandardMaterial({
     color: currentCockpitProfile.shifterKnobColorHex,
-    roughness: 0.38,
-    metalness: 0.25,
+    roughness: 0.34,
+    metalness: 0.24,
   });
 
   const liveDash = createLiveDashboardController();
@@ -1589,28 +1742,26 @@ export function createCoimbatoreBus(
     cockpitClickables.push(obj);
   };
 
-  // Main sculptured full-width cockpit dashboard cowl + raised unobstructed binnacle hood + defroster vents
-  const dashMesh = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.42, 0.72), dashCowlMat);
+  // Sculpted full-width bus dashboard cowl + stitched leatherette upper brow + arched binnacle visor
+  const dashMesh = new THREE.Mesh(makeSculptedDashCowlGeometry(), dashCowlMat);
   dashMesh.position.set(0, 1.38, 4.30);
-  const dashBinnacleBacking = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.43, 0.14), dashCowlMat);
-  dashBinnacleBacking.position.set(-0.66, 1.76, 4.21);
-  dashBinnacleBacking.rotation.x = -0.22;
-  const dashUpperHood = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.075, 0.36), dashCowlMat);
-  dashUpperHood.position.set(-0.66, 1.99, 4.20);
-  dashUpperHood.rotation.x = 0.12;
-  const dashHoodLeftCheek = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.38, 0.34), dashCowlMat);
-  dashHoodLeftCheek.position.set(-0.09, 1.79, 4.18);
-  const dashHoodRightCheek = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.38, 0.34), dashCowlMat);
-  dashHoodRightCheek.position.set(-1.23, 1.79, 4.18);
-  const dashTrimStrip = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.045, 0.06), dashAccentMat);
-  dashTrimStrip.position.set(0, 1.42, 3.93);
-  busGroup.add(dashMesh, dashBinnacleBacking, dashUpperHood, dashHoodLeftCheek, dashHoodRightCheek, dashTrimStrip);
+  const dashUpperPad = new THREE.Mesh(makeSculptedDashPadGeometry(), dashLeatherMat);
+  dashUpperPad.position.set(0, 1.38, 4.30);
+  const dashBinnacleHood = new THREE.Mesh(makeCurvedBinnacleHoodGeometry(), dashCowlMat);
+  dashBinnacleHood.position.set(-0.66, 1.76, 4.13);
+  dashBinnacleHood.rotation.x = -0.22;
+  const dashTrimStrip = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.026, 0.028), dashAccentMat);
+  dashTrimStrip.position.set(0, 1.43, 3.94);
+  busGroup.add(dashMesh, dashUpperPad, dashBinnacleHood, dashTrimStrip);
 
-  // Per-class 3D Dashboard Modules: (a) Wide TFT Telematics Wing, (b) Executive Teak Veneer, (c) Utility Grab Bar
+  // Per-class 3D Dashboard Modules: (a) Wide TFT Telematics Wing, (b) Executive Wood Veneer, (c) Utility Grab Bar
   const dashWideWingGroup = new THREE.Group();
-  const tftPodHousing = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.08), dashCowlMat);
+  const tftPodHousing = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.075), dashCowlMat);
   tftPodHousing.position.set(0.16, 1.72, 4.10);
   tftPodHousing.rotation.y = Math.PI - 0.32;
+  const tftBezelFrame = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.21, 0.015), dashBezelMat);
+  tftBezelFrame.position.set(0.15, 1.72, 4.062);
+  tftBezelFrame.rotation.y = Math.PI - 0.32;
   const tftScreenMat = new THREE.MeshStandardMaterial({
     color: 0x06101d,
     emissive: 0x0ea5e9,
@@ -1618,91 +1769,199 @@ export function createCoimbatoreBus(
     roughness: 0.2,
   });
   const tftScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.18), tftScreenMat);
-  tftScreen.position.set(0.145, 1.72, 4.058);
+  tftScreen.position.set(0.145, 1.72, 4.054);
   tftScreen.rotation.y = Math.PI - 0.32;
-  dashWideWingGroup.add(tftPodHousing, tftScreen);
+  dashWideWingGroup.add(tftPodHousing, tftBezelFrame, tftScreen);
   busGroup.add(dashWideWingGroup);
 
   const dashTeakOverlayGroup = new THREE.Group();
+  const woodTrimTex = createWoodTrimTexture(anisotropy);
   const teakMat = new THREE.MeshPhysicalMaterial({
-    color: 0x6b2f13,
-    roughness: 0.24,
-    metalness: 0.12,
-    clearcoat: 0.85,
+    color: 0xffffff,
+    map: woodTrimTex,
+    roughness: 0.22,
+    metalness: 0.08,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
   });
-  const teakDashBar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.06, 0.07), teakMat);
-  teakDashBar.position.set(0.46, 1.49, 3.93);
+  const teakDashBar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.065, 0.045), teakMat);
+  teakDashBar.position.set(0.46, 1.49, 3.935);
   dashTeakOverlayGroup.add(teakDashBar);
   busGroup.add(dashTeakOverlayGroup);
 
   const dashMiniUtilityBar = new THREE.Group();
-  const utilGrabRail = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.68, 8), chromeMaterial);
+  const utilGrabRail = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.68, 10), chromeMaterial);
   utilGrabRail.rotation.z = Math.PI / 2;
   utilGrabRail.position.set(0.58, 1.62, 3.92);
-  const utilPostL = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 6), blackTrimMaterial);
+  const utilPostL = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 8), blackTrimMaterial);
   utilPostL.position.set(0.28, 1.59, 3.96);
-  const utilPostR = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 6), blackTrimMaterial);
+  const utilPostR = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 8), blackTrimMaterial);
   utilPostR.position.set(0.88, 1.59, 3.96);
   dashMiniUtilityBar.add(utilGrabRail, utilPostL, utilPostR);
   busGroup.add(dashMiniUtilityBar);
 
-  // AC / Defroster louver vents & inner windshield A-pillar trim
-  [-0.96, -0.28, 0.56].forEach((vx) => {
-    const ventFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.025, 0.11), blackTrimMaterial);
-    ventFrame.position.set(vx, 1.59, 4.46);
+  // Sculpted Round Directional AC Vents + Defroster Windshield Louvers + Inner A-Pillar Trim + Grab Handles
+  [-1.04, -0.24, 0.36, 0.92].forEach((vx) => {
+    const roundVent = makeRoundAirVentGroup(dashBezelMat, blackTrimMaterial, dashAccentMat);
+    roundVent.position.set(vx, 1.50, 3.955);
+    roundVent.rotation.y = Math.PI;
+    roundVent.rotation.x = 0.14;
+    busGroup.add(roundVent);
+  });
+  [-0.88, -0.22, 0.56].forEach((vx) => {
+    const ventFrame = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.018, 0.09), blackTrimMaterial);
+    ventFrame.position.set(vx, 1.595, 4.50);
     busGroup.add(ventFrame);
-    for (let sx = -0.08; sx <= 0.08; sx += 0.04) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.032, 0.095), dashAccentMat);
-      slat.position.set(vx + sx, 1.592, 4.46);
+    for (let sx = -0.09; sx <= 0.09; sx += 0.045) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.024, 0.075), dashAccentMat);
+      slat.position.set(vx + sx, 1.598, 4.50);
       busGroup.add(slat);
     }
   });
-  [-1.18, 1.18].forEach((px) => {
-    const aPillarTrim = new THREE.Mesh(new THREE.BoxGeometry(0.085, 1.12, 0.1), dashCowlMat);
+  [-1.16, 1.16].forEach((px, pIdx) => {
+    const aPillarTrim = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.12, 0.11), dashCowlMat);
     aPillarTrim.position.set(px, 2.18, 4.46);
-    aPillarTrim.rotation.x = -0.06;
-    busGroup.add(aPillarTrim);
+    aPillarTrim.rotation.x = -0.08;
+    const sign = pIdx === 0 ? 1 : -1;
+    const grabCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(px + sign * 0.04, 1.82, 4.40),
+      new THREE.Vector3(px + sign * 0.09, 1.96, 4.35),
+      new THREE.Vector3(px + sign * 0.09, 2.28, 4.35),
+      new THREE.Vector3(px + sign * 0.04, 2.42, 4.40),
+    ]);
+    const aPillarGrab = new THREE.Mesh(new THREE.TubeGeometry(grabCurve, 14, 0.015, 8, false), chromeMaterial);
+    busGroup.add(aPillarTrim, aPillarGrab);
   });
 
-  // Molded rubber driver floor mat + RHD contoured air-suspension driver seat + Driver privacy modesty partition
-  const floorMat = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.022, 0.96), blackTrimMaterial);
-  floorMat.position.set(-0.66, 0.968, 3.62);
+  // 1-DIN Radio & PA Stereo Head Unit + Hanging PA Mic + Helical Cord + Tea Flask Cupholder
+  const radioTex = createRadioHeadUnitTexture(anisotropy);
+  const radioHeadUnit = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.075, 0.03),
+    new THREE.MeshStandardMaterial({ map: radioTex, roughness: 0.35, metalness: 0.25 })
+  );
+  radioHeadUnit.position.set(-0.08, 1.48, 3.935);
+  radioHeadUnit.rotation.y = Math.PI;
 
+  const paMicGroup = new THREE.Group();
+  paMicGroup.position.set(-0.24, 1.42, 3.92);
+  const micBody = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.085, 0.03), blackTrimMaterial);
+  const micGrille = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.036, 0.012), dashBezelMat);
+  micGrille.position.set(0, 0.016, -0.014);
+  const paCord = new THREE.Mesh(makeHelicalPaCordGeometry(), blackTrimMaterial);
+  paCord.position.set(0, -0.04, 0.01);
+  paMicGroup.add(micBody, micGrille, paCord);
+
+  const cupHolderRing = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.044, 0.05, 14), blackTrimMaterial);
+  cupHolderRing.position.set(-1.04, 1.56, 4.18);
+  const steelFlask = new THREE.Mesh(makeSteelFlaskGeometry(), chromeMaterial);
+  steelFlask.position.set(-1.04, 1.565, 4.18);
+
+  // Coin & bus ticket tray recessed into top dash ledge
+  const ticketTray = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.14), blackTrimMaterial);
+  ticketTray.position.set(0.18, 1.596, 4.24);
+  busGroup.add(radioHeadUnit, paMicGroup, cupHolderRing, steelFlask, ticketTray);
+
+  // Drop-down Tinted Acrylic Driver Sun-Visor + 12V Oscillating Cab Fan (Non-AC Buses)
+  const driverVisorGroup = new THREE.Group();
+  driverVisorGroup.position.set(-0.66, 2.66, 4.44);
+  driverVisorGroup.rotation.x = -0.35;
+  const visorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.15, 0.012), blackTrimMaterial);
+  const visorAcrylic = new THREE.Mesh(
+    new THREE.BoxGeometry(0.50, 0.12, 0.008),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x064e3b,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.12,
+      depthWrite: false,
+    })
+  );
+  visorAcrylic.position.z = -0.004;
+  driverVisorGroup.add(visorFrame, visorAcrylic);
+  busGroup.add(driverVisorGroup);
+
+  const cabFanAsm = makeCabFanGroup(chromeMaterial, blackTrimMaterial);
+  cabFanAsm.group.position.set(-1.02, 2.74, 4.44);
+  busGroup.add(cabFanAsm.group);
+
+  // Driver Right Side Elbow Console, Window Frame Latch & Ribbed Driver Rubber Floor Mat
+  const driverSideConsole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.72), dashCowlMat);
+  driverSideConsole.position.set(-1.08, 1.24, 3.68);
+  const driverArmLedge = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.56), dashLeatherMat);
+  driverArmLedge.position.set(-1.08, 1.47, 3.66);
+  const windowSlideLatch = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.04), chromeMaterial);
+  windowSlideLatch.position.set(-1.14, 2.04, 3.62);
+
+  const floorMatGroup = new THREE.Group();
+  const floorMatBase = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.022, 0.96), blackTrimMaterial);
+  floorMatBase.position.set(-0.66, 0.968, 3.62);
+  floorMatGroup.add(floorMatBase);
+  for (let rz = -0.34; rz <= 0.34; rz += 0.11) {
+    const treadRib = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.008, 0.022), dashCowlMat);
+    treadRib.position.set(-0.66, 0.981, 3.62 + rz);
+    floorMatGroup.add(treadRib);
+  }
+  busGroup.add(driverSideConsole, driverArmLedge, windowSlideLatch, floorMatGroup);
+
+  // Driver Privacy Modesty Partition behind driver seat + Framed Safety Glass
   const driverPartitionGroup = new THREE.Group();
   const partitionLower = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.88, 0.045), interiorLowerWallMat);
   partitionLower.position.set(-0.70, 1.40, 2.74);
-  const partitionStanchion = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.92, 8), chromeMaterial);
+  const partitionStanchion = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.92, 10), chromeMaterial);
   partitionStanchion.position.set(-0.24, 1.92, 2.74);
+  const partitionFrameBot = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.035, 0.04), blackTrimMaterial);
+  partitionFrameBot.position.set(-0.70, 1.85, 2.74);
   const partitionGlass = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 0.024), glassMaterial);
   partitionGlass.position.set(-0.70, 2.14, 2.74);
   partitionGlass.renderOrder = 2;
-  const partitionTopRail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.92, 8), chromeMaterial);
+  const partitionTopRail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.92, 10), chromeMaterial);
   partitionTopRail.rotation.z = Math.PI / 2;
   partitionTopRail.position.set(-0.70, 2.44, 2.74);
-  driverPartitionGroup.add(partitionLower, partitionStanchion, partitionGlass, partitionTopRail);
+  driverPartitionGroup.add(partitionLower, partitionStanchion, partitionFrameBot, partitionGlass, partitionTopRail);
 
+  // Sculpted Contoured Pneumatic Air-Suspension Driver Seat + Accordion Bellows + Recliner Lever + Diagonal Seatbelt
+  const seatFabricTexSet = createSeatFabricTexture(anisotropy);
+  const driverSeatMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    map: seatFabricTexSet.map,
+    bumpMap: seatFabricTexSet.bumpMap,
+    bumpScale: 0.014,
+    roughness: 0.68,
+    metalness: 0.06,
+  });
   const driverSeatGroup = new THREE.Group();
   driverSeatGroup.position.set(-0.66, 0.98, 3.22);
   const seatBasePlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), blackTrimMaterial);
   seatBasePlate.position.y = 0.0;
-  const seatPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 12), blackTrimMaterial);
-  seatPedestal.position.y = 0.12;
-  const driverSeatMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.08 });
-  const driverCushion = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.13, 0.52), driverSeatMat);
+  const seatPedestal = new THREE.Mesh(makeSeatSuspensionBellowsGeometry(), blackTrimMaterial);
+  seatPedestal.position.y = 0.01;
+  const driverCushion = new THREE.Mesh(makeContouredSeatCushionGeom(0.54, 0.50), driverSeatMat);
   driverCushion.position.set(0, 0.27, 0.05);
-  const bolsterL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.48), driverSeatMat);
-  bolsterL.position.set(0.24, 0.29, 0.05);
-  const bolsterR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.48), driverSeatMat);
-  bolsterR.position.set(-0.24, 0.29, 0.05);
-  const driverBackrest = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.14), driverSeatMat);
+  const bolsterL = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.34, 4, 8), driverSeatMat);
+  bolsterL.rotation.x = Math.PI / 2;
+  bolsterL.position.set(0.24, 0.30, 0.05);
+  const bolsterR = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.34, 4, 8), driverSeatMat);
+  bolsterR.rotation.x = Math.PI / 2;
+  bolsterR.position.set(-0.24, 0.30, 0.05);
+  const driverBackrest = new THREE.Mesh(makeContouredSeatBackGeom(0.50, 0.72, 0.12), driverSeatMat);
   driverBackrest.position.set(0, 0.65, -0.18);
   driverBackrest.rotation.x = -0.12;
-  const driverHeadrest = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.11), driverSeatMat);
+  const driverBackShell = new THREE.Mesh(makeContouredSeatRearShellGeom(0.48, 0.70), blackTrimMaterial);
+  driverBackShell.position.set(0, 0.64, -0.245);
+  driverBackShell.rotation.x = -0.12;
+  const driverHeadrest = new THREE.Mesh(makeContouredSeatBackGeom(0.28, 0.22, 0.10), driverSeatMat);
   driverHeadrest.position.set(0, 1.07, -0.22);
-  const armRestL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.34), blackTrimMaterial);
-  armRestL.position.set(0.29, 0.46, -0.01);
-  const armRestR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.34), blackTrimMaterial);
-  armRestR.position.set(-0.29, 0.46, -0.01);
+  const armRestGeom = makeContouredArmrestGeom();
+  const armRestL = new THREE.Mesh(armRestGeom, dashLeatherMat);
+  armRestL.position.set(0.28, 0.46, 0.01);
+  const armRestR = new THREE.Mesh(armRestGeom, dashLeatherMat);
+  armRestR.position.set(-0.28, 0.46, 0.01);
+  const reclinerLever = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.035, 0.13), blackTrimMaterial);
+  reclinerLever.position.set(0.29, 0.27, -0.08);
+  reclinerLever.rotation.x = 0.28;
+  const shoulderBeltStrap = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.62, 0.018), blackTrimMaterial);
+  shoulderBeltStrap.position.set(-0.08, 0.66, -0.11);
+  shoulderBeltStrap.rotation.z = 0.56;
   driverSeatGroup.add(
     seatBasePlate,
     seatPedestal,
@@ -1710,11 +1969,14 @@ export function createCoimbatoreBus(
     bolsterL,
     bolsterR,
     driverBackrest,
+    driverBackShell,
     driverHeadrest,
     armRestL,
-    armRestR
+    armRestR,
+    reclinerLever,
+    shoulderBeltStrap
   );
-  busGroup.add(floorMat, driverPartitionGroup, driverSeatGroup);
+  busGroup.add(driverPartitionGroup, driverSeatGroup);
 
   // Illuminated Driver Instrument Cluster Group (aligned 1:1 with DASH_DIAL_LAYOUT, clear above wheel rim)
   const dashClusterGroup = new THREE.Group();
@@ -1723,6 +1985,10 @@ export function createCoimbatoreBus(
   dashClusterGroup.rotation.y = Math.PI;
   dashClusterGroup.rotation.x = 0.22;
   busGroup.add(dashClusterGroup);
+
+  const dashClusterBacking = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.41, 0.035), blackTrimMaterial);
+  dashClusterBacking.position.z = -0.022;
+  dashClusterGroup.add(dashClusterBacking);
 
   const dashDisplayMat = new THREE.MeshStandardMaterial({
     color: 0x05070a,
@@ -1756,7 +2022,7 @@ export function createCoimbatoreBus(
     const pos = canvasToClusterXY(cx, cy);
     const radiusWorld = (rPx / DASH_DIAL_LAYOUT.canvasW) * DASH_DIAL_LAYOUT.planeW;
     const bezel = new THREE.Mesh(
-      new THREE.TorusGeometry(radiusWorld, 0.0046, 8, 28),
+      new THREE.TorusGeometry(radiusWorld, 0.0052, 8, 28),
       dashBezelMat
     );
     bezel.position.set(pos.x, pos.y, 0.003);
@@ -1849,16 +2115,22 @@ export function createCoimbatoreBus(
   clusterLens.position.z = 0.012;
   dashClusterGroup.add(clusterLens);
 
-  // RHD Steering Wheel & Column + Turn/Wiper Stalks + Ignition Key Cylinder (angled flat like Ashok Leyland bus)
+  // RHD Steering Column + Tapered Gaiter Boot + Tilt Lever + Turn/Wiper Stalks + Ignition Key Cylinder
   const steeringColGroup = new THREE.Group();
   steeringColGroup.position.set(-0.66, 1.40, 3.92);
   steeringColGroup.rotation.x = 1.04;
-  const colShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.38, 14), dashCowlMat);
+  const colShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.076, 0.36, 16), dashCowlMat);
   colShroud.rotation.x = Math.PI / 2;
-  steeringColGroup.add(colShroud);
+  const colRubberBoot = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.095, 0.14, 16), blackTrimMaterial);
+  colRubberBoot.rotation.x = Math.PI / 2;
+  colRubberBoot.position.z = 0.18;
+  const tiltLever = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.010, 0.12, 8), blackTrimMaterial);
+  tiltLever.rotation.z = Math.PI / 2;
+  tiltLever.position.set(-0.075, -0.05, 0.08);
+  steeringColGroup.add(colShroud, colRubberBoot, tiltLever);
 
   // Ignition Key Lock Cylinder (right side of steering column)
-  const ignBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 10), chromeMaterial);
+  const ignBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 12), chromeMaterial);
   ignBarrel.rotation.z = Math.PI / 2;
   ignBarrel.position.set(-0.07, -0.02, 0.02);
   const ignKeyPivot = new THREE.Group();
@@ -1872,9 +2144,10 @@ export function createCoimbatoreBus(
   // Turn Signal Stalk (-X driver right hand) & Wiper Multi-Speed Stalk (+X driver left hand)
   const indStalkPivot = new THREE.Group();
   indStalkPivot.position.set(-0.058, 0.01, -0.04);
-  const indStalkMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.016, 0.018), blackTrimMaterial);
+  const indStalkMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.16, 8), blackTrimMaterial);
+  indStalkMesh.rotation.z = Math.PI / 2;
   indStalkMesh.position.x = -0.08;
-  const indStalkTip = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.011, 0.055, 8), blackTrimMaterial);
+  const indStalkTip = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.011, 0.055, 10), blackTrimMaterial);
   indStalkTip.rotation.z = Math.PI / 2;
   indStalkTip.position.x = -0.185;
   indStalkPivot.add(indStalkMesh, indStalkTip);
@@ -1883,10 +2156,15 @@ export function createCoimbatoreBus(
 
   const wiperStalkPivot = new THREE.Group();
   wiperStalkPivot.position.set(0.058, 0.01, -0.04);
-  const wiperStalkMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.016, 0.018), blackTrimMaterial);
+  const wiperStalkMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.2, 8), blackTrimMaterial);
+  wiperStalkMesh.rotation.z = Math.PI / 2;
   wiperStalkMesh.position.x = 0.1;
-  wiperStalkPivot.add(wiperStalkMesh);
+  const wiperStalkTip = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.010, 0.045, 10), blackTrimMaterial);
+  wiperStalkTip.rotation.z = Math.PI / 2;
+  wiperStalkTip.position.x = 0.20;
+  wiperStalkPivot.add(wiperStalkMesh, wiperStalkTip);
   registerClickable(wiperStalkMesh, 'wiperSpeed');
+  registerClickable(wiperStalkTip, 'wiperSpeed');
   steeringColGroup.add(indStalkPivot, wiperStalkPivot);
   busGroup.add(steeringColGroup);
 
@@ -1897,9 +2175,9 @@ export function createCoimbatoreBus(
     map: steeringGripTex.map,
     bumpMap: steeringGripTex.bumpMap,
     bumpScale: 0.015,
-    roughness: 0.54,
+    roughness: 0.52,
     metalness: 0.08,
-    clearcoat: 0.2,
+    clearcoat: 0.22,
     clearcoatRoughness: 0.42,
   });
   const steeringTopStripeMat = new THREE.MeshStandardMaterial({
@@ -1910,18 +2188,18 @@ export function createCoimbatoreBus(
 
   const steeringGroup = new THREE.Group();
   const wheelRadius = 0.285;
-  const wheelTorus = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.032, 14, 40), steeringRubberMat);
+  const wheelTorus = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.032, 16, 44), steeringRubberMat);
   wheelTorus.name = 'steeringWheelRim';
   const wheelTopMarker = new THREE.Mesh(
-    new THREE.TorusGeometry(wheelRadius, 0.034, 10, 8, 0.16),
+    new THREE.TorusGeometry(wheelRadius, 0.034, 10, 10, 0.16),
     steeringTopStripeMat
   );
   wheelTopMarker.rotation.z = Math.PI / 2 - 0.08;
-  const wheelAccentRing = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.008, 6, 36), dashAccentMat);
+  const wheelAccentRing = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.008, 8, 40), dashAccentMat);
   wheelAccentRing.position.z = 0.025;
 
   const steeringHubBoss = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.072, 0.092, 0.082, 20),
+    new THREE.CylinderGeometry(0.072, 0.092, 0.082, 22),
     blackTrimMaterial
   );
   steeringHubBoss.rotation.x = Math.PI / 2;
@@ -1929,17 +2207,17 @@ export function createCoimbatoreBus(
 
   const hornPadMat = new THREE.MeshPhysicalMaterial({
     color: 0x1a202c,
-    roughness: 0.48,
+    roughness: 0.46,
     metalness: 0.22,
-    clearcoat: 0.15,
+    clearcoat: 0.16,
   });
-  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.106, 0.048, 22), hornPadMat);
+  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.106, 0.048, 24), hornPadMat);
   hornPad.rotation.x = Math.PI / 2;
   hornPad.position.z = 0.008;
   registerClickable(hornPad, 'horn');
-  const hornRing = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.006, 8, 24), chromeMaterial);
+  const hornRing = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.006, 8, 26), chromeMaterial);
   hornRing.position.z = 0.033;
-  const hornEmblem = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.052, 16), chromeMaterial);
+  const hornEmblem = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.052, 18), chromeMaterial);
   hornEmblem.rotation.x = Math.PI / 2;
   hornEmblem.position.z = 0.01;
   registerClickable(hornEmblem, 'horn');
@@ -1956,7 +2234,6 @@ export function createCoimbatoreBus(
   const spokeDiagR = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.036, 0.022), dashBezelMat);
   spokeDiagR.position.set(-0.135, -0.115, -0.005);
   spokeDiagR.rotation.z = 0.68;
-
   const wheelFlatBottomBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.042, 0.044), dashBezelMat);
   wheelFlatBottomBar.position.set(0, -0.258, 0.0);
 
@@ -2001,25 +2278,16 @@ export function createCoimbatoreBus(
   steeringGroup.rotation.x = 1.04;
   busGroup.add(steeringGroup);
 
-  // Driver Hand Grips attached onto the Steering Wheel Rim (animate smoothly as wheel turns!)
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.78 });
-  const uniformMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.75 }); // Khaki TNSTC sleeve
+  // Sculpted Anatomical Driver Hands & Uniform Cuffs Gripping the Steering Wheel Rim
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.72 });
+  const uniformMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.74 });
+  const uniformCuffMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.70 });
 
-  const leftHandOnWheel = new THREE.Group();
-  const lhFist = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.072, 0.064), skinMat);
-  const lhForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), uniformMat);
-  lhForearm.rotation.x = Math.PI / 2.2;
-  lhForearm.position.set(0.06, -0.02, -0.18);
-  leftHandOnWheel.add(lhFist, lhForearm);
-  leftHandOnWheel.position.set(0.275, 0.02, 0.02); // Driver's left side (+X)
+  const leftHandOnWheel = makeSculptedHandAssembly(true, skinMat, uniformMat, uniformCuffMat);
+  leftHandOnWheel.position.set(0.275, 0.02, 0.02);
 
-  const rightHandOnWheel = new THREE.Group();
-  const rhFist = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.072, 0.064), skinMat);
-  const rhForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), uniformMat);
-  rhForearm.rotation.x = Math.PI / 2.2;
-  rhForearm.position.set(-0.06, -0.02, -0.18);
-  rightHandOnWheel.add(rhFist, rhForearm);
-  rightHandOnWheel.position.set(-0.275, 0.02, 0.02); // Driver's right side (-X)
+  const rightHandOnWheel = makeSculptedHandAssembly(false, skinMat, uniformMat, uniformCuffMat);
+  rightHandOnWheel.position.set(-0.275, 0.02, 0.02);
 
   steeringGroup.add(leftHandOnWheel, rightHandOnWheel);
 
@@ -2110,38 +2378,42 @@ export function createCoimbatoreBus(
     switchEntries.push({ action: sp.action, pivot, ledMat });
   });
 
-  // Animated Left Gear-Shifting Hand anchored near driver left shoulder
-  const shiftArmGroup = new THREE.Group();
-  const shiftFist = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.062, 0.062), skinMat);
-  const shiftSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), uniformMat);
-  shiftSleeve.rotation.x = Math.PI / 3;
-  shiftSleeve.position.set(-0.08, 0.08, -0.16);
-  shiftArmGroup.add(shiftFist, shiftSleeve);
-  shiftArmGroup.position.set(-0.24, 1.7, 3.72);
+  // Animated Sculpted Left Gear-Shifting Hand anchored near driver left shoulder
+  const shiftArmGroup = makeSculptedHandAssembly(true, skinMat, uniformMat, uniformCuffMat);
+  shiftArmGroup.position.set(-0.24, 1.70, 3.72);
+  shiftArmGroup.rotation.x = 0.65;
   shiftArmGroup.visible = false;
   busGroup.add(shiftArmGroup);
 
-  // 6-Speed + R + N H-Gate Shifter Assembly grounded to floor pedestal (-X inward toward center aisle)
+  // 6-Speed + R + N H-Gate Shifter Assembly (Pleated Rubber Gaiter Boot, Ergonomic Knob & H-Gate Diagram Cap)
   const shifterPedestal = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.32), dashCowlMat);
   shifterPedestal.position.set(-0.24, 1.10, 3.72);
   const gearStickGroup = new THREE.Group();
   gearStickGroup.position.set(-0.24, 1.24, 3.72);
-  const shifterBasePlate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.24), dashCowlMat);
+  const shifterBasePlate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.036, 0.24), dashCowlMat);
   shifterBasePlate.position.set(-0.24, 1.24, 3.72);
-  const shifterBoot = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.12, 10), blackTrimMaterial);
-  shifterBoot.position.y = 0.06;
-  const stickShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.44), chromeMaterial);
+  const shifterTrimRing = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.008, 8, 22), dashBezelMat);
+  shifterTrimRing.rotation.x = Math.PI / 2;
+  shifterTrimRing.position.set(-0.24, 1.26, 3.72);
+  const shifterBoot = new THREE.Mesh(makeShifterBellowsGeometry(), blackTrimMaterial);
+  shifterBoot.position.y = 0.018;
+  const stickShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.44, 12), chromeMaterial);
   stickShaft.position.y = 0.22;
-  const stickKnob = new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 12), shifterKnobMat);
-  stickKnob.position.y = 0.45;
-  const knobCap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 12), dashBezelMat);
-  knobCap.position.y = 0.49;
+  const stickKnob = new THREE.Mesh(makeErgonomicShiftKnobGeometry(), shifterKnobMat);
+  stickKnob.position.y = 0.41;
+  const hGateTex = createHGateCapTexture(anisotropy);
+  const knobCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.028, 0.028, 0.008, 16),
+    new THREE.MeshStandardMaterial({ map: hGateTex, roughness: 0.32, metalness: 0.18 })
+  );
+  knobCap.position.y = 0.504;
+  knobCap.rotation.y = Math.PI;
   registerClickable(stickKnob, 'gearUp');
   registerClickable(knobCap, 'gearUp');
   registerClickable(stickShaft, 'gearDown');
   registerClickable(shifterBoot, 'gearDown');
   gearStickGroup.add(shifterBoot, stickShaft, stickKnob, knobCap);
-  busGroup.add(shifterPedestal, shifterBasePlate, gearStickGroup);
+  busGroup.add(shifterPedestal, shifterBasePlate, shifterTrimRing, gearStickGroup);
 
   // Physical 3D Pneumatic Parking Brake Lever on floor-grounded right-hand console pod (-1.04)
   const parkBrakePod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.38, 0.42), dashCowlMat);
@@ -2150,24 +2422,26 @@ export function createCoimbatoreBus(
   parkBrakeBase.position.set(-1.04, 1.35, 3.68);
   const parkBrakePivot = new THREE.Group();
   parkBrakePivot.position.set(-1.04, 1.39, 3.72);
-  const parkShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 8), chromeMaterial);
+  const parkShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 10), chromeMaterial);
   parkShaft.rotation.x = Math.PI / 2;
   parkShaft.position.z = -0.12;
   const parkGrip = new THREE.Mesh(
-    new THREE.BoxGeometry(0.042, 0.045, 0.095),
-    new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 })
+    new THREE.CapsuleGeometry(0.022, 0.068, 5, 10),
+    new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42 })
   );
+  parkGrip.rotation.x = Math.PI / 2;
   parkGrip.position.z = -0.25;
   registerClickable(parkGrip, 'parkingBrake');
   registerClickable(parkShaft, 'parkingBrake');
   parkBrakePivot.add(parkShaft, parkGrip);
   busGroup.add(parkBrakePod, parkBrakeBase, parkBrakePivot);
 
-  // Anchored Driver Footwell Pedals (Suspended Clutch & Brake + Floor-Hinged Organ Accelerator)
+  // Anchored Driver Footwell Pedals (Suspended Clutch & Brake + Floor-Hinged Organ Accelerator with Grip Ribs)
   const pedalBracketBeam = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.055, 0.07), blackTrimMaterial);
   pedalBracketBeam.position.set(-0.68, 1.25, 4.08);
   const pedalArmGeom = new THREE.BoxGeometry(0.022, 0.22, 0.024);
   const pedalPadGeom = new THREE.BoxGeometry(0.085, 0.13, 0.024);
+  const pedalTreadRibGeom = new THREE.BoxGeometry(0.072, 0.012, 0.008);
 
   const clutchPedal = new THREE.Group();
   clutchPedal.position.set(-0.81, 1.24, 4.08);
@@ -2177,6 +2451,11 @@ export function createCoimbatoreBus(
   const clutchPad = new THREE.Mesh(pedalPadGeom, blackTrimMaterial);
   clutchPad.position.set(0, -0.19, -0.035);
   clutchPedal.add(clutchArm, clutchPad);
+  for (const ry of [-0.04, 0, 0.04]) {
+    const rib = new THREE.Mesh(pedalTreadRibGeom, chromeMaterial);
+    rib.position.set(0, -0.19 + ry, -0.048);
+    clutchPedal.add(rib);
+  }
 
   const brakePedal = new THREE.Group();
   brakePedal.position.set(-0.66, 1.24, 4.08);
@@ -2186,6 +2465,11 @@ export function createCoimbatoreBus(
   const brakePad = new THREE.Mesh(pedalPadGeom, blackTrimMaterial);
   brakePad.position.set(0, -0.19, -0.035);
   brakePedal.add(brakeArm, brakePad);
+  for (const ry of [-0.04, 0, 0.04]) {
+    const rib = new THREE.Mesh(pedalTreadRibGeom, chromeMaterial);
+    rib.position.set(0, -0.19 + ry, -0.048);
+    brakePedal.add(rib);
+  }
 
   const accelBasePlate = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.08), blackTrimMaterial);
   accelBasePlate.position.set(-0.51, 0.98, 4.01);
@@ -2197,42 +2481,53 @@ export function createCoimbatoreBus(
   accelPedal.add(accelPad);
   busGroup.add(pedalBracketBeam, clutchPedal, brakePedal, accelBasePlate, accelPedal);
 
-  // Auspicious Tamil Nadu Marigold Flower Garland on Windshield
+  // Auspicious Tamil Nadu Marigold Flower Garland on Windshield (Cord + Marigolds + Mango Leaf Accents)
   const garlandGroup = new THREE.Group();
-  const marigoldOrange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.7 });
-  const marigoldYellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 });
-  for (let gx = -0.85; gx <= 0.85; gx += 0.14) {
-    const sag = Math.cos((gx / 0.9) * (Math.PI / 2)) * 0.18;
+  const marigoldOrange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.72 });
+  const marigoldYellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 });
+  const mangoLeafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 });
+  const garlandPts: THREE.Vector3[] = [];
+  for (let gx = -0.88; gx <= 0.88; gx += 0.11) {
+    const sag = Math.cos((gx / 0.92) * (Math.PI / 2)) * 0.19;
+    garlandPts.push(new THREE.Vector3(gx, 2.57 - sag, 4.48));
+  }
+  const garlandCord = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(garlandPts), 24, 0.007, 6, false),
+    mangoLeafMat
+  );
+  garlandGroup.add(garlandCord);
+  for (let gx = -0.84; gx <= 0.84; gx += 0.12) {
+    const sag = Math.cos((gx / 0.92) * (Math.PI / 2)) * 0.19;
     const flower = new THREE.Mesh(
-      new THREE.SphereGeometry(0.052, 8, 8),
+      new THREE.SphereGeometry(0.048, 10, 8),
       Math.abs(Math.round(gx * 10)) % 2 === 0 ? marigoldOrange : marigoldYellow
     );
     flower.position.set(gx, 2.57 - sag, 4.48);
     garlandGroup.add(flower);
+    if (Math.abs(Math.round(gx * 25)) % 2 === 0) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.055, 0.008), mangoLeafMat);
+      leaf.position.set(gx + 0.045, 2.54 - sag, 4.48);
+      leaf.rotation.z = gx * 0.35;
+      garlandGroup.add(leaf);
+    }
   }
   busGroup.add(garlandGroup);
 
   // Customizable Dashboard Centerpiece Accessories (Flush ON top of dash surface y=1.59)
   const dashAccessoryGroup = new THREE.Group();
-  const brassIdolGroup = new THREE.Group();
-  brassIdolGroup.position.set(-0.22, 1.602, 4.38);
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xd4af37,
     metalness: 0.85,
     roughness: 0.22,
   });
-  const idolBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.025, 14), brassMat);
-  const idolBody = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 12), brassMat);
-  idolBody.position.y = 0.052;
-  const idolCrown = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.055, 10), brassMat);
-  idolCrown.position.y = 0.105;
-  brassIdolGroup.add(idolBase, idolBody, idolCrown);
+  const brassIdolGroup = makeSculptedBrassIdolGroup(brassMat);
+  brassIdolGroup.position.set(-0.22, 1.595, 4.38);
   brassIdolGroup.visible = false;
 
   const jasmineGarlandGroup = new THREE.Group();
   const jasmineMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.55 });
-  for (let j = -0.35; j <= 0.35; j += 0.07) {
-    const bud = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), jasmineMat);
+  for (let j = -0.35; j <= 0.35; j += 0.065) {
+    const bud = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), jasmineMat);
     bud.position.set(j, 2.48 - Math.cos(j * 3.5) * 0.08, 4.42);
     jasmineGarlandGroup.add(bud);
   }
@@ -2244,12 +2539,16 @@ export function createCoimbatoreBus(
     new THREE.BoxGeometry(0.14, 0.055, 0.04),
     new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.4, metalness: 0.4 })
   );
+  const clockTex = createDigitalClockFaceTexture(anisotropy);
   const clockFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.115, 0.034),
+    new THREE.PlaneGeometry(0.118, 0.038),
     new THREE.MeshStandardMaterial({
-      color: 0x101114,
-      emissive: 0xc8a45b,
+      color: 0xffffff,
+      map: clockTex,
+      emissive: 0xffffff,
+      emissiveMap: clockTex,
       emissiveIntensity: 0.85,
+      roughness: 0.2,
     })
   );
   clockFace.position.z = -0.021;
@@ -2260,7 +2559,10 @@ export function createCoimbatoreBus(
   dashAccessoryGroup.add(brassIdolGroup, jasmineGarlandGroup, digitalClockGroup);
   busGroup.add(dashAccessoryGroup);
 
-  // Interior overhead convex wide rearview mirror + Seatbelt & Mirror quick overhead clasp
+  // Interior overhead convex wide rearview mirror + Cast-Metal Ceiling Mount Stem
+  const intMirrorStem = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.19, 8), blackTrimMaterial);
+  intMirrorStem.position.set(-0.24, 2.66, 4.39);
+  intMirrorStem.rotation.x = 0.42;
   const intMirrorHead = new THREE.Group();
   intMirrorHead.position.set(-0.24, 2.57, 4.34);
   intMirrorHead.rotation.set(-0.16, 0.22, 0);
@@ -2274,7 +2576,7 @@ export function createCoimbatoreBus(
   registerClickable(intMirrorFrame, 'mirrorAdjust');
   registerClickable(interiorGlass, 'mirrorAdjust');
   intMirrorHead.add(intMirrorFrame, interiorGlass);
-  busGroup.add(intMirrorHead);
+  busGroup.add(intMirrorStem, intMirrorHead);
 
   // Clickable Seatbelt Buckle Switch on driver's left hip bolster
   const beltBuckle = new THREE.Mesh(
@@ -2285,17 +2587,27 @@ export function createCoimbatoreBus(
   registerClickable(beltBuckle, 'seatbelt');
   busGroup.add(beltBuckle);
 
-  // Cushioned Passenger Cabin Interiors (Distinct layouts across all 6 TN Bus Categories, Grounded to Floor y=0.96)
-  const seatFabricTexSet = createSeatFabricTexture(anisotropy);
+  // Cushioned Passenger Cabin Interiors (Sculpted Contoured Seats, Molded Rear Shells, Antimacassars, Tubular Frames)
   const seatMat = new THREE.MeshStandardMaterial({
     color: 0x991b1b,
     map: seatFabricTexSet.map,
     bumpMap: seatFabricTexSet.bumpMap,
-    bumpScale: 0.014,
-    roughness: 0.72,
+    bumpScale: 0.016,
+    roughness: 0.70,
     metalness: 0.04,
   });
-  const berthSheetMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
+  const seatShellMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.62,
+    metalness: 0.12,
+  });
+  const antimacassarMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  const berthSheetMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.74 });
+  const berthBlanketMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.82 });
   const nightLedMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0284c7,
@@ -2307,33 +2619,43 @@ export function createCoimbatoreBus(
     emissiveIntensity: 0.55,
   });
 
-  // Shared static geometries so switching buses/liveries creates zero GPU geometry leaks
-  const cushionStdGeom = new THREE.BoxGeometry(0.75, 0.14, 0.44);
-  const backrestLowGeom = new THREE.BoxGeometry(0.75, 0.52, 0.12);
-  const backrestHighGeom = new THREE.BoxGeometry(0.75, 0.74, 0.14);
-  const benchTripleCushionGeom = new THREE.BoxGeometry(0.98, 0.14, 0.44);
-  const benchTripleBackGeom = new THREE.BoxGeometry(0.98, 0.52, 0.12);
-  const execSingleCushionGeom = new THREE.BoxGeometry(0.64, 0.16, 0.48);
-  const execSingleBackGeom = new THREE.BoxGeometry(0.64, 0.84, 0.15);
-  const execTwinCushionGeom = new THREE.BoxGeometry(0.98, 0.16, 0.48);
-  const execTwinBackGeom = new THREE.BoxGeometry(0.98, 0.84, 0.15);
+  // Shared static sculpted geometries so switching buses/liveries creates zero GPU geometry leaks
+  const cushionStdGeom = makeContouredSeatCushionGeom(0.75, 0.44);
+  const backrestLowGeom = makeContouredSeatBackGeom(0.75, 0.52, 0.11);
+  const rearShellLowGeom = makeContouredSeatRearShellGeom(0.75, 0.52);
+  const backrestHighGeom = makeContouredSeatBackGeom(0.75, 0.74, 0.12);
+  const rearShellHighGeom = makeContouredSeatRearShellGeom(0.75, 0.74);
+  const benchTripleCushionGeom = makeContouredSeatCushionGeom(0.98, 0.44);
+  const benchTripleBackGeom = makeContouredSeatBackGeom(0.98, 0.52, 0.11);
+  const rearShellTripleGeom = makeContouredSeatRearShellGeom(0.98, 0.52);
+  const execSingleCushionGeom = makeContouredSeatCushionGeom(0.64, 0.48);
+  const execSingleBackGeom = makeContouredSeatBackGeom(0.64, 0.84, 0.13);
+  const rearShellExecSingleGeom = makeContouredSeatRearShellGeom(0.64, 0.84);
+  const execTwinCushionGeom = makeContouredSeatCushionGeom(0.98, 0.48);
+  const execTwinBackGeom = makeContouredSeatBackGeom(0.98, 0.84, 0.13);
+  const rearShellExecTwinGeom = makeContouredSeatRearShellGeom(0.98, 0.84);
   const sleeperSingleBunkGeom = new THREE.BoxGeometry(0.68, 0.15, 1.55);
   const sleeperTwinBunkGeom = new THREE.BoxGeometry(1.06, 0.15, 1.55);
-  const seatLegGeom = new THREE.BoxGeometry(0.055, 0.21, 0.055);
-  const sleeperLegGeom = new THREE.CylinderGeometry(0.022, 0.022, 1.16, 8);
-  const headrestPillowGeom = new THREE.BoxGeometry(0.32, 0.15, 0.08);
-  const seatArmrestGeom = new THREE.BoxGeometry(0.055, 0.045, 0.34);
-  const stanchionGeom = new THREE.CylinderGeometry(0.018, 0.018, 1.92, 8);
-  const handStrapLoopGeom = new THREE.BoxGeometry(0.03, 0.22, 0.08);
-  const seatGrabBarGeom = new THREE.CylinderGeometry(0.014, 0.014, 0.62, 6);
+  const bolsterPillowGeom = new THREE.CylinderGeometry(0.065, 0.065, 0.42, 12);
+  bolsterPillowGeom.rotateZ(Math.PI / 2);
+  const seatFrameStdGeom = makeTubularSeatFrameGeom(0.245);
+  const seatFrameWideGeom = makeTubularSeatFrameGeom(0.32);
+  const seatFrameNarrowGeom = makeTubularSeatFrameGeom(0.20);
+  const sleeperLegGeom = new THREE.CylinderGeometry(0.022, 0.022, 1.16, 10);
+  const headrestPillowGeom = new THREE.BoxGeometry(0.30, 0.14, 0.075);
+  const antimacassarClothGeom = makeAntimacassarCoverGeom(0.30);
+  const seatArmrestGeom = makeContouredArmrestGeom();
+  const stanchionGeom = new THREE.CylinderGeometry(0.018, 0.018, 1.92, 10);
+  const handStrapLoopGeom = makeHandStrapLoopGeom();
+  const seatGrabBarGeom = new THREE.CylinderGeometry(0.014, 0.014, 0.62, 8);
   seatGrabBarGeom.rotateZ(Math.PI / 2);
-  const parcelShelfGeom = new THREE.BoxGeometry(0.42, 0.04, 6.2);
+  const parcelShelfGeom = new THREE.BoxGeometry(0.42, 0.032, 6.2);
   const lockerDoorGeom = new THREE.BoxGeometry(0.46, 0.24, 6.2);
 
   const cabinInteriorGroup = new THREE.Group();
   busGroup.add(cabinInteriorGroup);
 
-  const grabRailGeom = new THREE.CylinderGeometry(0.02, 0.02, 6.2, 8);
+  const grabRailGeom = new THREE.CylinderGeometry(0.02, 0.02, 6.2, 10);
   grabRailGeom.rotateX(Math.PI / 2);
   const leftRail = new THREE.Mesh(grabRailGeom, chromeMaterial);
   leftRail.position.set(-0.52, 2.74, -1.0);
@@ -2349,7 +2671,7 @@ export function createCoimbatoreBus(
   const acDuctR = new THREE.Mesh(acDuctGeom, interiorPanelMat);
   acDuctR.position.set(0.74, 2.86, -1.0);
   acDiffuserGroup.add(acDuctL, acDuctR);
-  const acNozzleGeom = new THREE.CylinderGeometry(0.026, 0.026, 0.04, 8);
+  const acNozzleGeom = new THREE.CylinderGeometry(0.026, 0.026, 0.04, 10);
   for (let nz = 1.85; nz >= -3.65; nz -= 1.1) {
     const nozL = new THREE.Mesh(acNozzleGeom, chromeMaterial);
     nozL.position.set(-0.74, 2.825, nz);
@@ -2377,14 +2699,13 @@ export function createCoimbatoreBus(
   }
   busGroup.add(readingLightsGroup);
 
-  // Pooled 3D Seated & Standing Cabin Passengers (single InstancedMesh pair = 2 GPU draw calls)
+  // Pooled 3D Seated & Standing Cabin Passengers (strictly 2 InstancedMesh objects = 2 GPU draw calls)
   const MAX_SEATED_PAX = 36;
   const MAX_STANDING_PAX = 24;
   const MAX_TOTAL_PAX = MAX_SEATED_PAX + MAX_STANDING_PAX;
   const seatedPaxGroup = new THREE.Group();
   seatedPaxGroup.visible = false;
-  const paxTorsoGeom = new THREE.BoxGeometry(0.32, 0.44, 0.22);
-  const paxHeadGeom = new THREE.SphereGeometry(0.11, 10, 8);
+  const { torsoGeom: paxTorsoGeom, headGeom: paxHeadGeom } = makeSculptedPassengerGeometries();
   const paxTorsoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
   const paxHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
   const paxTorsoInst = new THREE.InstancedMesh(paxTorsoGeom, paxTorsoMat, MAX_TOTAL_PAX);
@@ -2494,17 +2815,40 @@ export function createCoimbatoreBus(
     }
   };
 
-  const seatBackrestMeshes: THREE.Mesh[] = [];
+  const seatBackrestMeshes: THREE.Object3D[] = [];
   let seatsReclinedState = false;
 
   const addGroundedSeatLegs = (centerX: number, halfWidth: number, centerZ: number) => {
-    [-halfWidth * 0.72, halfWidth * 0.72].forEach((dx) => {
-      [-0.14, 0.14].forEach((dz) => {
-        const leg = new THREE.Mesh(seatLegGeom, blackTrimMaterial);
-        leg.position.set(centerX + dx, 1.065, centerZ + dz);
-        cabinInteriorGroup.add(leg);
-      });
-    });
+    const frameGeom =
+      halfWidth > 0.38
+        ? seatFrameWideGeom
+        : halfWidth < 0.30
+          ? seatFrameNarrowGeom
+          : seatFrameStdGeom;
+    const pedestal = new THREE.Mesh(frameGeom, blackTrimMaterial);
+    pedestal.position.set(centerX, 1.065, centerZ);
+    cabinInteriorGroup.add(pedestal);
+  };
+
+  const buildContouredSeatBackGroup = (
+    backGeom: THREE.BufferGeometry,
+    shellGeom: THREE.BufferGeometry,
+    backThicknessOffset: number,
+    options?: { antimacassarPositionsX?: number[]; headrestY?: number; backHeight?: number }
+  ) => {
+    const g = new THREE.Group();
+    const cushionBack = new THREE.Mesh(backGeom, seatMat);
+    const rearShell = new THREE.Mesh(shellGeom, seatShellMat);
+    rearShell.position.z = -backThicknessOffset * 0.52;
+    g.add(cushionBack, rearShell);
+    if (options?.antimacassarPositionsX && options.headrestY !== undefined) {
+      for (const hx of options.antimacassarPositionsX) {
+        const cover = new THREE.Mesh(antimacassarClothGeom, antimacassarMat);
+        cover.position.set(hx, options.headrestY, 0);
+        g.add(cover);
+      }
+    }
+    return g;
   };
 
   const rebuildCabinInterior = (cat: BusCategory, isSleeperBus: boolean) => {
@@ -2529,13 +2873,34 @@ export function createCoimbatoreBus(
           const twinSheet = new THREE.Mesh(sleeperTwinBunkGeom, berthSheetMat);
           twinSheet.scale.set(0.92, 0.35, 0.85);
           twinSheet.position.set(-0.62, by + 0.09, z - 0.05);
+          const twinBlanket = new THREE.Mesh(sleeperTwinBunkGeom, berthBlanketMat);
+          twinBlanket.scale.set(0.90, 0.28, 0.42);
+          twinBlanket.position.set(-0.62, by + 0.115, z - 0.32);
+          const twinPillow = new THREE.Mesh(bolsterPillowGeom, berthSheetMat);
+          twinPillow.scale.set(1, 1.35, 1);
+          twinPillow.position.set(-0.62, by + 0.13, z + 0.58);
 
           const singleMat = new THREE.Mesh(sleeperSingleBunkGeom, seatMat);
           singleMat.position.set(0.8, by, z);
           const singleSheet = new THREE.Mesh(sleeperSingleBunkGeom, berthSheetMat);
           singleSheet.scale.set(0.9, 0.35, 0.85);
           singleSheet.position.set(0.8, by + 0.09, z - 0.05);
-          cabinInteriorGroup.add(twinMat, twinSheet, singleMat, singleSheet);
+          const singleBlanket = new THREE.Mesh(sleeperSingleBunkGeom, berthBlanketMat);
+          singleBlanket.scale.set(0.88, 0.28, 0.42);
+          singleBlanket.position.set(0.8, by + 0.115, z - 0.32);
+          const singlePillow = new THREE.Mesh(bolsterPillowGeom, berthSheetMat);
+          singlePillow.position.set(0.8, by + 0.13, z + 0.58);
+
+          cabinInteriorGroup.add(
+            twinMat,
+            twinSheet,
+            twinBlanket,
+            twinPillow,
+            singleMat,
+            singleSheet,
+            singleBlanket,
+            singlePillow
+          );
         });
         [
           [-0.22, z + 0.62],
@@ -2547,6 +2912,20 @@ export function createCoimbatoreBus(
           post.position.set(lx, 1.54, lz);
           cabinInteriorGroup.add(post);
         });
+        // Chrome safety guard rails & upper-bunk climb rungs
+        const guardRailL = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.24, 8), chromeMaterial);
+        guardRailL.rotation.x = Math.PI / 2;
+        guardRailL.position.set(-0.22, 2.26, z);
+        const guardRailR = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.24, 8), chromeMaterial);
+        guardRailR.rotation.x = Math.PI / 2;
+        guardRailR.position.set(0.48, 2.26, z);
+        cabinInteriorGroup.add(guardRailL, guardRailR);
+        for (const ry of [1.46, 1.74]) {
+          const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.32, 8), chromeMaterial);
+          rung.rotation.x = Math.PI / 2;
+          rung.position.set(-0.22, ry, z + 0.46);
+          cabinInteriorGroup.add(rung);
+        }
       }
       const nightStripL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 6.2), nightLedMat);
       nightStripL.position.set(-1.12, 2.55, -1.05);
@@ -2568,13 +2947,13 @@ export function createCoimbatoreBus(
 
         const twinC = new THREE.Mesh(cushionStdGeom, seatMat);
         twinC.position.set(-0.72, 1.14, z + 0.14);
-        const twinB = new THREE.Mesh(backrestLowGeom, seatMat);
+        const twinB = buildContouredSeatBackGroup(backrestLowGeom, rearShellLowGeom, 0.11);
         twinB.position.set(-0.72, 1.40, z - 0.06);
         addGroundedSeatLegs(-0.72, 0.34, z + 0.14);
 
         const singleC = new THREE.Mesh(execSingleCushionGeom, seatMat);
         singleC.position.set(0.78, 1.14, z + 0.14);
-        const singleB = new THREE.Mesh(backrestLowGeom, seatMat);
+        const singleB = buildContouredSeatBackGroup(backrestLowGeom, rearShellLowGeom, 0.11);
         singleB.scale.x = 0.85;
         singleB.position.set(0.78, 1.40, z - 0.06);
         addGroundedSeatLegs(0.78, 0.28, z + 0.14);
@@ -2594,36 +2973,34 @@ export function createCoimbatoreBus(
     if (cat === 'low_floor_city') {
       // MTC Low-Floor AC City: Open wheelchair/standee bay (+X, z=0.35..1.85), wide center exit clearance (z=-1.2..0.0), 24 perimeter seats
       const lfRows = [1.80, 0.90, 0.05, -0.80, -1.65, -2.50, -3.35, -4.15];
-      const yellowPoleMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.2 });
+      const yellowPoleMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32, metalness: 0.22 });
       lfRows.forEach((z, rIdx) => {
         nextSlots.push({ x: -0.94, y: 1.21, z: z + 0.04 });
         nextSlots.push({ x: -0.54, y: 1.21, z: z + 0.04 });
         const leftC = new THREE.Mesh(cushionStdGeom, seatMat);
         leftC.position.set(-0.74, 1.14, z + 0.14);
-        const leftB = new THREE.Mesh(backrestLowGeom, seatMat);
+        const leftB = buildContouredSeatBackGroup(backrestLowGeom, rearShellLowGeom, 0.11);
         leftB.position.set(-0.74, 1.41, z - 0.06);
         addGroundedSeatLegs(-0.74, 0.34, z + 0.14);
         cabinInteriorGroup.add(leftC, leftB);
 
-        // +X side keeps priority bay (rIdx 0..1) and center door (rIdx 2..3) completely clear, 2+2 raised rear deck
         if (rIdx >= 4) {
           nextSlots.push({ x: 0.54, y: 1.21, z: z + 0.04 });
           nextSlots.push({ x: 0.94, y: 1.21, z: z + 0.04 });
           const rightC = new THREE.Mesh(cushionStdGeom, seatMat);
           rightC.position.set(0.74, 1.14, z + 0.14);
-          const rightB = new THREE.Mesh(backrestLowGeom, seatMat);
+          const rightB = buildContouredSeatBackGroup(backrestLowGeom, rearShellLowGeom, 0.11);
           rightB.position.set(0.74, 1.41, z - 0.06);
           addGroundedSeatLegs(0.74, 0.34, z + 0.14);
           cabinInteriorGroup.add(rightC, rightB);
         }
       });
 
-      // Wheelchair priority bay fold-away lean pad & safety grab rail (+X, z=0.55..1.70)
       const bayRailV1 = new THREE.Mesh(stanchionGeom, yellowPoleMat);
       bayRailV1.position.set(0.45, 1.92, 1.72);
       const bayRailV2 = new THREE.Mesh(stanchionGeom, yellowPoleMat);
       bayRailV2.position.set(0.45, 1.92, 0.42);
-      const bayRailH = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.32, 8), yellowPoleMat);
+      const bayRailH = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.32, 10), yellowPoleMat);
       bayRailH.rotation.x = Math.PI / 2;
       bayRailH.position.set(0.45, 1.52, 1.07);
       const bayBackPad = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 1.10), seatMat);
@@ -2647,7 +3024,7 @@ export function createCoimbatoreBus(
     }
 
     if (cat === 'setc_long' || cat === 'private_operator') {
-      // 2+1 Executive Wide Push-Back Recliners (Aligned to bays, clear of stairwell & partition)
+      // 2+1 Executive Wide Push-Back Recliners with Antimacassars & Molded Rear Magazine Shells
       for (let z = 1.80; z >= -3.70; z -= 1.10) {
         nextSlots.push({ x: -0.91, y: 1.24, z: z + 0.04 });
         nextSlots.push({ x: 0.79, y: 1.24, z: z + 0.04 });
@@ -2655,7 +3032,10 @@ export function createCoimbatoreBus(
 
         const twinC = new THREE.Mesh(execTwinCushionGeom, seatMat);
         twinC.position.set(-0.66, 1.16, z + 0.14);
-        const twinB = new THREE.Mesh(execTwinBackGeom, seatMat);
+        const twinB = buildContouredSeatBackGroup(execTwinBackGeom, rearShellExecTwinGeom, 0.13, {
+          antimacassarPositionsX: [-0.24, 0.24],
+          headrestY: 0.34,
+        });
         twinB.position.set(-0.66, 1.54, z - 0.09);
         twinB.rotation.x = seatsReclinedState ? -0.34 : -0.14;
         seatBackrestMeshes.push(twinB);
@@ -2665,7 +3045,10 @@ export function createCoimbatoreBus(
 
         const singleC = new THREE.Mesh(execSingleCushionGeom, seatMat);
         singleC.position.set(0.79, 1.16, z + 0.14);
-        const singleB = new THREE.Mesh(execSingleBackGeom, seatMat);
+        const singleB = buildContouredSeatBackGroup(execSingleBackGeom, rearShellExecSingleGeom, 0.13, {
+          antimacassarPositionsX: [0],
+          headrestY: 0.34,
+        });
         singleB.position.set(0.79, 1.54, z - 0.09);
         singleB.rotation.x = seatsReclinedState ? -0.34 : -0.14;
         seatBackrestMeshes.push(singleB);
@@ -2679,9 +3062,11 @@ export function createCoimbatoreBus(
       lockerL.position.set(-0.92, 2.74, -1.0);
       const lockerR = new THREE.Mesh(lockerDoorGeom, interiorPanelMat);
       lockerR.position.set(0.92, 2.74, -1.0);
+      const tvBezel = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.41, 0.055), blackTrimMaterial);
+      tvBezel.position.set(0, 2.66, 2.95);
       const tvPanel = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, 0.04), tvScreenMat);
-      tvPanel.position.set(0, 2.66, 2.95);
-      cabinInteriorGroup.add(lockerL, lockerR, tvPanel);
+      tvPanel.position.set(0, 2.66, 2.935);
+      cabinInteriorGroup.add(lockerL, lockerR, tvBezel, tvPanel);
       seatSlots = nextSlots;
       applySeatedPaxInstances(lastSeatedPaxCount);
       return;
@@ -2696,7 +3081,7 @@ export function createCoimbatoreBus(
         nextSlots.push({ x: -0.57, y: 1.21, z: z + 0.04 });
         const leftBenchC = new THREE.Mesh(cushionStdGeom, seatMat);
         leftBenchC.position.set(-0.76, 1.14, z + 0.14);
-        const leftBenchB = new THREE.Mesh(backrestLowGeom, seatMat);
+        const leftBenchB = buildContouredSeatBackGroup(backrestLowGeom, rearShellLowGeom, 0.11);
         leftBenchB.position.set(-0.76, 1.4, z - 0.06);
         addGroundedSeatLegs(-0.76, 0.34, z + 0.14);
         cabinInteriorGroup.add(leftBenchC, leftBenchB);
@@ -2708,14 +3093,13 @@ export function createCoimbatoreBus(
           nextSlots.push({ x: 0.65, y: 1.21, z: z + 0.04 });
           const rightBenchC = new THREE.Mesh(benchTripleCushionGeom, seatMat);
           rightBenchC.position.set(0.65, 1.14, z + 0.14);
-          const rightBenchB = new THREE.Mesh(benchTripleBackGeom, seatMat);
+          const rightBenchB = buildContouredSeatBackGroup(benchTripleBackGeom, rearShellTripleGeom, 0.11);
           rightBenchB.position.set(0.65, 1.4, z - 0.06);
           addGroundedSeatLegs(0.65, 0.44, z + 0.14);
           cabinInteriorGroup.add(rightBenchC, rightBenchB);
         }
       });
 
-      // Vertical floor-to-ceiling grab stanchions (along aisle edges, never intersecting seats) & straps
       for (let z = 1.45; z >= -3.2; z -= 1.55) {
         [-0.24, 0.14].forEach((px) => {
           const pole = new THREE.Mesh(stanchionGeom, chromeMaterial);
@@ -2728,16 +3112,21 @@ export function createCoimbatoreBus(
           cabinInteriorGroup.add(strap);
         });
       }
-      // Conductor ETM ticket machine mount on driver partition stanchion
-      const etmMount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.08), blackTrimMaterial);
+      // Conductor ETM ticket machine with backlit LCD on driver partition stanchion
+      const etmMount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 0.08), blackTrimMaterial);
       etmMount.position.set(-0.20, 1.58, 2.74);
-      cabinInteriorGroup.add(etmMount);
+      const etmScreen = new THREE.Mesh(
+        new THREE.BoxGeometry(0.10, 0.075, 0.01),
+        new THREE.MeshStandardMaterial({ color: 0x064e3b, emissive: 0x10b981, emissiveIntensity: 0.85 })
+      );
+      etmScreen.position.set(-0.20, 1.61, 2.696);
+      cabinInteriorGroup.add(etmMount, etmScreen);
       seatSlots = nextSlots;
       applySeatedPaxInstances(lastSeatedPaxCount);
       return;
     }
 
-    // Gov Express & Nilgiri Hill Bus: 2+2 High-Back Seats + Headrests + Seat-Top Grab Handles / Parcel Shelves
+    // Gov Express & Nilgiri Hill Bus: 2+2 High-Back Seats + Headrests + Antimacassars + Parcel Shelves
     const rearLimitZ = cat === 'hill_bus' ? -3.18 : -4.18;
     for (let z = 1.82; z >= rearLimitZ; z -= 1.0) {
       nextSlots.push({ x: -0.87, y: 1.22, z: z + 0.04 });
@@ -2747,7 +3136,14 @@ export function createCoimbatoreBus(
       [-0.68, 0.68].forEach((sx) => {
         const cushion = new THREE.Mesh(cushionStdGeom, seatMat);
         cushion.position.set(sx, 1.15, z + 0.14);
-        const back = new THREE.Mesh(backrestHighGeom, seatMat);
+        const back = buildContouredSeatBackGroup(
+          backrestHighGeom,
+          rearShellHighGeom,
+          0.12,
+          cat === 'gov_express'
+            ? { antimacassarPositionsX: [-0.19, 0.19], headrestY: 0.34 }
+            : undefined
+        );
         back.position.set(sx, 1.5, z - 0.06);
         back.rotation.x = seatsReclinedState ? -0.26 : -0.06;
         seatBackrestMeshes.push(back);
@@ -2770,33 +3166,48 @@ export function createCoimbatoreBus(
     const shelfR = new THREE.Mesh(parcelShelfGeom, chromeMaterial);
     shelfR.position.set(0.95, 2.68, cat === 'hill_bus' ? -0.65 : -1.0);
     if (cat === 'hill_bus') shelfR.scale.z = 0.82;
-    cabinInteriorGroup.add(shelfL, shelfR);
+    const shelfLipL = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 6.2, 8), blackTrimMaterial);
+    shelfLipL.rotation.x = Math.PI / 2;
+    shelfLipL.position.set(-0.74, 2.71, cat === 'hill_bus' ? -0.65 : -1.0);
+    if (cat === 'hill_bus') shelfLipL.scale.y = 0.82;
+    const shelfLipR = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 6.2, 8), blackTrimMaterial);
+    shelfLipR.rotation.x = Math.PI / 2;
+    shelfLipR.position.set(0.74, 2.71, cat === 'hill_bus' ? -0.65 : -1.0);
+    if (cat === 'hill_bus') shelfLipR.scale.y = 0.82;
+    cabinInteriorGroup.add(shelfL, shelfR, shelfLipL, shelfLipR);
     seatSlots = nextSlots;
     applySeatedPaxInstances(lastSeatedPaxCount);
   };
   rebuildCabinInterior(livery.busCategory || 'gov_ordinary', Boolean(livery.isSleeper));
 
-  // Driver bulkhead mounted fire extinguisher (clear behind driver right enclosure) & warm dual cabin dome lighting
+  // Driver bulkhead mounted fire extinguisher with pressure gauge & nozzle + frosted ceiling dome housing
   const extMountBracket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.08), blackTrimMaterial);
   extMountBracket.position.set(-1.12, 1.24, 2.84);
   const extBody = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.06, 0.34, 10),
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 })
+    new THREE.CylinderGeometry(0.06, 0.06, 0.34, 14),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.32, metalness: 0.15 })
   );
   extBody.position.set(-1.05, 1.24, 2.86);
+  const extValve = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.055, 10), chromeMaterial);
+  extValve.position.set(-1.05, 1.43, 2.86);
+  const extHorn = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.08, 10), blackTrimMaterial);
+  extHorn.rotation.z = -0.7;
+  extHorn.position.set(-1.01, 1.44, 2.86);
+  const ceilingStripHousing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.025, 6.9), interiorPanelMat);
+  ceilingStripHousing.position.set(0, 2.905, -0.5);
   const ceilingStripMat = new THREE.MeshStandardMaterial({
     color: 0xffedd5,
     emissive: 0xfef3c7,
     emissiveIntensity: 0.5,
   });
-  const ceilingStrip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 6.8), ceilingStripMat);
-  ceilingStrip.position.set(0, 2.90, -0.5);
-  busGroup.add(extMountBracket, extBody, ceilingStrip);
+  const ceilingStrip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.036, 6.8), ceilingStripMat);
+  ceilingStrip.position.set(0, 2.895, -0.5);
+  busGroup.add(extMountBracket, extBody, extValve, extHorn, ceilingStripHousing, ceilingStrip);
 
-  // Front & Rear Cabin Dome Lights (balanced warm illumination throughout front cab and rear rows)
-  const cabinLight = new THREE.PointLight(0xffedd5, 0.85, 8.5);
-  cabinLight.position.set(0, 2.74, 1.95);
-  const rearCabinLight = new THREE.PointLight(0xffedd5, 0.75, 8.5);
+  // Front & Rear Cabin Dome Lights (balanced warm illumination with natural decay=1.35 for bright clear interior)
+  const cabinLight = new THREE.PointLight(0xffedd5, 0.9, 9.5, 1.35);
+  cabinLight.position.set(0, 2.74, 2.10);
+  const rearCabinLight = new THREE.PointLight(0xffedd5, 0.82, 9.5, 1.35);
   rearCabinLight.position.set(0, 2.74, -2.05);
   busGroup.add(cabinLight, rearCabinLight);
 
@@ -3010,6 +3421,7 @@ export function createCoimbatoreBus(
     const hasAcSystem = isSetc || isPrivate || isLowFloor || targetLivery.id === 'tnstc_deluxe';
     acPodsGroup.visible = hasAcSystem;
     acDiffuserGroup.visible = hasAcSystem;
+    cabFanAsm.group.visible = !hasAcSystem;
     underfloorBaysGroup.visible = isSetc || isPrivate || targetLivery.id === 'tnstc_deluxe';
     privateDrlGroup.visible = isPrivate;
     sleeperFramingGroup.visible = isSleeperBus;
@@ -3037,6 +3449,7 @@ export function createCoimbatoreBus(
     centerMullion.visible = design.windshieldStyle === 'split_classic';
     const rakeAngle = design.windshieldStyle === 'raked_seamless' ? -0.22 : -0.14;
     windshieldMesh.rotation.x = rakeAngle;
+    windshieldFritGroup.rotation.x = rakeAngle;
     windshieldCrackOverlay.rotation.x = rakeAngle;
 
     // 4. Distinct Front Fascia & Headlight Assemblies
@@ -3383,12 +3796,12 @@ export function createCoimbatoreBus(
       for (let i = 0; i < rightSlidingSashes.length; i++) {
         rightSlidingSashes[i].position.y = targetSashY;
       }
-      coachCurtainsGroup.scale.z = curtainsClosed ? 2.8 : 1.0;
-      sleeperFramingGroup.children.forEach((ch) => {
-        if ((ch as THREE.Mesh).geometry && (ch as THREE.Mesh).position.y > 2.45) {
-          ch.scale.z = curtainsClosed ? 2.6 : 1.0;
-        }
-      });
+      for (let i = 0; i < coachCurtainMeshes.length; i++) {
+        coachCurtainMeshes[i].scale.z = curtainsClosed ? 2.65 : 1.0;
+      }
+      for (let i = 0; i < sleeperCurtainMeshes.length; i++) {
+        sleeperCurtainMeshes[i].scale.z = curtainsClosed ? 2.15 : 1.0;
+      }
       acDiffuserGroup.children.forEach((ch, idx) => {
         if (idx >= 2) {
           ch.scale.y = acOn ? 1.35 : 1.0;
@@ -3396,6 +3809,7 @@ export function createCoimbatoreBus(
       });
       if (typeof readingLightsOn === 'boolean') {
         readingLampMat.emissiveIntensity = readingLightsOn ? 2.4 : 0.05;
+        coveLedMat.emissiveIntensity = readingLightsOn ? 0.95 : 0.35;
       }
       if (typeof seatsReclined === 'boolean') {
         seatsReclinedState = seatsReclined;
@@ -3476,6 +3890,7 @@ export function createCoimbatoreBus(
       stripeMaterial.roughness = 0.25 - w * 0.17;
       liveryPlaneMat.roughness = 0.25 - w * 0.17;
       glassMaterial.roughness = 0.05 - w * 0.03;
+      frontWindshieldMat.roughness = 0.03 - w * 0.02;
     },
     setDirtLevel: (dirtPct: number) => {
       const norm = Math.max(0, Math.min(1, dirtPct / 100));
@@ -3488,6 +3903,7 @@ export function createCoimbatoreBus(
       stripeMaterial.envMapIntensity = m;
       chromeMaterial.envMapIntensity = m * 1.15;
       glassMaterial.envMapIntensity = m;
+      frontWindshieldMat.envMapIntensity = m * 0.85;
     },
     applyDamageVisuals: (condition: VehicleConditionState) => {
       const z = condition.zones;
@@ -3613,10 +4029,10 @@ export function createCoimbatoreBus(
       airPrimaryNeedlePivot.rotation.z = smoothAirPZ;
       airSecondaryNeedlePivot.rotation.z = smoothAirSZ;
 
-      dashDisplayMat.emissiveIntensity = 0.55 + (metrics.dashBrightness ?? 0.9) * 0.55;
+      dashDisplayMat.emissiveIntensity = 0.72 + (metrics.dashBrightness ?? 0.9) * 0.58;
     },
     updateDashboard: (metrics) => {
-      dashDisplayMat.emissiveIntensity = 0.55 + (metrics.dashBrightness ?? 0.9) * 0.55;
+      dashDisplayMat.emissiveIntensity = 0.72 + (metrics.dashBrightness ?? 0.9) * 0.58;
 
       liveDash.update({
         ...metrics,
@@ -3699,9 +4115,13 @@ export function createCoimbatoreBus(
       wiperStalkPivot.rotation.z += (-wiperSpeed * 0.11 - wiperStalkPivot.rotation.z) * 0.25;
       ignKeyPivot.rotation.x += ((engineRunning ? 0.85 : 0) - ignKeyPivot.rotation.x) * 0.28;
 
-      // Parking brake lever & dome ceiling strip
+      // Parking brake lever, dome ceiling strip, cant-rail cove strips & oscillating 12V cab fan
       parkBrakePivot.rotation.x += ((parkingBrake ? 0.72 : 0.04) - parkBrakePivot.rotation.x) * 0.28;
       ceilingStripMat.emissiveIntensity = cabinLightOn ? 1.55 : headlights ? 0.45 : 0.15;
+      coveLedMat.emissiveIntensity = cabinLightOn ? 0.95 : headlights ? 0.55 : 0.22;
+      if (engineRunning && cabFanAsm.group.visible) {
+        cabFanAsm.bladeHub.rotation.z += 0.36;
+      }
 
       // Dashboard switches tilt + LED brightness
       for (const sw of switchEntries) {
@@ -4709,7 +5129,13 @@ export type CommercialShopKind =
   | 'supermarket'
   | 'silks'
   | 'hardware'
-  | 'fruit_stall';
+  | 'fruit_stall'
+  | 'tea_kadai'
+  | 'mobile_shop'
+  | 'auto_spares'
+  | 'showroom'
+  | 'bank_atm'
+  | 'clinic';
 
 /**
  * Detailed Tamil Nadu Commercial Shopfront (+Z front facade) with illuminated interior, awning & signage
@@ -4721,17 +5147,21 @@ export function createCommercialShopfront(
   brandColorHex: number = 0x0f766e
 ): THREE.Group {
   const shop = new THREE.Group();
-  const width = kind === 'supermarket' || kind === 'silks' ? 11.2 : 8.2;
-  const height = kind === 'supermarket' || kind === 'silks' ? 5.6 : 4.6;
+  const isWide = kind === 'supermarket' || kind === 'silks' || kind === 'showroom';
+  const width = isWide ? 11.2 : 8.2;
+  const height = isWide ? 5.6 : 4.6;
   const depth = 6.4;
 
   const plinthMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88 });
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: kind === 'clinic' ? 0xf8fafc : kind === 'showroom' ? 0x1e293b : 0xe2e8f0,
+    roughness: kind === 'showroom' ? 0.35 : 0.72,
+  });
   const accentMat = new THREE.MeshStandardMaterial({ color: brandColorHex, roughness: 0.45 });
   const interiorMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
-    emissive: 0xfde68a,
-    emissiveIntensity: 0.32,
+    emissive: kind === 'mobile_shop' || kind === 'showroom' ? 0xbae6fd : 0xfde68a,
+    emissiveIntensity: kind === 'showroom' ? 0.55 : 0.35,
     roughness: 0.6,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -4799,11 +5229,12 @@ export function createCommercialShopfront(
   const signBoard = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 1.18, 0.18), signMat);
   signBoard.position.set(0, height - 0.2, depth / 2 + 0.18);
 
-  // Category-specific landmarks (Medical cross / bakery jars / fruit crates / textile stand)
-  if (kind === 'pharmacy') {
+  // Category-specific landmarks
+  if (kind === 'pharmacy' || kind === 'clinic') {
+    const crossHex = kind === 'clinic' ? 0x0ea5e9 : 0x10b981;
     const crossMat = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x10b981,
+      color: crossHex,
+      emissive: crossHex,
       emissiveIntensity: 1.4,
     });
     const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.22), crossMat);
@@ -4821,6 +5252,43 @@ export function createCommercialShopfront(
       crate.position.set(i * 1.25, 0.65, depth / 2 + 0.45);
       shop.add(crate);
     }
+  } else if (kind === 'tea_kadai') {
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.8, roughness: 0.24 });
+    const samovar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.86, 12), brassMat);
+    samovar.position.set(-1.35, 1.78, 0.65);
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.45, 0.55), counterMat);
+    bench.position.set(1.3, 0.52, depth / 2 + 0.7);
+    shop.add(samovar, bench);
+  } else if (kind === 'auto_spares') {
+    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
+    const tyreGeom = new THREE.TorusGeometry(0.36, 0.14, 8, 14);
+    for (let i = 0; i < 3; i++) {
+      const tyre = new THREE.Mesh(tyreGeom, rubberMat);
+      tyre.rotation.x = Math.PI / 2;
+      tyre.position.set(-width * 0.34, 0.48 + i * 0.24, depth / 2 + 0.52);
+      shop.add(tyre);
+    }
+    const oilDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.92, 12), accentMat);
+    oilDrum.position.set(width * 0.34, 0.82, depth / 2 + 0.5);
+    shop.add(oilDrum);
+  } else if (kind === 'bank_atm') {
+    const atmKiosk = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.05, 0.85), shutterMat);
+    atmKiosk.position.set(width * 0.28, 1.38, 1.15);
+    const atmScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.65, 0.48),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x00d4e8, emissiveIntensity: 1.35 })
+    );
+    atmScreen.position.set(width * 0.28, 1.65, 1.59);
+    shop.add(atmKiosk, atmScreen);
+  } else if (kind === 'mobile_shop' || kind === 'showroom') {
+    const ledBlade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 2.3, 0.72),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x00d4e8, emissiveIntensity: 1.25 })
+    );
+    ledBlade.position.set(-width / 2 - 0.14, 2.7, depth / 2 + 0.1);
+    const glazeWin = new THREE.Mesh(new THREE.BoxGeometry(width - 1.4, 2.4, 0.08), glassMat);
+    glazeWin.position.set(0, 1.68, depth / 2 - 0.05);
+    shop.add(ledBlade, glazeWin);
   } else {
     // Decorative accent strip along facade pillars
     const pillarStrip = new THREE.Mesh(
@@ -5183,6 +5651,535 @@ export function createScooter(colorHex: number = 0x0ea5e9): { group: THREE.Group
 
   g.add(apron, body, seat, torso, helmet);
   return { group: g, wheels };
+}
+
+/**
+ * Traditional Tamil Nadu Dravidian Temple (+Z street-facing entrance Gopuram)
+ */
+export function createDravidianTemple(
+  nameTa: string,
+  nameEn: string,
+  size: 'grand' | 'town' = 'town',
+  festivalLit: boolean = false
+): THREE.Group {
+  const temple = new THREE.Group();
+  const isGrand = size === 'grand';
+  const spanW = isGrand ? 22 : 14;
+  const spanD = isGrand ? 19 : 13;
+
+  const graniteMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.88 });
+  const wallTex = createTempleWallTexture();
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.82 });
+  const gopuramTex = createTempleGopuramTexture();
+  const gopuramMat = new THREE.MeshStandardMaterial({ map: gopuramTex, roughness: 0.72 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85, roughness: 0.24 });
+  const lampGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.6,
+  });
+
+  // Raised stone courtyard plinth
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.45, spanD), graniteMat);
+  plinth.position.set(0, 0.22, 0);
+  plinth.receiveShadow = true;
+  temple.add(plinth);
+
+  // Prakaram compound walls with open front gateway
+  const wallH = isGrand ? 3.2 : 2.5;
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(spanW - 0.6, wallH, 0.55), wallMat);
+  backWall.position.set(0, 0.45 + wallH / 2, -spanD / 2 + 0.35);
+  backWall.castShadow = true;
+  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.55, wallH, spanD - 0.6), wallMat);
+  sideL.position.set(-spanW / 2 + 0.35, 0.45 + wallH / 2, 0);
+  sideL.castShadow = true;
+  const sideR = sideL.clone();
+  sideR.position.x = spanW / 2 - 0.35;
+
+  const frontWallSegW = (spanW - 5.2) / 2;
+  const frontL = new THREE.Mesh(new THREE.BoxGeometry(frontWallSegW, wallH, 0.55), wallMat);
+  frontL.position.set(-(spanW / 2 - frontWallSegW / 2 - 0.2), 0.45 + wallH / 2, spanD / 2 - 0.35);
+  const frontR = frontL.clone();
+  frontR.position.x = -frontL.position.x;
+  temple.add(backWall, sideL, sideR, frontL, frontR);
+
+  // Twin entrance gateway stone pillars & overhead Tamil/English temple arch board
+  const pillarH = wallH + 1.6;
+  [-2.4, 2.4].forEach((px) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.75, pillarH, 0.75), graniteMat);
+    pillar.position.set(px, 0.45 + pillarH / 2, spanD / 2 - 0.3);
+    pillar.castShadow = true;
+    const lampCap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), lampGlowMat);
+    lampCap.position.set(px, 0.45 + pillarH + 0.25, spanD / 2 - 0.3);
+    temple.add(pillar, lampCap);
+  });
+
+  // Hanging brass temple bell inside gateway
+  const bell = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.42, 12), goldMat);
+  bell.position.set(0, 0.45 + pillarH - 0.65, spanD / 2 - 0.3);
+  temple.add(bell);
+
+  const archTex = createShopSignTexture(nameTa, nameEn, '#fde047', '#7c2d12');
+  const archBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(6.2, 1.05, 0.25),
+    new THREE.MeshStandardMaterial({
+      map: archTex,
+      emissive: 0xffffff,
+      emissiveMap: archTex,
+      emissiveIntensity: 0.45,
+    })
+  );
+  archBoard.position.set(0, 0.45 + pillarH + 0.1, spanD / 2 - 0.2);
+  temple.add(archBoard);
+
+  // Multi-tiered Raja Gopuram Tower
+  const tiers = isGrand ? 5 : 3;
+  let curY = 0.45 + wallH;
+  const gopuramZ = isGrand ? spanD / 2 - 2.6 : -1.2;
+  const baseW = isGrand ? 7.6 : 5.2;
+  const baseD = isGrand ? 5.2 : 4.2;
+
+  const baseMantle = new THREE.Mesh(new THREE.BoxGeometry(baseW, 2.2, baseD), graniteMat);
+  baseMantle.position.set(0, 0.45 + 1.1, gopuramZ);
+  baseMantle.castShadow = true;
+  temple.add(baseMantle);
+  curY = 0.45 + 2.2;
+
+  for (let t = 0; t < tiers; t++) {
+    const frac = 1 - t * (isGrand ? 0.14 : 0.2);
+    const tw = baseW * frac;
+    const td = baseD * frac;
+    const th = isGrand ? 1.65 : 1.45;
+    const tierMesh = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), gopuramMat);
+    tierMesh.position.set(0, curY + th / 2, gopuramZ);
+    tierMesh.castShadow = true;
+    temple.add(tierMesh);
+    curY += th;
+  }
+
+  // Barrel-vaulted Shala crown + golden Kalasam spires
+  const topW = baseW * (1 - tiers * (isGrand ? 0.13 : 0.18));
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, topW, 12), gopuramMat);
+  crown.rotation.z = Math.PI / 2;
+  crown.position.set(0, curY + 0.55, gopuramZ);
+  temple.add(crown);
+
+  const kalasamCount = isGrand ? 5 : 3;
+  for (let k = 0; k < kalasamCount; k++) {
+    const kx = ((k - (kalasamCount - 1) / 2) * topW) / Math.max(2, kalasamCount);
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), goldMat);
+    pot.position.set(kx, curY + 1.35, gopuramZ);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.45, 8), goldMat);
+    tip.position.set(kx, curY + 1.68, gopuramZ);
+    temple.add(pot, tip);
+  }
+
+  // Pillared Mandapam + Golden Dwajasthambam flagstaff
+  const mandapamRoof = new THREE.Mesh(new THREE.BoxGeometry(spanW * 0.52, 0.45, spanD * 0.42), graniteMat);
+  mandapamRoof.position.set(0, 3.6, -spanD * 0.18);
+  temple.add(mandapamRoof);
+
+  const flagstaff = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, isGrand ? 7.2 : 5.2, 10), goldMat);
+  flagstaff.position.set(isGrand ? -3.4 : -2.2, 0.45 + (isGrand ? 3.6 : 2.6), 1.4);
+  temple.add(flagstaff);
+
+  if (festivalLit) {
+    const festColors = [0xfacc15, 0xf43f5e, 0x00d4e8, 0x10b981];
+    const bulbGeom = new THREE.SphereGeometry(0.14, 8, 8);
+    for (let i = -5; i <= 5; i++) {
+      const col = festColors[Math.abs(i) % festColors.length];
+      const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 2.0 });
+      const bulb = new THREE.Mesh(bulbGeom, mat);
+      bulb.position.set(i * (spanW * 0.085), wallH + 0.65 - Math.abs(i) * 0.06, spanD / 2 - 0.05);
+      temple.add(bulb);
+    }
+  }
+
+  return temple;
+}
+
+/**
+ * Compact Tamil Nadu Roadside / Village Shrine (+Z facing road)
+ */
+export function createRoadsideShrine(
+  variant: 'pillaiyar' | 'amman' | 'murugan' = 'pillaiyar'
+): THREE.Group {
+  const shrine = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.88 });
+  const wallTex = createTempleWallTexture();
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.8 });
+  const gopuramMat = new THREE.MeshStandardMaterial({
+    color: variant === 'amman' ? 0xdc2626 : variant === 'murugan' ? 0xea580c : 0xf59e0b,
+    roughness: 0.55,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.82, roughness: 0.25 });
+  const diyaMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.8,
+  });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.36, 3.2), stoneMat);
+  base.position.set(0, 0.18, 0);
+  const sanctum = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.1), wallMat);
+  sanctum.position.set(0, 1.36, -0.2);
+  sanctum.castShadow = true;
+
+  const vimana1 = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.72, 1.7), gopuramMat);
+  vimana1.position.set(0, 2.72, -0.2);
+  const vimana2 = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.15, 4), gopuramMat);
+  vimana2.rotation.y = Math.PI / 4;
+  vimana2.position.set(0, 3.65, -0.2);
+  const kalasam = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.42, 8), goldMat);
+  kalasam.position.set(0, 4.35, -0.2);
+
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), diyaMat);
+  lamp.position.set(0, 1.3, 0.95);
+  const bell = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.22, 8), goldMat);
+  bell.position.set(0, 2.05, 0.92);
+
+  shrine.add(base, sanctum, vimana1, vimana2, kalasam, lamp, bell);
+  return shrine;
+}
+
+export type TamilHouseVariant =
+  | 'tiled_village'
+  | 'modern_independent'
+  | 'hill_cottage'
+  | 'apartment'
+  | 'mixed_shop_flat';
+
+/**
+ * Tamil Nadu Residential Houses, Hill Cottages, Urban Apartments & Mixed Shop-Flats (+Z facing street)
+ */
+export function createTamilHouse(
+  variant: TamilHouseVariant,
+  accentHex: number = 0x0284c7
+): THREE.Group {
+  const house = new THREE.Group();
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88 });
+  const darkTrimMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
+  const winGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    emissive: 0xfde68a,
+    emissiveIntensity: 0.42,
+    roughness: 0.2,
+  });
+
+  if (variant === 'tiled_village') {
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 });
+    const tileMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.85 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.45, 7.2), plinthMat);
+    plinth.position.set(0, 0.22, 0);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.1, 5.8), wallMat);
+    body.position.set(0, 2.0, -0.3);
+    body.castShadow = true;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(6.4, 2.4, 4), tileMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.position.set(0, 4.7, -0.2);
+    roof.castShadow = true;
+    [-3.1, -1.2, 1.2, 3.1].forEach((px) => {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2.6, 8), woodMat);
+      p.position.set(px, 1.75, 3.1);
+      house.add(p);
+    });
+    const porch = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.16, 1.45), tileMat);
+    porch.position.set(0, 3.15, 2.95);
+    porch.rotation.x = 0.22;
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.05, 0.14), woodMat);
+    door.position.set(0, 1.45, 2.62);
+    const winL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.0, 0.14), winGlowMat);
+    winL.position.set(-2.2, 1.9, 2.62);
+    const winR = winL.clone();
+    winR.position.x = 2.2;
+    house.add(plinth, body, roof, porch, door, winL, winR);
+    return house;
+  }
+
+  if (variant === 'hill_cottage') {
+    const stoneWallMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.88 });
+    const slateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.5 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.6, 7.6), plinthMat);
+    plinth.position.set(0, 0.3, 0);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(8.4, 3.4, 6.2), stoneWallMat);
+    body.position.set(0, 2.3, 0);
+    body.castShadow = true;
+    const gable = new THREE.Mesh(new THREE.ConeGeometry(6.6, 3.0, 4), slateMat);
+    gable.rotation.y = Math.PI / 4;
+    gable.position.set(0, 5.5, 0);
+    gable.castShadow = true;
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.4, 0.75), stoneWallMat);
+    chimney.position.set(2.4, 5.4, -1.2);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.26, 6.4), trimMat);
+    fascia.position.set(0, 4.0, 0);
+    const bayWin = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, 0.35), winGlowMat);
+    bayWin.position.set(-1.6, 2.2, 3.15);
+    house.add(plinth, body, gable, chimney, fascia, bayWin);
+    return house;
+  }
+
+  if (variant === 'apartment') {
+    const w = 13.2;
+    const d = 10.4;
+    const floors = 4;
+    const floorH = 3.1;
+    const totalH = floors * floorH;
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.48 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, totalH, d), wallMat);
+    body.position.set(0, totalH / 2, 0);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    house.add(body);
+
+    const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.75, d + 0.4), accentMat);
+    parapet.position.set(0, totalH + 0.38, 0);
+    const liftHead = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 3.0), wallMat);
+    liftHead.position.set(0, totalH + 1.1, -1.5);
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 1.4, 12), darkTrimMat);
+    tank.position.set(-3.4, totalH + 1.1, -2.0);
+    house.add(parapet, liftHead, tank);
+
+    for (let f = 1; f < floors; f++) {
+      const fy = f * floorH + 0.25;
+      [-3.6, 3.6].forEach((bx) => {
+        const balc = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.9, 0.9), accentMat);
+        balc.position.set(bx, fy, d / 2 + 0.45);
+        const win = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.3, 0.14), winGlowMat);
+        win.position.set(bx, fy + 1.0, d / 2 + 0.04);
+        house.add(balc, win);
+      });
+    }
+    return house;
+  }
+
+  if (variant === 'mixed_shop_flat') {
+    const w = 10.2;
+    const d = 7.4;
+    const lowerWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+    const upperWallMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.75 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.45 });
+
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(w, 3.8, d), lowerWallMat);
+    ground.position.set(0, 1.9, 0);
+    ground.castShadow = true;
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(w, 3.6, d), upperWallMat);
+    upper.position.set(0, 5.6, 0);
+    upper.castShadow = true;
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.16, 1.6), accentMat);
+    awning.position.set(0, 3.1, d / 2 + 0.72);
+    awning.rotation.x = 0.22;
+    const signTex = createShopSignTexture('ஸ்ரீ முருகன் ஸ்டோர்ஸ்', 'GENERAL STORES & FLATS', '#fde047', '#0f172a');
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.8, 0.95, 0.16),
+      new THREE.MeshStandardMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.42 })
+    );
+    sign.position.set(0, 3.7, d / 2 + 0.12);
+    const balcRail = new THREE.Mesh(new THREE.BoxGeometry(w - 1.2, 0.85, 0.85), accentMat);
+    balcRail.position.set(0, 4.4, d / 2 + 0.42);
+    const upperWin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.65, 1.25, 0.14), winGlowMat);
+    upperWin.position.set(0, 5.8, d / 2 + 0.05);
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.15, 10), darkTrimMat);
+    tank.position.set(2.8, 7.95, -1.6);
+    house.add(ground, upper, awning, sign, balcRail, upperWin, tank);
+    return house;
+  }
+
+  // 'modern_independent' 2-storey TN residential bungalow
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.45 });
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.4, 8.6), plinthMat);
+  plinth.position.set(0, 0.2, 0);
+  const ground = new THREE.Mesh(new THREE.BoxGeometry(9.0, 3.2, 7.2), wallMat);
+  ground.position.set(0, 2.0, -0.2);
+  ground.castShadow = true;
+  const upper = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.0, 6.4), wallMat);
+  upper.position.set(-0.9, 5.1, -0.4);
+  upper.castShadow = true;
+  const balcony = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.85, 1.1), accentMat);
+  balcony.position.set(-0.9, 4.1, 3.2);
+  const portico = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 3.4), accentMat);
+  portico.position.set(2.8, 3.45, 2.4);
+  const win1 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.25, 0.14), winGlowMat);
+  win1.position.set(-1.4, 2.1, 3.44);
+  const win2 = win1.clone();
+  win2.position.set(-0.9, 5.2, 2.84);
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.0, 10), darkTrimMat);
+  tank.position.set(-2.4, 7.1, -1.8);
+  house.add(plinth, ground, upper, balcony, portico, win1, win2, tank);
+  return house;
+}
+
+/**
+ * Tamil Nadu Electric Bus & Car DC Fast Charging Hub (+Z facing highway/depot road)
+ */
+export function createEVChargingStation(brand: string = 'TANGEDCO EV HUB'): THREE.Group {
+  const ev = new THREE.Group();
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 });
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.45 });
+  const solarMat = new THREE.MeshPhysicalMaterial({ color: 0x1e3a8a, roughness: 0.18, metalness: 0.65 });
+  const cyanLedMat = new THREE.MeshStandardMaterial({
+    color: 0x00d4e8,
+    emissive: 0x00d4e8,
+    emissiveIntensity: 1.5,
+  });
+  const chargerMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.28 });
+
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.2, 9.5), padMat);
+  pad.position.set(0, 0.1, 0);
+  pad.receiveShadow = true;
+  ev.add(pad);
+
+  [-5.0, 5.0].forEach((px) => {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.6, 0.65), steelMat);
+    col.position.set(px, 2.4, -1.8);
+    col.castShadow = true;
+    ev.add(col);
+  });
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(13.8, 0.42, 7.6), canopyMat);
+  canopy.position.set(0, 4.7, 0.2);
+  canopy.rotation.x = -0.08;
+  canopy.castShadow = true;
+  const solarTop = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.08, 7.0), solarMat);
+  solarTop.position.set(0, 4.94, 0.2);
+  solarTop.rotation.x = -0.08;
+  const edgeStrip = new THREE.Mesh(new THREE.BoxGeometry(13.9, 0.14, 0.18), cyanLedMat);
+  edgeStrip.position.set(0, 4.5, 4.0);
+  ev.add(canopy, solarTop, edgeStrip);
+
+  [-3.2, 0, 3.2].forEach((cx) => {
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.1, 0.55), chargerMat);
+    tower.position.set(cx, 1.2, -1.4);
+    tower.castShadow = true;
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.42, 0.58), cyanLedMat);
+    screen.position.set(cx, 1.55, -1.4);
+    ev.add(tower, screen);
+  });
+
+  const signTex = createShopSignTexture('மின்சார வாகன நிலையம்', `${brand} · DC FAST`, '#00d4e8', '#090d16');
+  const signBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(9.2, 1.05, 0.2),
+    new THREE.MeshStandardMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.5 })
+  );
+  signBoard.position.set(0, 5.25, 3.85);
+  ev.add(signBoard);
+
+  return ev;
+}
+
+/**
+ * Grand Tamil Nadu Highway Welcome Archway (>23.6m clear span, >7.4m clear headroom)
+ */
+export function createWelcomeArch(
+  titleTa: string,
+  titleEn: string,
+  accentHex: number = 0x168bff
+): THREE.Group {
+  const arch = new THREE.Group();
+  const colMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.4 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.7, roughness: 0.28 });
+  const lampMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.5,
+  });
+
+  // Side columns positioned at +/- 12.2m so 20m roadway stays 100% clear
+  [-12.2, 12.2].forEach((px) => {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.2, 2.1), accentMat);
+    plinth.position.set(px, 0.6, 0);
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.45, 7.6, 1.45), colMat);
+    pillar.position.set(px, 4.4, 0);
+    pillar.castShadow = true;
+    const dome = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 6), goldMat);
+    dome.position.set(px, 9.0, 0);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), lampMat);
+    lamp.position.set(px, 9.9, 0);
+    arch.add(plinth, pillar, dome, lamp);
+  });
+
+  // High overhead span beam (underside at y = 7.45m, well above 4.2m buses)
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(26.0, 1.65, 1.3), accentMat);
+  beam.position.set(0, 8.28, 0);
+  beam.castShadow = true;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(26.2, 0.25, 1.45), goldMat);
+  trim.position.set(0, 7.45, 0);
+  arch.add(beam, trim);
+
+  const tex = createWelcomeArchTexture(titleTa, titleEn);
+  const boardMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.5,
+  });
+  const boardFront = new THREE.Mesh(new THREE.PlaneGeometry(16.5, 2.3), boardMat);
+  boardFront.position.set(0, 8.35, 0.68);
+  const boardBack = new THREE.Mesh(new THREE.PlaneGeometry(16.5, 2.3), boardMat);
+  boardBack.position.set(0, 8.35, -0.68);
+  boardBack.rotation.y = Math.PI;
+  arch.add(boardFront, boardBack);
+
+  return arch;
+}
+
+/**
+ * Stationary Off-Road Parked Indian Scooter or Compact Car for Living Streets
+ */
+export function createParkedVehicleProp(
+  kind: 'scooter' | 'car',
+  colorHex: number = 0x0ea5e9
+): THREE.Group {
+  const g = new THREE.Group();
+  const paintMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.3, metalness: 0.42 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.55 });
+
+  if (kind === 'scooter') {
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.62, 0.38), paintMat);
+    apron.position.set(0, 0.58, 0.42);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.34, 0.82), paintMat);
+    body.position.set(0, 0.52, -0.22);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.11, 0.62), tireMat);
+    seat.position.set(0, 0.74, -0.2);
+    const wg = new THREE.CylinderGeometry(0.21, 0.21, 0.1, 10);
+    wg.rotateZ(Math.PI / 2);
+    [0.48, -0.46].forEach((wz) => {
+      const w = new THREE.Mesh(wg, tireMat);
+      w.position.set(0, 0.21, wz);
+      g.add(w);
+    });
+    g.add(apron, body, seat);
+    return g;
+  }
+
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.72, 3.85), paintMat);
+  lower.position.set(0, 0.64, 0);
+  lower.castShadow = true;
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.62, 2.05), paintMat);
+  cabin.position.set(0, 1.28, -0.15);
+  const winBand = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.45, 1.9), glassMat);
+  winBand.position.set(0, 1.28, -0.15);
+  const wg = new THREE.CylinderGeometry(0.32, 0.32, 0.2, 12);
+  wg.rotateZ(Math.PI / 2);
+  [
+    [-0.84, 0.32, 1.15],
+    [0.84, 0.32, 1.15],
+    [-0.84, 0.32, -1.15],
+    [0.84, 0.32, -1.15],
+  ].forEach(([wx, wy, wz]) => {
+    const w = new THREE.Mesh(wg, tireMat);
+    w.position.set(wx, wy, wz);
+    g.add(w);
+  });
+  g.add(lower, cabin, winBand);
+  return g;
 }
 
 

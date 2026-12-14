@@ -144,22 +144,22 @@ export function MultiplayerScreen({
   ].sort((a, b) => b.liveSpeed - a.liveSpeed || b.trips - a.trips || b.km - a.km);
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101114] text-[#F5F3ED] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
-      <header className="flex items-center justify-between gap-2 px-3 lg:px-5 py-1.5 lg:py-2.5 border-b border-[#C8A45B]/20 bg-[#191A1F] shrink-0">
+    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101318] text-[#F8FAFC] flex flex-col overflow-hidden select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      <header className="flex items-center justify-between gap-2 px-3 lg:px-5 py-1.5 lg:py-2.5 border-b border-[#168BFF]/25 bg-[#1B222C] shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#222329] hover:bg-[#2c2e36] border border-[#C8A45B]/25 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] lg:min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#222B38] hover:bg-[#2c3747] border border-[#168BFF]/30 text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 text-[#C8A45B]" />
+            <ArrowLeft className="w-4 h-4 text-[#00D4E8]" />
             Menu
           </button>
           <div className="min-w-0">
             <h1 className="font-heading text-base lg:text-xl tracking-wide leading-none flex items-center gap-1.5 truncate">
-              <Users className="w-4 h-4 text-[#C8A45B] shrink-0" />
+              <Users className="w-4 h-4 text-[#00D4E8] shrink-0" />
               Live Browser-Tab Convoy Sync
             </h1>
-            <p className="hidden lg:block text-[11px] text-[#A6A6A6] truncate">
+            <p className="hidden lg:block text-[11px] text-[#94A3B8] truncate">
               Share room code with another browser tab on this device to drive side-by-side
             </p>
           </div>
@@ -170,7 +170,7 @@ export function MultiplayerScreen({
             <button
               onClick={handleCopyCode}
               title="Copy Convoy Room Invite Code"
-              className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 font-mono text-xs font-black text-sky-300 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-xl bg-[#168BFF]/15 hover:bg-[#168BFF]/25 border border-[#00D4E8]/40 font-mono text-xs font-black text-[#00D4E8] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <span>ROOM: {roomCode}</span>
               {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -191,7 +191,7 @@ export function MultiplayerScreen({
         <div className="col-span-5 flex flex-col justify-between gap-2 lg:gap-2.5 min-h-0 overflow-hidden">
           {!roomCode ? (
             <div className="p-2.5 lg:p-4 rounded-2xl aaa-panel space-y-2">
-              <h2 className="text-[11px] lg:text-xs font-black uppercase tracking-wider text-amber-400">
+              <h2 className="text-[11px] lg:text-xs font-black uppercase tracking-wider text-[#00D4E8]">
                 Create or Join Convoy
               </h2>
               <button
@@ -212,11 +212,11 @@ export function MultiplayerScreen({
                     value={joinInput}
                     onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
                     placeholder="TN-4821"
-                    className="flex-1 min-w-0 min-h-[34px] lg:min-h-[38px] px-2.5 rounded-xl bg-[#0b0e14] border border-white/15 font-mono text-xs text-white uppercase focus:outline-none focus:border-amber-400"
+                    className="flex-1 min-w-0 min-h-[34px] lg:min-h-[38px] px-2.5 rounded-xl bg-[#101318] border border-white/15 font-mono text-xs text-white uppercase focus:outline-none focus:border-[#00D4E8]"
                   />
                   <button
                     onClick={handleJoin}
-                    className="min-h-[34px] lg:min-h-[38px] px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 text-xs font-black cursor-pointer shrink-0"
+                    className="min-h-[34px] lg:min-h-[38px] px-3.5 rounded-xl bg-[#168BFF]/20 hover:bg-[#168BFF]/35 border border-[#00D4E8]/50 text-[#F8FAFC] text-xs font-black cursor-pointer shrink-0"
                   >
                     Join
                   </button>
@@ -238,7 +238,7 @@ export function MultiplayerScreen({
                 value={selectedRouteId}
                 onChange={(e) => setSelectedRouteId(e.target.value)}
                 aria-label="Convoy Route"
-                className="w-full min-h-[34px] lg:min-h-[38px] px-2.5 rounded-xl bg-[#0b0e14] border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                className="w-full min-h-[34px] lg:min-h-[38px] px-2.5 rounded-xl bg-[#101318] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00D4E8]"
               >
                 {ROUTES.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -252,7 +252,7 @@ export function MultiplayerScreen({
                   value={convoyTime}
                   onChange={(e) => setConvoyTime(e.target.value as TimeOfDayId)}
                   aria-label="Convoy Time of Day"
-                  className="min-h-[32px] px-2 rounded-xl bg-[#0b0e14] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400"
+                  className="min-h-[32px] px-2 rounded-xl bg-[#101318] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00D4E8]"
                 >
                   {TIME_OF_DAY_PRESETS.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -264,7 +264,7 @@ export function MultiplayerScreen({
                   value={convoyWeather}
                   onChange={(e) => setConvoyWeather(e.target.value as WeatherId)}
                   aria-label="Convoy Weather"
-                  className="min-h-[32px] px-2 rounded-xl bg-[#0b0e14] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400"
+                  className="min-h-[32px] px-2 rounded-xl bg-[#101318] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00D4E8]"
                 >
                   {WEATHER_PRESETS.map((w) => (
                     <option key={w.id} value={w.id}>
@@ -290,9 +290,9 @@ export function MultiplayerScreen({
               Drivers in Convoy
             </h3>
             <div className="space-y-1 flex-1 min-h-0 overflow-y-auto">
-              <div className="p-1.5 lg:p-2 rounded-xl bg-[#222329] border border-[#C8A45B]/45 flex items-center justify-between gap-2">
+              <div className="p-1.5 lg:p-2 rounded-xl bg-[#222B38] border border-[#168BFF]/45 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Bus className="w-4 h-4 text-[#C8A45B] shrink-0" />
+                  <Bus className="w-4 h-4 text-[#00D4E8] shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-black text-white truncate">
                       {progress.driverName} (You)
@@ -323,14 +323,14 @@ export function MultiplayerScreen({
 
               {roomCode && peers.length === 0 && (
                 <p className="text-[10px] lg:text-[11px] text-slate-400 leading-snug line-clamp-2">
-                  Share <strong className="text-sky-300 font-mono">{roomCode}</strong> in another browser tab to sync 3D convoy buses.
+                  Share <strong className="text-[#00D4E8] font-mono">{roomCode}</strong> in another browser tab to sync 3D convoy buses.
                 </p>
               )}
             </div>
 
             {/* Convoy & Career Leaderboard */}
             <div className="pt-2 mt-2 border-t border-white/10 space-y-1 shrink-0">
-              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#C8A45B]">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#00D4E8]">
                 <span className="flex items-center gap-1">
                   <Trophy className="w-3 h-3" />
                   Convoy Leaderboard
@@ -341,7 +341,7 @@ export function MultiplayerScreen({
                 {leaderboardEntries.slice(0, 3).map((row, idx) => (
                   <div
                     key={row.id}
-                    className="px-2 py-1 rounded-lg bg-[#0b0e14] border border-white/10 flex items-center justify-between gap-2 text-[10px] font-mono"
+                    className="px-2 py-1 rounded-lg bg-[#101318] border border-white/10 flex items-center justify-between gap-2 text-[10px] font-mono"
                   >
                     <span className="truncate text-slate-200">
                       #{idx + 1} {row.driverName}
@@ -362,7 +362,7 @@ export function MultiplayerScreen({
         <div className="col-span-7 p-2.5 lg:p-4 rounded-2xl aaa-panel flex flex-col justify-between min-h-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2 pb-1.5 lg:pb-2 border-b border-white/10 text-xs font-bold uppercase tracking-wider text-slate-300 shrink-0">
             <span className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-amber-400" />
+              <MessageSquare className="w-4 h-4 text-[#00D4E8]" />
               Convoy VHF Radio Chat
             </span>
             {messages.length > 4 && (
@@ -385,7 +385,7 @@ export function MultiplayerScreen({
                   key={m.id}
                   className="p-1.5 lg:p-2 rounded-xl sim-card text-xs truncate"
                 >
-                  <span className="font-bold text-amber-400 mr-2">{m.sender}:</span>
+                  <span className="font-bold text-[#00D4E8] mr-2">{m.sender}:</span>
                   <span className="text-slate-200">{m.text}</span>
                 </div>
               ))
@@ -400,7 +400,7 @@ export function MultiplayerScreen({
               onChange={(e) => setChatText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
               placeholder={roomCode ? 'Transmit message to convoy...' : 'Join a room first'}
-              className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#0b0e14] border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400 disabled:opacity-40"
+              className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#101318] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00D4E8] disabled:opacity-40"
             />
             <button
               disabled={!roomCode || !chatText.trim()}

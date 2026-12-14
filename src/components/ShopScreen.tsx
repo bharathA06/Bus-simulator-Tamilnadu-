@@ -141,7 +141,7 @@ export function ShopScreen({
       label: 'Power / Torque',
       value: `${selectedSpec.engineHp} HP · ${selectedSpec.torqueNm} Nm`,
       pct: Math.min(100, Math.round((selectedSpec.engineHp / 420) * 100)),
-      barColor: 'bg-amber-400',
+      barColor: 'bg-[#168BFF]',
     },
     {
       label: 'Speed / Tank',
@@ -159,7 +159,7 @@ export function ShopScreen({
       label: 'Cabin Comfort',
       value: `${selectedSpec.seats} Seats · ${selectedSpec.comfortScore}%`,
       pct: selectedSpec.comfortScore,
-      barColor: 'bg-orange-400',
+      barColor: 'bg-[#00D4E8]',
     },
   ];
 
@@ -187,22 +187,22 @@ export function ShopScreen({
   };
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101114] text-[#F5F3ED] flex flex-col overflow-hidden select-none safe-area-screen">
+    <div className="fixed inset-0 h-[100dvh] z-30 bg-[#101318] text-[#F8FAFC] flex flex-col overflow-hidden select-none safe-area-screen">
       {/* Header */}
-      <header className="flex items-center justify-between gap-2 pb-2 lg:pb-3 border-b border-[#C8A45B]/20 shrink-0">
+      <header className="flex items-center justify-between gap-2 pb-2 lg:pb-3 border-b border-[#168BFF]/25 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={onBack}
-            className="min-h-[36px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#222329] hover:bg-[#2c2e36] border border-[#C8A45B]/25 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="min-h-[36px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#222B38] hover:bg-[#2A3444] border border-[#168BFF]/30 text-xs font-bold transition-colors cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 text-[#C8A45B]" />
+            <ArrowLeft className="w-4 h-4 text-[#00D4E8]" />
             Menu
           </button>
           <div className="min-w-0">
-            <h1 className="font-heading text-xl lg:text-2xl tracking-wide leading-none text-[#F5F3ED] truncate">
+            <h1 className="font-heading text-xl lg:text-2xl tracking-wide leading-none text-[#F8FAFC] truncate">
               Tamil Nadu Fleet Dealership &amp; Parts
             </h1>
-            <p className="text-[11px] text-[#A6A6A6] mt-0.5 truncate">
+            <p className="text-[11px] text-[#94A3B8] mt-0.5 truncate">
               Driver Level {levelInfo.level} · {progress.ownedBusIds.length}/{BUS_LIVERIES.length} Coaches Owned ·{' '}
               {progress.ownedUpgrades.length}/{UPGRADE_CATALOG.length} Upgrades Installed
             </p>
@@ -215,9 +215,9 @@ export function ShopScreen({
           </div>
           <button
             onClick={onOpenGarage}
-            className="min-h-[36px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl aaa-panel hover:border-amber-400/40 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[36px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl aaa-panel hover:border-[#00D4E8]/45 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Wrench className="w-4 h-4 text-amber-400" />
+            <Wrench className="w-4 h-4 text-[#00D4E8]" />
             Garage
           </button>
         </div>
@@ -254,7 +254,7 @@ export function ShopScreen({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={tab === 'buses' ? 'Search coach...' : 'Search parts...'}
-              className="w-full min-h-[34px] lg:min-h-[38px] pl-8 pr-7 py-1 rounded-xl sim-card text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+              className="w-full min-h-[34px] lg:min-h-[38px] pl-8 pr-7 py-1 rounded-xl sim-card text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00D4E8]"
             />
             {searchQuery && (
               <button
@@ -292,8 +292,8 @@ export function ShopScreen({
                 onClick={() => setCategory(cat.id)}
                 className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                   category === cat.id
-                    ? 'bg-[#C8A45B]/20 border-[#C8A45B] text-[#F5F3ED]'
-                    : 'sim-card text-[#A6A6A6] hover:text-[#F5F3ED]'
+                    ? 'bg-[#168BFF]/20 border-[#00D4E8] text-[#F8FAFC]'
+                    : 'sim-card text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
                 {cat.label}
@@ -334,11 +334,11 @@ export function ShopScreen({
                       }}
                       className={`w-full rounded-xl border p-2 lg:p-2.5 text-left transition-all flex items-center gap-2.5 cursor-pointer ${
                         active
-                          ? 'bg-[#222329] border-[#C8A45B] shadow-md'
-                          : 'sim-card hover:border-[#C8A45B]/40'
+                          ? 'bg-[#222B38] border-[#00D4E8] shadow-md'
+                          : 'sim-card hover:border-[#168BFF]/50'
                       }`}
                     >
-                      <div className="w-20 lg:w-24 shrink-0 rounded-lg bg-[#0b0e14] p-1 border border-[#C8A45B]/20">
+                      <div className="w-20 lg:w-24 shrink-0 rounded-lg bg-[#101318] p-1 border border-[#168BFF]/25">
                         <BusCoachArtwork livery={bus} compact />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -352,7 +352,7 @@ export function ShopScreen({
                           ) : locked ? (
                             <span className="text-amber-300/90">Unlock Lvl {spec.unlockLevel}</span>
                           ) : (
-                            <span className="text-amber-400 font-bold">₹{spec.price.toLocaleString('en-IN')}</span>
+                            <span className="text-[#00D4E8] font-bold">₹{spec.price.toLocaleString('en-IN')}</span>
                           )}
                         </div>
                       </div>
@@ -366,7 +366,7 @@ export function ShopScreen({
             <div className="col-span-7 lg:col-span-8 h-full rounded-2xl aaa-panel p-3 lg:p-5 flex flex-col justify-between overflow-hidden relative">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_at_top,rgba(200,164,91,0.16),transparent_68%)]"
+                className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_at_top,rgba(22,139,255,0.16),transparent_68%)]"
               />
 
               {/* Header Details */}
@@ -392,14 +392,14 @@ export function ShopScreen({
                       if (compareBusId === selectedBus.id) setCompareBusId(fallback);
                       setCompareOpen(true);
                     }}
-                    className="min-h-[34px] px-2.5 py-1 rounded-xl sim-card hover:border-amber-400/40 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer text-amber-300"
+                    className="min-h-[34px] px-2.5 py-1 rounded-xl sim-card hover:border-[#00D4E8]/45 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer text-[#00D4E8]"
                   >
                     <GitCompare className="w-3.5 h-3.5" />
                     Compare
                   </button>
                   <div className="text-right">
                     <div className="text-[10px] text-slate-400 uppercase tracking-wider">Dealership Price</div>
-                    <div className="text-lg lg:text-2xl font-mono font-black tabular-nums text-amber-400">
+                    <div className="text-lg lg:text-2xl font-mono font-black tabular-nums text-[#00D4E8]">
                       {isSelectedOwned
                         ? 'In Fleet'
                         : selectedSpec.price === 0
@@ -431,7 +431,7 @@ export function ShopScreen({
                       onClick={() => setPreviewPaintId(null)}
                       className={`px-2 py-0.5 rounded-md text-[9px] font-bold border cursor-pointer shrink-0 ${
                         previewPaintId === null
-                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          ? 'bg-[#168BFF]/25 border-[#00D4E8] text-[#F8FAFC]'
                           : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
                       }`}
                     >
@@ -443,7 +443,7 @@ export function ShopScreen({
                         title={`Preview ${p.name}`}
                         onClick={() => setPreviewPaintId(p.id)}
                         className={`w-5 h-5 rounded-md border shrink-0 cursor-pointer transition-transform ${
-                          previewPaintId === p.id ? 'border-amber-300 scale-110' : 'border-white/25 hover:scale-105'
+                          previewPaintId === p.id ? 'border-[#00D4E8] scale-110' : 'border-white/25 hover:scale-105'
                         }`}
                         style={{ backgroundColor: p.hex }}
                       />
@@ -456,7 +456,7 @@ export function ShopScreen({
                         onClick={() => setPreviewWheelId(w.id)}
                         className={`px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold border flex items-center gap-0.5 cursor-pointer ${
                           activePreviewWheel === w.id
-                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            ? 'bg-[#168BFF]/25 border-[#00D4E8] text-[#F8FAFC]'
                             : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
                         }`}
                       >
@@ -486,7 +486,7 @@ export function ShopScreen({
 
                 <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
                   <div className="text-[11px] text-slate-400 truncate">
-                    Route LED: <span className="text-amber-300 font-mono">{selectedBus.ledEnglish}</span> ·{' '}
+                    Route LED: <span className="text-[#00D4E8] font-mono">{selectedBus.ledEnglish}</span> ·{' '}
                     <span className="font-tamil text-slate-300">{selectedBus.ledTamil}</span>
                   </div>
 
@@ -500,7 +500,7 @@ export function ShopScreen({
                     </button>
                   ) : isSelectedLocked ? (
                     <div className="min-h-[40px] px-4 py-2 rounded-xl sim-card text-slate-300 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-                      <Lock className="w-4 h-4 text-amber-400" />
+                      <Lock className="w-4 h-4 text-[#00D4E8]" />
                       Requires Driver Level {selectedSpec.unlockLevel}
                     </div>
                   ) : (
@@ -541,12 +541,12 @@ export function ShopScreen({
                 <div
                   key={u.id}
                   className={`rounded-2xl border p-3 lg:p-4 flex flex-col justify-between gap-2.5 ${
-                    owned ? 'bg-amber-950/20 border-amber-400/40' : 'aaa-panel'
+                    owned ? 'bg-[#168BFF]/15 border-[#00D4E8]/45' : 'aaa-panel'
                   }`}
                 >
                   <div>
                     <div className="text-[11px] text-slate-400 capitalize">
-                      {u.category} · <span className="text-amber-400 font-semibold">{u.statBoost}</span>
+                      {u.category} · <span className="text-[#00D4E8] font-semibold">{u.statBoost}</span>
                     </div>
                     <h3 className="text-sm lg:text-base font-bold text-white mt-1 leading-snug">{u.name}</h3>
                     <p className="text-xs text-slate-400 mt-1 leading-relaxed line-clamp-2">{u.description}</p>
@@ -591,12 +591,12 @@ export function ShopScreen({
 
       {/* 2-Coach Side-by-Side Comparison Modal */}
       {compareOpen && (
-        <div className="fixed inset-0 z-50 bg-[#070a10]/90 flex items-center justify-center safe-area-screen p-3">
+        <div className="fixed inset-0 z-50 bg-[#101318]/90 flex items-center justify-center safe-area-screen p-3">
           <div className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl aaa-panel shadow-2xl">
-            <div className="px-4 py-2.5 bg-[#191A1F] border-b border-[#C8A45B]/20 flex items-center justify-between gap-2">
+            <div className="px-4 py-2.5 bg-[#1B222C] border-b border-[#168BFF]/25 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <GitCompare className="w-4 h-4 text-[#C8A45B]" />
-                <h3 className="text-sm font-black text-[#F5F3ED]">Side-by-Side Coach Comparison</h3>
+                <GitCompare className="w-4 h-4 text-[#00D4E8]" />
+                <h3 className="text-sm font-black text-[#F8FAFC]">Side-by-Side Coach Comparison</h3>
               </div>
               <button
                 onClick={() => setCompareOpen(false)}
@@ -608,8 +608,8 @@ export function ShopScreen({
 
             <div className="p-3 lg:p-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
-                <div className="p-2.5 rounded-xl sim-card border-amber-400/40">
-                  <div className="text-[10px] font-mono uppercase text-amber-300">Selected Coach</div>
+                <div className="p-2.5 rounded-xl sim-card border-[#00D4E8]/40">
+                  <div className="text-[10px] font-mono uppercase text-[#00D4E8]">Selected Coach</div>
                   <div className="text-xs lg:text-sm font-bold text-white truncate">{selectedBus.name}</div>
                   <div className="mt-1.5 max-w-[170px] mx-auto">
                     <BusCoachArtwork livery={selectedBus} compact />
@@ -622,7 +622,7 @@ export function ShopScreen({
                     <select
                       value={compareBus.id}
                       onChange={(e) => setCompareBusId(e.target.value)}
-                      className="bg-[#0b0e14] border border-white/15 rounded-lg px-2 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                      className="bg-[#101318] border border-white/15 rounded-lg px-2 py-0.5 text-[11px] font-bold text-white cursor-pointer"
                     >
                       {BUS_LIVERIES.filter((b) => b.id !== selectedBus.id).map((b) => (
                         <option key={b.id} value={b.id}>
@@ -664,11 +664,11 @@ export function ShopScreen({
 
       {/* Purchase Confirmation Modal */}
       {pendingPurchase && (
-        <div className="fixed inset-0 z-50 bg-[#070a10]/90 flex items-center justify-center safe-area-screen p-4">
-          <div className="w-full max-w-md rounded-2xl aaa-panel border-amber-400/40 shadow-2xl p-4 space-y-3">
+        <div className="fixed inset-0 z-50 bg-[#101318]/90 flex items-center justify-center safe-area-screen p-4">
+          <div className="w-full max-w-md rounded-2xl aaa-panel border-[#168BFF]/40 shadow-2xl p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-[#00D4E8]">
                   Confirm Dealership Purchase
                 </div>
                 <h3 className="text-base font-black text-white mt-0.5">{pendingPurchase.title}</h3>
@@ -687,7 +687,7 @@ export function ShopScreen({
                 <span>Current Balance</span>
                 <span>₹{progress.money.toLocaleString('en-IN')}</span>
               </div>
-              <div className="flex justify-between text-amber-400 font-bold">
+              <div className="flex justify-between text-[#00D4E8] font-bold">
                 <span>Purchase Cost</span>
                 <span>-₹{pendingPurchase.price.toLocaleString('en-IN')}</span>
               </div>

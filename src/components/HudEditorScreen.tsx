@@ -296,15 +296,15 @@ export function HudEditorScreen({
   );
 
   return (
-    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101114]/96 flex flex-col safe-area-screen text-[#F5F3ED] select-none overflow-hidden">
+    <div className="fixed inset-0 h-[100dvh] z-40 bg-[#101318]/96 flex flex-col safe-area-screen text-[#F8FAFC] select-none overflow-hidden">
       {/* Header Bar */}
-      <header className="px-3 lg:px-5 py-2 bg-[#191A1F] border-b border-[#C8A45B]/25 flex items-center justify-between gap-2 shrink-0">
+      <header className="px-3 lg:px-5 py-2 bg-[#1B222C] border-b border-[#168BFF]/25 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-[#C8A45B]/15 border border-[#C8A45B]/45 flex items-center justify-center shrink-0">
-            <LayoutGrid className="w-4 h-4 text-[#C8A45B]" />
+          <div className="w-8 h-8 rounded-lg bg-[#168BFF]/15 border border-[#00D4E8]/45 flex items-center justify-center shrink-0">
+            <LayoutGrid className="w-4 h-4 text-[#00D4E8]" />
           </div>
           <div className="min-w-0">
-            <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#C8A45B] truncate">
+            <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#00D4E8] truncate">
               Driving HUD Customization Studio
             </div>
             <h1 className="font-heading text-base lg:text-xl leading-none tracking-wide truncate">
@@ -319,10 +319,10 @@ export function HudEditorScreen({
             className={`min-h-[34px] px-2.5 lg:px-3 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
               previewLive
                 ? 'lux-btn-gold'
-                : 'bg-[#222329] hover:bg-[#2a2b33] border-[#C8A45B]/30 text-[#F5F3ED]'
+                : 'bg-[#222B38] hover:bg-[#2c3747] border-[#168BFF]/35 text-[#F8FAFC]'
             }`}
           >
-            {previewLive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5 text-[#C8A45B]" />}
+            {previewLive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5 text-[#00D4E8]" />}
             <span className="hidden sm:inline">{previewLive ? 'Edit Layout' : 'Preview Live HUD'}</span>
           </button>
 
@@ -333,16 +333,16 @@ export function HudEditorScreen({
               setResetNotice('HUD layout reset to factory Classic (progress & vehicles untouched)');
               window.setTimeout(() => setResetNotice(null), 3200);
             }}
-            className="min-h-[34px] px-2.5 rounded-lg bg-[#222329] hover:bg-[#2a2b33] border border-[#C8A45B]/25 text-[11px] font-bold text-[#F5F3ED] flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#222B38] hover:bg-[#2c3747] border border-[#168BFF]/30 text-[11px] font-bold text-[#F8FAFC] flex items-center gap-1.5 cursor-pointer"
             title="Reset HUD Layout Only"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[#C8A45B]" />
+            <RotateCcw className="w-3.5 h-3.5 text-[#00D4E8]" />
             <span className="hidden md:inline">Reset HUD Only</span>
           </button>
 
           <button
             onClick={onCancel}
-            className="min-h-[34px] px-2.5 rounded-lg bg-[#222329] hover:bg-[#2a2b33] border border-white/15 text-[11px] font-bold text-[#A6A6A6] hover:text-[#F5F3ED] flex items-center gap-1 cursor-pointer"
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#222B38] hover:bg-[#2c3747] border border-white/15 text-[11px] font-bold text-[#94A3B8] hover:text-[#F8FAFC] flex items-center gap-1 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Cancel</span>
@@ -359,13 +359,13 @@ export function HudEditorScreen({
       </header>
 
       {resetNotice && (
-        <div className="px-4 py-1.5 bg-[#C8A45B]/15 border-b border-[#C8A45B]/35 text-[11px] font-semibold text-[#F5F3ED] text-center">
+        <div className="px-4 py-1.5 bg-[#168BFF]/15 border-b border-[#00D4E8]/35 text-[11px] font-semibold text-[#F8FAFC] text-center">
           {resetNotice}
         </div>
       )}
 
       {/* Main Split Workspace */}
-      <div className="flex-1 min-h-0 grid grid-cols-12 gap-2.5 p-2.5 lg:p-3 overflow-hidden">
+      <div className="flex-1 min-h-0 grid grid-cols-12 gap-2.5 p-2.5 lg:p-3 overflow-y-auto lg:overflow-hidden">
         {/* Left / Center Stage: Interactive Drag Canvas or Live GameHUD Preview */}
         <div className="col-span-12 lg:col-span-8 flex flex-col gap-2 min-h-0">
           {/* Quick Preset Bar */}
@@ -378,7 +378,7 @@ export function HudEditorScreen({
                   className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
                     draft.preset === p.id
                       ? 'lux-btn-gold'
-                      : 'bg-[#222329] hover:bg-[#2b2c34] border-white/10 text-[#A6A6A6] hover:text-[#F5F3ED]'
+                      : 'bg-[#222B38] hover:bg-[#2c3747] border-white/10 text-[#94A3B8] hover:text-[#F8FAFC]'
                   }`}
                 >
                   {p.name}
@@ -388,7 +388,7 @@ export function HudEditorScreen({
 
             <button
               onClick={handleSwapHandedness}
-              className="min-h-[28px] px-2.5 rounded-lg bg-[#222329] hover:bg-[#2b2c34] border border-[#C8A45B]/30 text-[11px] font-bold text-[#C8A45B] flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[28px] px-2.5 rounded-lg bg-[#222B38] hover:bg-[#2c3747] border border-[#168BFF]/35 text-[11px] font-bold text-[#00D4E8] flex items-center gap-1.5 cursor-pointer"
             >
               <FlipHorizontal2 className="w-3.5 h-3.5" />
               {draft.handedness === 'standard' ? 'Standard Layout' : 'Mirrored / Left-Hand'}
@@ -401,21 +401,21 @@ export function HudEditorScreen({
             onPointerMove={handlePointerMoveStage}
             onPointerUp={handlePointerUpStage}
             onPointerCancel={handlePointerUpStage}
-            className="relative flex-1 min-h-[240px] rounded-2xl border border-[#C8A45B]/30 bg-[#101114] overflow-hidden shadow-2xl"
+            className="relative flex-1 min-h-[260px] rounded-2xl border border-[#168BFF]/30 bg-[#101318] overflow-hidden shadow-2xl"
           >
             {/* Subtle alignment grid */}
             <div
               className="absolute inset-0 pointer-events-none opacity-25"
               style={{
                 backgroundImage:
-                  'linear-gradient(to right, rgba(200,164,91,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(200,164,91,0.16) 1px, transparent 1px)',
+                  'linear-gradient(to right, rgba(22,139,255,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(22,139,255,0.18) 1px, transparent 1px)',
                 backgroundSize: '10% 10%',
               }}
             />
 
             {/* Safe Margin Indicator Frame */}
             <div
-              className="absolute pointer-events-none border border-dashed border-[#C8A45B]/35 rounded-xl"
+              className="absolute pointer-events-none border border-dashed border-[#00D4E8]/35 rounded-xl"
               style={{
                 inset: `${draft.safeMarginPct}%`,
               }}
@@ -434,6 +434,7 @@ export function HudEditorScreen({
                   hudLayout={settings.hudLayout ?? 'standard'}
                   hudEditorConfig={draft}
                   cockpitHudMode={settings.cockpitHudMode ?? 'full_cockpit'}
+                  showDashboardHud={settings.showDashboardHud ?? true}
                   vibrationEnabled={false}
                   showPerformanceHud={false}
                   isMuted={true}
@@ -511,21 +512,21 @@ export function HudEditorScreen({
                     }}
                     className={`absolute rounded-xl border px-1.5 py-1 flex flex-col items-center justify-center text-center cursor-grab active:cursor-grabbing transition-colors ${
                       isSelected
-                        ? 'bg-[#C8A45B]/22 border-[#C8A45B] ring-2 ring-[#C8A45B]/60 z-20'
+                        ? 'bg-[#168BFF]/22 border-[#00D4E8] ring-2 ring-[#168BFF]/60 z-20'
                         : el.visible
-                          ? 'bg-[#191A1F]/90 border-white/25 hover:border-[#C8A45B]/60 z-10'
-                          : 'bg-[#101114]/70 border-dashed border-[#D9534F]/60 z-10'
+                          ? 'bg-[#1B222C]/90 border-white/25 hover:border-[#00D4E8]/60 z-10'
+                          : 'bg-[#101318]/75 border-dashed border-red-400/60 z-10'
                     }`}
                   >
-                    <div className="flex items-center gap-1 text-[10px] font-black tracking-wider text-[#F5F3ED]">
-                      <Move className="w-2.5 h-2.5 text-[#C8A45B]" />
+                    <div className="flex items-center gap-1 text-[10px] font-black tracking-wider text-[#F8FAFC]">
+                      <Move className="w-2.5 h-2.5 text-[#00D4E8]" />
                       <span>{meta.shortCode}</span>
                     </div>
-                    <div className="text-[9px] font-mono text-[#A6A6A6] tabular-nums">
+                    <div className="text-[9px] font-mono text-[#94A3B8] tabular-nums">
                       {Math.round(el.x)}%, {Math.round(el.y)}%
                     </div>
                     {!el.visible && (
-                      <span className="text-[8px] font-mono uppercase text-[#D9534F] font-bold">
+                      <span className="text-[8px] font-mono uppercase text-red-400 font-bold">
                         Hidden
                       </span>
                     )}
@@ -537,8 +538,8 @@ export function HudEditorScreen({
         </div>
 
         {/* Right Inspector Sidebar */}
-        <aside className="col-span-12 lg:col-span-4 rounded-2xl lux-panel p-3 flex flex-col gap-2.5 min-h-0 overflow-hidden">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#101114] border border-white/10 shrink-0">
+        <aside className="col-span-12 lg:col-span-4 rounded-2xl lux-panel p-3 flex flex-col gap-2.5 min-h-[280px] lg:min-h-0 overflow-hidden">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#101318] border border-white/10 shrink-0">
             {[
               { id: 'element', label: 'Selected', icon: Move },
               { id: 'global', label: 'Global', icon: Sliders },
@@ -552,7 +553,7 @@ export function HudEditorScreen({
                   className={`min-h-[32px] px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                     inspectorTab === t.id
                       ? 'lux-btn-gold'
-                      : 'text-[#A6A6A6] hover:text-[#F5F3ED]'
+                      : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -568,10 +569,10 @@ export function HudEditorScreen({
                 <div className="p-2.5 rounded-xl lux-card space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#C8A45B]">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#00D4E8]">
                         {selectedMeta.category} control
                       </div>
-                      <div className="text-sm font-black text-[#F5F3ED] truncate">
+                      <div className="text-sm font-black text-[#F8FAFC] truncate">
                         {selectedMeta.label}
                       </div>
                     </div>
@@ -579,8 +580,8 @@ export function HudEditorScreen({
                       onClick={() => updateElement(selectedId, { visible: !selectedEl.visible })}
                       className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
                         selectedEl.visible
-                          ? 'bg-[#C8A45B]/20 border-[#C8A45B]/50 text-[#F5F3ED]'
-                          : 'bg-[#222329] border-[#D9534F]/50 text-[#D9534F]'
+                          ? 'bg-[#168BFF]/20 border-[#00D4E8]/50 text-[#F8FAFC]'
+                          : 'bg-[#222B38] border-red-400/50 text-red-400'
                       }`}
                     >
                       {selectedEl.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -590,37 +591,37 @@ export function HudEditorScreen({
 
                   {/* Fine Nudge D-Pad */}
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <div className="text-[11px] text-[#A6A6A6]">
+                    <div className="text-[11px] text-[#94A3B8]">
                       Position:{' '}
-                      <span className="font-mono text-[#F5F3ED] tabular-nums">
+                      <span className="font-mono text-[#F8FAFC] tabular-nums">
                         {selectedEl.x.toFixed(0)}%, {selectedEl.y.toFixed(0)}%
                       </span>
                     </div>
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => updateElement(selectedId, { x: selectedEl.x - 2 })}
-                        className="p-1.5 rounded-lg bg-[#101114] border border-white/10 hover:border-[#C8A45B]/50 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#101318] border border-white/10 hover:border-[#00D4E8]/50 cursor-pointer"
                         aria-label="Nudge left"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => updateElement(selectedId, { y: selectedEl.y - 2 })}
-                        className="p-1.5 rounded-lg bg-[#101114] border border-white/10 hover:border-[#C8A45B]/50 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#101318] border border-white/10 hover:border-[#00D4E8]/50 cursor-pointer"
                         aria-label="Nudge up"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => updateElement(selectedId, { y: selectedEl.y + 2 })}
-                        className="p-1.5 rounded-lg bg-[#101114] border border-white/10 hover:border-[#C8A45B]/50 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#101318] border border-white/10 hover:border-[#00D4E8]/50 cursor-pointer"
                         aria-label="Nudge down"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => updateElement(selectedId, { x: selectedEl.x + 2 })}
-                        className="p-1.5 rounded-lg bg-[#101114] border border-white/10 hover:border-[#C8A45B]/50 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#101318] border border-white/10 hover:border-[#00D4E8]/50 cursor-pointer"
                         aria-label="Nudge right"
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -632,8 +633,8 @@ export function HudEditorScreen({
                   <div className="space-y-2 pt-1">
                     <div>
                       <div className="flex justify-between text-[11px] font-bold mb-0.5">
-                        <span className="text-[#A6A6A6]">Element Scale</span>
-                        <span className="font-mono text-[#C8A45B] tabular-nums">
+                        <span className="text-[#94A3B8]">Element Scale</span>
+                        <span className="font-mono text-[#00D4E8] tabular-nums">
                           {Math.round(selectedEl.scale * 100)}%
                         </span>
                       </div>
@@ -644,14 +645,14 @@ export function HudEditorScreen({
                         step={5}
                         value={Math.round(selectedEl.scale * 100)}
                         onChange={(e) => updateElement(selectedId, { scale: Number(e.target.value) / 100 })}
-                        className="w-full accent-[#C8A45B] cursor-pointer"
+                        className="w-full accent-[#168BFF] cursor-pointer"
                       />
                     </div>
 
                     <div>
                       <div className="flex justify-between text-[11px] font-bold mb-0.5">
-                        <span className="text-[#A6A6A6]">Element Opacity</span>
-                        <span className="font-mono text-[#C8A45B] tabular-nums">
+                        <span className="text-[#94A3B8]">Element Opacity</span>
+                        <span className="font-mono text-[#00D4E8] tabular-nums">
                           {Math.round(selectedEl.opacity * 100)}%
                         </span>
                       </div>
@@ -662,7 +663,7 @@ export function HudEditorScreen({
                         step={5}
                         value={Math.round(selectedEl.opacity * 100)}
                         onChange={(e) => updateElement(selectedId, { opacity: Number(e.target.value) / 100 })}
-                        className="w-full accent-[#C8A45B] cursor-pointer"
+                        className="w-full accent-[#168BFF] cursor-pointer"
                       />
                     </div>
                   </div>
@@ -671,7 +672,7 @@ export function HudEditorScreen({
                 {/* Quick Switch Element Chip Grid */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#A6A6A6]">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#94A3B8]">
                       Select HUD Widget
                     </span>
                     <div className="flex gap-1">
@@ -681,8 +682,8 @@ export function HudEditorScreen({
                           onClick={() => setFilterCat(cat)}
                           className={`px-2 py-0.5 rounded text-[10px] font-bold capitalize cursor-pointer ${
                             filterCat === cat
-                              ? 'bg-[#C8A45B]/25 text-[#F5F3ED] border border-[#C8A45B]/50'
-                              : 'text-[#A6A6A6] hover:text-[#F5F3ED]'
+                              ? 'bg-[#168BFF]/25 text-[#F8FAFC] border border-[#00D4E8]/50'
+                              : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                           }`}
                         >
                           {cat}
@@ -700,12 +701,12 @@ export function HudEditorScreen({
                           onClick={() => setSelectedId(m.id)}
                           className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-bold flex items-center justify-between gap-1 cursor-pointer ${
                             selectedId === m.id
-                              ? 'bg-[#C8A45B]/20 border-[#C8A45B] text-[#F5F3ED]'
-                              : 'bg-[#191A1F] border-white/10 text-[#A6A6A6] hover:text-[#F5F3ED]'
+                              ? 'bg-[#168BFF]/20 border-[#00D4E8] text-[#F8FAFC]'
+                              : 'bg-[#1B222C] border-white/10 text-[#94A3B8] hover:text-[#F8FAFC]'
                           }`}
                         >
                           <span className="truncate">{m.shortCode}</span>
-                          {!el.visible && <EyeOff className="w-3 h-3 text-[#D9534F] shrink-0" />}
+                          {!el.visible && <EyeOff className="w-3 h-3 text-red-400 shrink-0" />}
                         </button>
                       );
                     })}
@@ -794,8 +795,8 @@ export function HudEditorScreen({
                 ).map((s) => (
                   <div key={s.label}>
                     <div className="flex justify-between text-[11px] font-bold mb-0.5">
-                      <span className="text-[#A6A6A6]">{s.label}</span>
-                      <span className="font-mono text-[#C8A45B] tabular-nums">{s.val}</span>
+                      <span className="text-[#94A3B8]">{s.label}</span>
+                      <span className="font-mono text-[#00D4E8] tabular-nums">{s.val}</span>
                     </div>
                     <input
                       type="range"
@@ -804,7 +805,7 @@ export function HudEditorScreen({
                       step={s.step}
                       value={s.raw}
                       onChange={(e) => s.onChange(Number(e.target.value))}
-                      className="w-full accent-[#C8A45B] cursor-pointer"
+                      className="w-full accent-[#168BFF] cursor-pointer"
                     />
                   </div>
                 ))}
@@ -822,11 +823,11 @@ export function HudEditorScreen({
                         setSelectedId(m.id);
                         setInspectorTab('element');
                       }}
-                      className="p-2 rounded-xl lux-card flex items-center justify-between gap-2 cursor-pointer hover:border-[#C8A45B]/50"
+                      className="p-2 rounded-xl lux-card flex items-center justify-between gap-2 cursor-pointer hover:border-[#00D4E8]/50"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#F5F3ED] truncate">{m.label}</div>
-                        <div className="text-[10px] font-mono text-[#A6A6A6] tabular-nums">
+                        <div className="text-xs font-bold text-[#F8FAFC] truncate">{m.label}</div>
+                        <div className="text-[10px] font-mono text-[#94A3B8] tabular-nums">
                           {Math.round(el.scale * 100)}% · {Math.round(el.opacity * 100)}% α
                         </div>
                       </div>
@@ -837,8 +838,8 @@ export function HudEditorScreen({
                         }}
                         className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
                           el.visible
-                            ? 'bg-[#C8A45B]/20 border-[#C8A45B]/50 text-[#F5F3ED]'
-                            : 'bg-[#101114] border-[#D9534F]/50 text-[#D9534F]'
+                            ? 'bg-[#168BFF]/20 border-[#00D4E8]/50 text-[#F8FAFC]'
+                            : 'bg-[#101318] border-red-400/50 text-red-400'
                         }`}
                       >
                         {el.visible ? 'ON' : 'OFF'}

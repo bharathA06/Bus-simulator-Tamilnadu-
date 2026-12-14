@@ -92,12 +92,12 @@ test('Cockpit binnacle clearance, camera near plane, and FOV/wheel settings pers
     })
   );
   const clamped = loadPlayerProgress();
-  assert.equal(clamped.settings.steeringWheelSize, 1.25);
+  assert.equal(clamped.settings.steeringWheelSize, 1.35);
   assert.equal(clamped.settings.steeringWheelOffsetX, -24);
   assert.equal(clamped.settings.steeringWheelOffsetY, 64);
   assert.equal(clamped.settings.cockpitCamHeight, 0.16);
   assert.equal(clamped.settings.cockpitCamDistance, -0.14);
-  assert.equal(clamped.settings.cockpitFov, 84);
+  assert.equal(clamped.settings.cockpitFov, 90);
   storage.clear();
 
   assert.equal(CAMERA_MODES.length, 8, 'All 8 camera views must remain intact');
@@ -186,6 +186,6 @@ test('GameHUD implements large responsive touchscreen wheel with progressive ret
   assert.ok(hudSrc.includes('startWheelReturnToCenter'), 'Touchscreen wheel must smoothly return to center on release');
   assert.ok(hudSrc.includes('updateArrowSteer'), 'Arrow steering must track multi-touch left/right hold state cleanly');
   assert.ok(hudSrc.includes('steeringWheelSize'), 'GameHUD must accept adjustable steeringWheelSize prop');
-  assert.ok(hudSrc.includes('Math.round(236 * safeWheelSize)'), 'Touchscreen wheel visual size must default to 236px');
-  assert.ok(hudSrc.includes('Math.round(296 * safeWheelSize)'), 'Touchscreen wheel touch target must default to 296px');
+  assert.ok(hudSrc.includes('visualWheelPx') && hudSrc.includes('vp.maxWheelPx'), 'Touchscreen wheel scales smoothly with viewport bounds');
+  assert.ok(hudSrc.includes('hitTargetPx') && hudSrc.includes('vp.maxWheelHitPx'), 'Touchscreen wheel touch target scales responsively without clipping');
 });

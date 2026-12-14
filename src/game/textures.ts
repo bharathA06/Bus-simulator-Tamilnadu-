@@ -91,52 +91,108 @@ export function createAsphaltTextures(anisotropy: number = 4): {
     ctx.fillRect(size - 28, y, 4, 28);
   }
 
-  // 2. Bump & Roughness Map (with smooth wheel tracks + organic rain-puddle specular pools)
-  const dataCanvas = document.createElement('canvas');
-  dataCanvas.width = size;
-  dataCanvas.height = size;
-  const dctx = dataCanvas.getContext('2d')!;
-  dctx.fillStyle = '#c8c8c8';
-  dctx.fillRect(0, 0, size, size);
+  // 2. Bump Map (crisp aggregate mineral grit + tar seam micro-relief)
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+  bctx.fillStyle = '#909090';
+  bctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 14000; i++) {
+  for (let i = 0; i < 16000; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const g = 140 + Math.floor(Math.random() * 110);
-    dctx.fillStyle = `rgb(${g},${g},${g})`;
-    dctx.fillRect(x, y, 2, 2);
+    const g = 105 + Math.floor(Math.random() * 140);
+    bctx.fillStyle = `rgb(${g},${g},${g})`;
+    bctx.fillRect(x, y, 2, 2);
+  }
+  bctx.strokeStyle = 'rgba(40, 40, 40, 0.55)';
+  bctx.lineWidth = 1.4;
+  for (let c = 0; c < 6; c++) {
+    bctx.beginPath();
+    let cx = Math.random() * size;
+    let cy = Math.random() * size;
+    bctx.moveTo(cx, cy);
+    for (let s = 0; s < 4; s++) {
+      cx += (Math.random() - 0.5) * 42;
+      cy += (Math.random() - 0.5) * 42;
+      bctx.lineTo(cx, cy);
+    }
+    bctx.stroke();
   }
 
-  // Tire tracks are smoother (darker in roughness map)
-  const trackGrad = dctx.createLinearGradient(0, 0, size, 0);
-  trackGrad.addColorStop(0.2, 'rgba(85,85,85,0.34)');
-  trackGrad.addColorStop(0.5, 'rgba(200,200,200,0)');
-  trackGrad.addColorStop(0.8, 'rgba(85,85,85,0.34)');
-  dctx.fillStyle = trackGrad;
-  dctx.fillRect(0, 0, size, size);
+  // 3. Roughness Map (polished tire wheel tracks + roadside drainage sheen + organic rain-puddle specular pools)
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rctx = roughCanvas.getContext('2d')!;
+  rctx.fillStyle = '#d4d4d4';
+  rctx.fillRect(0, 0, size, size);
 
-  // Realistic low-roughness puddle depressions that catch specular sunlight/headlights in rain
+  for (let i = 0; i < 12000; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const g = 158 + Math.floor(Math.random() * 88);
+    rctx.fillStyle = `rgb(${g},${g},${g})`;
+    rctx.fillRect(x, y, 2, 2);
+  }
+
+  // Worn highway tire tracks hold more specular sheen (darker roughness)
+  const drawRoughTrack = (cx: number, alpha: number) => {
+    const grad = rctx.createLinearGradient(cx - 46, 0, cx + 46, 0);
+    grad.addColorStop(0, 'rgba(64,64,64,0)');
+    grad.addColorStop(0.5, `rgba(52,52,52,${alpha})`);
+    grad.addColorStop(1, 'rgba(64,64,64,0)');
+    rctx.fillStyle = grad;
+    rctx.fillRect(cx - 46, 0, 92, size);
+  };
+  drawRoughTrack(110, 0.52);
+  drawRoughTrack(180, 0.45);
+  drawRoughTrack(332, 0.45);
+  drawRoughTrack(402, 0.52);
+
+  // Roadside shoulder rainwater drainage channels
+  const leftDrain = rctx.createLinearGradient(0, 0, 54, 0);
+  leftDrain.addColorStop(0, 'rgba(26,26,26,0.68)');
+  leftDrain.addColorStop(1, 'rgba(26,26,26,0)');
+  rctx.fillStyle = leftDrain;
+  rctx.fillRect(0, 0, 54, size);
+
+  const rightDrain = rctx.createLinearGradient(size - 54, 0, size, 0);
+  rightDrain.addColorStop(0, 'rgba(26,26,26,0)');
+  rightDrain.addColorStop(1, 'rgba(26,26,26,0.68)');
+  rctx.fillStyle = rightDrain;
+  rctx.fillRect(size - 54, 0, 54, size);
+
+  // Multi-scale irregular puddle depressions that pop under headlights, streetlights & sun
   const puddleCenters = [
-    { x: 118, y: 120, r: 44 },
-    { x: 378, y: 210, r: 48 },
-    { x: 158, y: 390, r: 40 },
-    { x: 344, y: 420, r: 36 },
+    { x: 112, y: 112, rx: 52, ry: 34, rot: 0.2 },
+    { x: 378, y: 196, rx: 58, ry: 38, rot: -0.25 },
+    { x: 158, y: 382, rx: 48, ry: 30, rot: 0.14 },
+    { x: 346, y: 422, rx: 44, ry: 32, rot: -0.18 },
+    { x: 256, y: 268, rx: 36, ry: 22, rot: 0.08 },
   ];
   for (const p of puddleCenters) {
-    const pg = dctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.r);
-    pg.addColorStop(0, 'rgba(28, 28, 28, 0.72)');
-    pg.addColorStop(0.55, 'rgba(48, 48, 48, 0.42)');
+    rctx.save();
+    rctx.translate(p.x, p.y);
+    rctx.rotate(p.rot);
+    rctx.scale(1, p.ry / p.rx);
+    const pg = rctx.createRadialGradient(0, 0, 4, 0, 0, p.rx);
+    pg.addColorStop(0, 'rgba(12, 12, 12, 0.92)');
+    pg.addColorStop(0.5, 'rgba(24, 24, 24, 0.68)');
+    pg.addColorStop(0.82, 'rgba(58, 58, 58, 0.28)');
     pg.addColorStop(1, 'rgba(180, 180, 180, 0)');
-    dctx.fillStyle = pg;
-    dctx.beginPath();
-    dctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    dctx.fill();
+    rctx.fillStyle = pg;
+    rctx.beginPath();
+    rctx.arc(0, 0, p.rx, 0, Math.PI * 2);
+    rctx.fill();
+    rctx.restore();
   }
 
   return {
     map: configureRepeatTexture(colorCanvas, 1, 1, true, anisotropy),
-    bumpMap: configureRepeatTexture(dataCanvas, 1, 1, false, anisotropy),
-    roughnessMap: configureRepeatTexture(dataCanvas, 1, 1, false, anisotropy),
+    bumpMap: configureRepeatTexture(bumpCanvas, 1, 1, false, anisotropy),
+    roughnessMap: configureRepeatTexture(roughCanvas, 1, 1, false, anisotropy),
   };
 }
 
@@ -1857,7 +1913,7 @@ export function createSeatFabricTexture(anisotropy: number = 4): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
-  const size = 128;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -1868,19 +1924,35 @@ export function createSeatFabricTexture(anisotropy: number = 4): {
   bumpCanvas.height = size;
   const bctx = bumpCanvas.getContext('2d')!;
 
-  // Neutral white/silver base so Three.js material.color multiplies cleanly for any upholstery
+  // Neutral silver-ivory base so Three.js material.color multiplies cleanly for any upholstery
   ctx.fillStyle = '#e5e7eb';
   ctx.fillRect(0, 0, size, size);
   bctx.fillStyle = '#808080';
   bctx.fillRect(0, 0, size, size);
 
-  // Ribbed quilted diamond stitch pattern + commercial jacquard grain
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
-  ctx.lineWidth = 1.6;
-  bctx.strokeStyle = '#505050';
-  bctx.lineWidth = 2.0;
+  // Subtle moquette weave warp & weft threads
+  let seed = 7319;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let y = 0; y < size; y += 4) {
+    for (let x = 0; x < size; x += 4) {
+      const shade = nextRand();
+      ctx.fillStyle = shade > 0.65 ? 'rgba(255,255,255,0.22)' : shade < 0.35 ? 'rgba(15,23,42,0.14)' : 'rgba(148,163,184,0.10)';
+      ctx.fillRect(x, y, 3, 2);
+      bctx.fillStyle = shade > 0.5 ? '#969696' : '#6e6e6e';
+      bctx.fillRect(x, y, 2, 2);
+    }
+  }
 
-  for (let i = -size; i < size * 2; i += 24) {
+  // Ribbed quilted diamond stitch pattern + commercial jacquard grain
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.lineWidth = 2.0;
+  bctx.strokeStyle = '#484848';
+  bctx.lineWidth = 2.4;
+
+  for (let i = -size; i < size * 2; i += 48) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i + size, size);
@@ -1900,10 +1972,19 @@ export function createSeatFabricTexture(anisotropy: number = 4): {
     bctx.stroke();
   }
 
-  // Subtle vertical pleated stitching ribs
-  for (let x = 0; x < size; x += 32) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+  // Subtle vertical pleated stitching ribs + center bolster highlight
+  for (let x = 0; x < size; x += 64) {
+    const grad = ctx.createLinearGradient(x, 0, x + 64, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.12)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.10)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.12)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, 64, size);
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
     ctx.fillRect(x, 0, 2, size);
+    bctx.fillStyle = '#3a3a3a';
+    bctx.fillRect(x, 0, 3, size);
   }
 
   const map = configureRepeatTexture(canvas, 2, 2, true, anisotropy);
@@ -1988,4 +2069,427 @@ export function createEmergencyExitSignTexture(anisotropy: number = 4): THREE.Ca
   tex.needsUpdate = true;
   return tex;
 }
+
+export function createTempleGopuramTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Warm sandstone / ochre lime base
+  ctx.fillStyle = '#e7cba9';
+  ctx.fillRect(0, 0, size, size);
+
+  const tierColors = ['#ea580c', '#facc15', '#0284c7', '#dc2626', '#10b981', '#d97706'];
+  const rows = 6;
+  const rowH = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    ctx.fillStyle = r % 2 === 0 ? '#f5d0a9' : '#d6b08c';
+    ctx.fillRect(0, y, size, rowH);
+
+    // Horizontal sculpted cornice moulding band
+    ctx.fillStyle = tierColors[r % tierColors.length];
+    ctx.fillRect(0, y, size, 8);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(0, y + 8, size, 3);
+
+    // Sculpted Dravidian kudu / niche arches across tier
+    for (let x = 12; x < size - 16; x += 32) {
+      ctx.fillStyle = tierColors[(r + Math.floor(x / 32)) % tierColors.length];
+      ctx.fillRect(x, y + 14, 18, rowH - 18);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(x + 4, y + 18, 10, rowH - 24);
+      ctx.fillStyle = '#7c2d12';
+      ctx.fillRect(x + 6, y + 22, 6, rowH - 28);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createTempleWallTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Traditional Tamil Nadu temple vertical kaavi (terracotta red) & vibhuti (chalk white) stripes
+  const stripeW = 32;
+  for (let x = 0; x < size; x += stripeW) {
+    ctx.fillStyle = (x / stripeW) % 2 === 0 ? '#f8fafc' : '#b91c1c';
+    ctx.fillRect(x, 0, stripeW, size - 48);
+  }
+  // Carved granite base plinth
+  ctx.fillStyle = '#57534e';
+  ctx.fillRect(0, size - 48, size, 48);
+  ctx.strokeStyle = '#292524';
+  ctx.lineWidth = 3;
+  for (let x = 0; x < size; x += 64) {
+    ctx.strokeRect(x, size - 48, 64, 48);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createWelcomeArchTexture(titleTa: string, titleEn: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 1024, 0);
+  grad.addColorStop(0, '#0c4a6e');
+  grad.addColorStop(0.5, '#1e3a8a');
+  grad.addColorStop(1, '#0c4a6e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 192);
+
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(6, 6, 1012, 180);
+
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 42px "Noto Sans Tamil", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`நல்வரவு · ${titleTa}`, 512, 76);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(`WELCOME TO ${titleEn.toUpperCase()}`, 512, 140);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createDashLeatherStitchTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+
+  ctx.fillStyle = '#191d24';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  let seed = 8841;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 4800; i++) {
+    const x = Math.floor(rand() * size);
+    const y = Math.floor(rand() * size);
+    ctx.fillStyle = rand() > 0.5 ? '#222731' : '#12151a';
+    ctx.fillRect(x, y, 2, 2);
+    bctx.fillStyle = rand() > 0.5 ? '#9c9c9c' : '#656565';
+    bctx.fillRect(x, y, 2, 2);
+  }
+
+  // Twin automotive saddle-stitch seams
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([6, 4]);
+  bctx.strokeStyle = '#c4c4c4';
+  bctx.lineWidth = 2;
+  bctx.setLineDash([6, 4]);
+  for (const sy of [22, 234]) {
+    ctx.beginPath();
+    ctx.moveTo(0, sy);
+    ctx.lineTo(size, sy);
+    ctx.stroke();
+    bctx.beginPath();
+    bctx.moveTo(0, sy);
+    bctx.lineTo(size, sy);
+    bctx.stroke();
+  }
+  ctx.setLineDash([]);
+  bctx.setLineDash([]);
+
+  const map = configureRepeatTexture(canvas, 3, 1, true, anisotropy);
+  const bumpMap = configureRepeatTexture(bumpCanvas, 3, 1, false, anisotropy);
+  return { map, bumpMap };
+}
+
+export function createWoodTrimTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, size, size * 0.4);
+  grad.addColorStop(0, '#5c260e');
+  grad.addColorStop(0.5, '#783515');
+  grad.addColorStop(1, '#4a1c08');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 3191;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 42; i++) {
+    const y = (i / 42) * size;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(28, 10, 3, 0.48)' : 'rgba(180, 95, 42, 0.24)';
+    ctx.lineWidth = 1.5 + rand() * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(
+      size * 0.33,
+      y + (rand() - 0.5) * 18,
+      size * 0.66,
+      y + (rand() - 0.5) * 18,
+      size,
+      y + (rand() - 0.5) * 8
+    );
+    ctx.stroke();
+  }
+
+  return configureRepeatTexture(canvas, 2, 1, true, anisotropy);
+}
+
+export function createCurtainFabricTexture(anisotropy: number = 4): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f8f0d8';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  // Soft vertical accordion curtain pleats
+  for (let x = 0; x < size; x += 32) {
+    const grad = ctx.createLinearGradient(x, 0, x + 32, 0);
+    grad.addColorStop(0, '#c8b68c');
+    grad.addColorStop(0.45, '#fef9e7');
+    grad.addColorStop(0.55, '#fffdf5');
+    grad.addColorStop(1, '#c2af84');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, 32, size);
+
+    const bgrad = bctx.createLinearGradient(x, 0, x + 32, 0);
+    bgrad.addColorStop(0, '#444444');
+    bgrad.addColorStop(0.5, '#c8c8c8');
+    bgrad.addColorStop(1, '#444444');
+    bctx.fillStyle = bgrad;
+    bctx.fillRect(x, 0, 32, size);
+  }
+
+  // Subtle woven golden border trim along top and bottom hems
+  ctx.fillStyle = '#b45309';
+  ctx.fillRect(0, 0, size, 12);
+  ctx.fillRect(0, size - 14, size, 14);
+
+  const map = configureRepeatTexture(canvas, 2, 1, true, anisotropy);
+  const bumpMap = configureRepeatTexture(bumpCanvas, 2, 1, false, anisotropy);
+  return { map, bumpMap };
+}
+
+export function createHGateCapTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f131a';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(64, 64, 56, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // H-gate tracks (R, 1-2, 3-4, 5-6)
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(26, 64);
+  ctx.lineTo(102, 64);
+  for (const gx of [26, 52, 76, 102]) {
+    ctx.moveTo(gx, gx === 26 ? 34 : 34);
+    ctx.lineTo(gx, gx === 26 ? 64 : 94);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = '#f87171';
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('R', 26, 22);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText('1', 52, 22);
+  ctx.fillText('3', 76, 22);
+  ctx.fillText('5', 102, 22);
+  ctx.fillText('2', 52, 106);
+  ctx.fillText('4', 76, 106);
+  ctx.fillText('6', 102, 106);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createRadioHeadUnitTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0b0e14';
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 152);
+
+  // Backlit OLED radio/PA screen
+  ctx.fillStyle = '#041424';
+  ctx.fillRect(108, 22, 286, 86);
+  ctx.strokeStyle = '#0ea5e9';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(108, 22, 286, 86);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('104.8 FM', 124, 56);
+  ctx.fillStyle = '#bae6fd';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillText('KOVAI AIR · PA MIC RDY', 124, 88);
+
+  // Preset buttons row
+  ctx.fillStyle = '#1e293b';
+  for (let i = 0; i < 6; i++) {
+    ctx.fillRect(114 + i * 46, 118, 38, 24);
+    ctx.strokeStyle = '#475569';
+    ctx.strokeRect(114 + i * 46, 118, 38, 24);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(i + 1), 133 + i * 46, 134);
+    ctx.fillStyle = '#1e293b';
+  }
+
+  // Rotary knob ticks left & right
+  for (const kx of [54, 456]) {
+    ctx.beginPath();
+    ctx.arc(kx, 80, 28, 0, Math.PI * 2);
+    ctx.fillStyle = '#18181b';
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createFastagStickerTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.fillStyle = '#ea580c';
+  ctx.fillRect(0, 0, 256, 26);
+  ctx.fillStyle = '#1e3a8a';
+  ctx.fillRect(0, 74, 256, 22);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('NHAI FASTag', 128, 19);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText('CLASS 4 · TN BUS', 128, 56);
+
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText('RFID ELECTRONIC TOLL', 128, 89);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createDigitalClockFaceTexture(anisotropy: number = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#090b0f';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 250, 90);
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 34px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('08:45 AM', 128, 46);
+  ctx.fillStyle = '#fcd34d';
+  ctx.font = 'bold 16px monospace';
+  ctx.fillText('27°C · TRIP OK', 128, 76);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+
 

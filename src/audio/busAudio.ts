@@ -159,6 +159,16 @@ class BusAudioEngine {
   private lastWiperSwishTime: number = 0;
   private lastStallTime: number = 0;
 
+  // Tunnel & under-bridge acoustic enclosure reverb/slapback + resonance
+  private enclosureSendGain: GainNode | null = null;
+  private enclosureWetGain: GainNode | null = null;
+  private enclosureDelay: DelayNode | null = null;
+  private enclosureFeedback: GainNode | null = null;
+  private enclosureFilter: BiquadFilterNode | null = null;
+  private enclosureNoiseSource: AudioBufferSourceNode | null = null;
+  private enclosureNoiseFilter: BiquadFilterNode | null = null;
+  private enclosureNoiseGain: GainNode | null = null;
+
   private initCtx() {
     if (typeof window === 'undefined' || this.isMuted) return;
     if (!this.ctx) {
@@ -246,6 +256,12 @@ class BusAudioEngine {
     }
     if (this.surfaceGain && this.ctx && silenced) {
       this.surfaceGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
+    if (this.enclosureWetGain && this.ctx && silenced) {
+      this.enclosureWetGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
+    if (this.enclosureNoiseGain && this.ctx && silenced) {
+      this.enclosureNoiseGain.gain.setValueAtTime(0, this.ctx.currentTime);
     }
     if (this.retarderGain && this.ctx && silenced) {
       this.retarderGain.gain.setValueAtTime(0, this.ctx.currentTime);
@@ -1578,6 +1594,120 @@ class BusAudioEngine {
 
       this.surfaceGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.14);
       this.surfaceFilter.frequency.setTargetAtTime(cutoff, this.ctx.currentTime, 0.16);
+    }
+  }
+
+  public updateStructureAcoustics(
+    underBridgeFactor: number,
+    tunnelFactor: number,
+    speedKmh: number
+  ) {
+    const enclosureMix = Math.max(0, Math.min(1, Math.max(underBridgeFactor * 0.58, tunnelFactor)));
+    if (this.effectiveMuted || this.soundQuality === 'standard') {
+      if (this.enclosureWetGain && this.ctx) {
+        this.enclosureWetGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      if (this.enclosureSendGain && this.ctx) {
+        this.enclosureSendGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      if (this.enclosureNoiseGain && this.ctx) {
+        this.enclosureNoiseGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      return;
+    }
+    if (!this.ctx || !this.sfxGain || !this.masterGain) return;
+
+    if (!this.enclosureDelay && enclosureMix > 0.04) {
+      try {
+        const send = this.ctx.createGain();
+        send.gain.setValueAtTime(0, this.ctx.currentTime);
+
+        const delay = this.ctx.createDelay(0.5);
+        delay.delayTime.setValueAtTime(0.075, this.ctx.currentTime);
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(980, this.ctx.currentTime);
+        filter.Q.setValueAtTime(0.75, this.ctx.currentTime);
+
+        const feedback = this.ctx.createGain();
+        feedback.gain.setValueAtTime(0.28, this.ctx.currentTime);
+
+        const wet = this.ctx.createGain();
+        wet.gain.setValueAtTime(0, this.ctx.currentTime);
+
+        this.sfxGain.connect(send);
+        send.connect(delay);
+        delay.connect(filter);
+        filter.connect(feedback);
+        feedback.connect(delay);
+        filter.connect(wet);
+        wet.connect(this.masterGain);
+
+        this.enclosureSendGain = send;
+        this.enclosureDelay = delay;
+        this.enclosureFilter = filter;
+        this.enclosureFeedback = feedback;
+        this.enclosureWetGain = wet;
+
+        const bufferSize = this.ctx.sampleRate * 2;
+        const buf = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const ch = buf.getChannelData(0);
+        let b = 0;
+        for (let i = 0; i < bufferSize; i++) {
+          b = 0.94 * b + (Math.random() * 2 - 1) * 0.14;
+          ch[i] = b;
+        }
+        const nSrc = this.ctx.createBufferSource();
+        nSrc.buffer = buf;
+        nSrc.loop = true;
+        const nFilter = this.ctx.createBiquadFilter();
+        nFilter.type = 'bandpass';
+        nFilter.frequency.setValueAtTime(145, this.ctx.currentTime);
+        nFilter.Q.setValueAtTime(1.4, this.ctx.currentTime);
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0, this.ctx.currentTime);
+        nSrc.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(this.masterGain);
+        nSrc.start();
+
+        this.enclosureNoiseSource = nSrc;
+        this.enclosureNoiseFilter = nFilter;
+        this.enclosureNoiseGain = nGain;
+      } catch {
+        return;
+      }
+    }
+
+    if (
+      !this.enclosureSendGain ||
+      !this.enclosureWetGain ||
+      !this.enclosureDelay ||
+      !this.enclosureFeedback ||
+      !this.enclosureFilter
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const isTunnel = tunnelFactor > underBridgeFactor * 0.6;
+    const speedNorm = Math.min(1, Math.abs(speedKmh) / 72);
+
+    this.enclosureDelay.delayTime.setTargetAtTime(isTunnel ? 0.105 : 0.062, now, 0.15);
+    this.enclosureFeedback.gain.setTargetAtTime(isTunnel ? 0.39 : 0.24, now, 0.15);
+    this.enclosureFilter.frequency.setTargetAtTime(isTunnel ? 860 : 1220, now, 0.15);
+    this.enclosureSendGain.gain.setTargetAtTime(enclosureMix * 0.85, now, 0.1);
+    this.enclosureWetGain.gain.setTargetAtTime(
+      enclosureMix * (this.isInteriorCam ? 0.24 : 0.38),
+      now,
+      0.1
+    );
+
+    if (this.enclosureNoiseGain && this.enclosureNoiseFilter) {
+      const rumbleVol = enclosureMix * (0.015 + speedNorm * (isTunnel ? 0.068 : 0.042));
+      this.enclosureNoiseGain.gain.setTargetAtTime(rumbleVol, now, 0.12);
+      this.enclosureNoiseFilter.frequency.setTargetAtTime(120 + speedNorm * 95, now, 0.15);
     }
   }
 }

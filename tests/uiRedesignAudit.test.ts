@@ -58,7 +58,7 @@ test('loadPlayerProgress safely validates & clamps hudScale, hudLayout, language
     settings: {
       ...DEFAULT_SETTINGS,
       language: 'ta_en' as const,
-      hudScale: 1.5, // out of bounds -> should clamp to 1.15
+      hudScale: 1.5, // out of bounds -> should clamp to 1.30
       hudLayout: 'wide' as const,
     },
   };
@@ -68,7 +68,7 @@ test('loadPlayerProgress safely validates & clamps hudScale, hudLayout, language
   assert.equal(loaded.lastRouteId, ROUTES[1].id);
   assert.equal(loaded.lastGameMode, 'free');
   assert.equal(loaded.settings.language, 'ta_en');
-  assert.equal(loaded.settings.hudScale, 1.15);
+  assert.equal(loaded.settings.hudScale, 1.3);
   assert.equal(loaded.settings.hudLayout, 'wide');
 
   // Verify invalid values fall back cleanly without throwing or discarding valid money/xp
@@ -92,7 +92,7 @@ test('loadPlayerProgress safely validates & clamps hudScale, hudLayout, language
   assert.equal(sanitized.lastRouteId, undefined);
   assert.equal(sanitized.lastGameMode, undefined);
   assert.equal(sanitized.settings.language, 'en');
-  assert.equal(sanitized.settings.hudScale, 0.85);
+  assert.equal(sanitized.settings.hudScale, 0.7);
   assert.equal(sanitized.settings.hudLayout, 'standard');
 
   window.localStorage.removeItem('tn_bus_sim_progress_v2');
@@ -131,7 +131,7 @@ test('AAA UI Redesign modules preserve existing features and expose upgraded con
 
   const settings = read('src/components/SettingsScreen.tsx');
   assert.ok(settings.includes('backLabel') && settings.includes('Low-End Mobile'), 'SettingsScreen supports dynamic back label and Low-End Mobile mode');
-  assert.ok(settings.includes('HUD Button Size Scale') && settings.includes('HUD Layout Density'), 'SettingsScreen includes HUD size and layout customization');
+  assert.ok(settings.includes('HUD Scale (70%–130%)') && settings.includes('HUD Layout Density'), 'SettingsScreen includes HUD size and layout customization');
   assert.ok(settings.includes('Language') && settings.includes('Fullscreen'), 'SettingsScreen includes language toggle and fullscreen control');
 
   const app = read('src/App.tsx');
@@ -179,24 +179,26 @@ test('Rebranding removes Kovai Mass City wording while preserving Tamil Nadu Bus
   assert.ok(menu.includes('Tamil Nadu Bus Simulator') && menu.includes('Coimbatore'), 'MainMenu shows Tamil Nadu Bus Simulator while preserving Coimbatore location');
 });
 
-test('Unified Dark Graphite & Amber design tokens and components apply consistently across all UI screens', () => {
+test('Unified Deep Charcoal, Dark Graphite & Electric Blue design tokens apply consistently across all UI screens', () => {
   const rootDir = path.resolve(process.cwd());
   const read = (rel: string) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
 
   const css = read('src/index.css');
-  assert.ok(css.includes('--surface-base') && css.includes('#0b0e14'), 'index.css defines --surface-base #0b0e14');
-  assert.ok(css.includes('--accent-amber') && css.includes('#f59e0b'), 'index.css defines --accent-amber #f59e0b');
+  assert.ok(css.includes('--surface-base') && css.includes('#101318'), 'index.css defines --surface-base #101318');
+  assert.ok(css.includes('--surface-graphite') && css.includes('#1B222C'), 'index.css defines --surface-graphite #1B222C');
+  assert.ok(css.includes('--accent-blue') && css.includes('#168BFF'), 'index.css defines --accent-blue #168BFF');
+  assert.ok(css.includes('--accent-cyan') && css.includes('#00D4E8'), 'index.css defines --accent-cyan #00D4E8');
   assert.ok(css.includes('.sim-card') && css.includes('.sim-btn-amber'), 'index.css defines .sim-card and .sim-btn-amber utilities');
 
   const depot = read('src/components/BusDepotScreen.tsx');
-  assert.ok(depot.includes('#0b0e14') && depot.includes('sim-btn-amber') && depot.includes('sim-card'), 'BusDepotScreen uses Dark Graphite and Amber design tokens');
+  assert.ok(depot.includes('#101318') && depot.includes('sim-btn-amber') && depot.includes('sim-card'), 'BusDepotScreen uses Deep Charcoal and Electric Blue design tokens');
 
   const multiplayer = read('src/components/MultiplayerScreen.tsx');
   assert.ok(
-    multiplayer.includes('#0b0e14') &&
+    multiplayer.includes('#101318') &&
       multiplayer.includes('sim-btn-amber') &&
       multiplayer.includes('Convoy VHF Radio Chat'),
-    'MultiplayerScreen uses Dark Graphite & Amber tokens and preserves Convoy VHF Radio Chat'
+    'MultiplayerScreen uses Deep Charcoal & Electric Blue tokens and preserves Convoy VHF Radio Chat'
   );
 
   const modals = read('src/components/GameModals.tsx');
@@ -204,7 +206,7 @@ test('Unified Dark Graphite & Amber design tokens and components apply consisten
     modals.includes('Simulation Paused') &&
       modals.includes('sim-btn-amber') &&
       modals.includes('sim-card'),
-    'GameModals uses unified Graphite & Amber styling and preserves Simulation Paused controls'
+    'GameModals uses unified Graphite & Electric Blue styling and preserves Simulation Paused controls'
   );
 
   const settings = read('src/components/SettingsScreen.tsx');
@@ -212,19 +214,19 @@ test('Unified Dark Graphite & Amber design tokens and components apply consisten
     settings.includes('Simulator &amp; Mobile Settings') &&
       settings.includes('sim-btn-amber') &&
       settings.includes('sim-card'),
-    'SettingsScreen uses unified Graphite & Amber styling and preserves Simulator & Mobile Settings'
+    'SettingsScreen uses unified Graphite & Electric Blue styling and preserves Simulator & Mobile Settings'
   );
 
   const gameHud = read('src/components/GameHUD.tsx');
   assert.ok(
-    gameHud.includes('aaa-panel') && gameHud.includes('sim-btn-amber') && gameHud.includes('#0b0e14'),
-    'GameHUD integrates Graphite & Amber panel styling'
+    gameHud.includes('aaa-panel') && gameHud.includes('sim-btn-amber') && gameHud.includes('#101318'),
+    'GameHUD integrates Deep Charcoal & Electric Blue panel styling'
   );
 
   const app = read('src/App.tsx');
   assert.ok(
-    app.includes('#0b0e14') && app.includes('sim-btn-amber') && app.includes('Resume Driving Session'),
-    'App.tsx uses Dark Graphite root styling and Amber resume action'
+    app.includes('#101318') && app.includes('sim-btn-amber') && app.includes('Resume Driving Session'),
+    'App.tsx uses Deep Charcoal root styling and Electric Blue resume action'
   );
 });
 

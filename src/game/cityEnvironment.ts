@@ -9,25 +9,51 @@ import {
   WeatherId,
   getCorridorSamples,
   getDistrictBiomeAt,
+  getGroundTerrainHeight,
+  getNearestHighwayCorridor,
   getTerrainHeight,
+  getWaterSurfaceAt,
+  isInWaterOrStructureZone,
 } from './constants';
+import {
+  createGeographyShaderMaterials,
+  populateChunkGeographyAndInfrastructure,
+} from './infrastructureBuilder';
+import {
+  ChunkVegetationHandle,
+  VegetationAnchor,
+  createFallingLeafSystem,
+  createVegetationResourcePool,
+  getVegetationQualityConfig,
+  populateChunkVegetation,
+  updateVegetationChunkLOD,
+} from './vegetationSystem';
+import { SeasonId } from './controlRoomSystem';
+import { GraphicsQuality } from './gameStore';
 import {
   CommercialShopKind,
   InstitutionalBuildingKind,
+  TamilHouseVariant,
   createAiBus,
   createBusShelter,
   createClockTower,
   createCoconutStall,
   createCommercialShopfront,
   createConstructionZone,
+  createDravidianTemple,
+  createEVChargingStation,
   createInstitutionalBuilding,
+  createParkedVehicleProp,
   createPassengerCharacter,
   createPetrolBunk,
   createPoliceCheckpost,
   createRailwayCrossing,
+  createRoadsideShrine,
   createSpeedCameraGantry,
+  createTamilHouse,
   createTeaStall,
   createTollPlaza,
+  createWelcomeArch,
 } from './proceduralModels';
 import {
   computeTerminalPlacement,
@@ -61,6 +87,8 @@ export interface AABBCollider {
   maxX: number;
   minZ: number;
   maxZ: number;
+  minY?: number;
+  maxY?: number;
   kind?: 'building' | 'barrier' | 'tree' | 'terminal';
 }
 
@@ -134,9 +162,13 @@ interface WorldChunk {
   railCrossings: RailCrossingUnit[];
   stopTrackers: StopMeshTracker[];
   walkers: PedWalker[];
+  lighthouses: THREE.Object3D[];
+  bobbingBoats: Array<{ obj: THREE.Object3D; baseY: number; phase: number }>;
+  underpassTrains: Array<{ group: THREE.Group; spanM: number; phase: number }>;
   ownedGeometries: THREE.BufferGeometry[];
   ownedMaterials: THREE.Material[];
   ownedTextures: THREE.Texture[];
+  vegetation?: ChunkVegetationHandle;
 }
 
 function createRoadArrowTexture(type: 'straight' | 'left' | 'right' | 'uturn'): THREE.CanvasTexture {
@@ -285,10 +317,130 @@ function disposeThreeObjectResources(
         if (std.map && !sharedTexs.has(std.map)) std.map.dispose();
         if (std.emissiveMap && !sharedTexs.has(std.emissiveMap)) std.emissiveMap.dispose();
         if (std.bumpMap && !sharedTexs.has(std.bumpMap)) std.bumpMap.dispose();
+        if (std.roughnessMap && !sharedTexs.has(std.roughnessMap)) std.roughnessMap.dispose();
+        if (std.metalnessMap && !sharedTexs.has(std.metalnessMap)) std.metalnessMap.dispose();
+        if (std.normalMap && !sharedTexs.has(std.normalMap)) std.normalMap.dispose();
+        if (std.alphaMap && !sharedTexs.has(std.alphaMap)) std.alphaMap.dispose();
         m.dispose();
       }
     }
   });
+}
+
+const TERMINAL_CLEARANCE_ZONES = BUS_STOPS.map((stop) => {
+  const spec = getCityTerminalSpec(stop.id);
+  const placement = computeTerminalPlacement(stop, spec);
+  return {
+    stopX: stop.x,
+    stopZ: stop.z,
+    termX: placement.worldX,
+    termZ: placement.worldZ,
+    termRadius: Math.hypot(spec.widthM * 0.5, spec.depthM * 0.5) + 4,
+  };
+});
+
+function distToSegmentSq(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const lenSq = abx * abx + abz * abz;
+  if (lenSq < 1e-6) return (px - ax) * (px - ax) + (pz - az) * (pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
+  const cx = ax + abx * t;
+  const cz = az + abz * t;
+  return (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+}
+
+/**
+ * Pure clearance check ensuring buildings, shrines, homes, EV hubs, and parked props
+ * never overlap any road deck, sidewalk apron, curved ghat hairpin, highway facility, or bus terminal bay.
+ */
+export function isLotClearOfRoadsAndTerminals(
+  wx: number,
+  wz: number,
+  halfW: number,
+  halfD: number
+): boolean {
+  const padR = Math.max(halfW, halfD);
+  const roadHalf = ROAD_NETWORK.roadWidth * 0.5;
+
+  // 1. Inner city & Kongu trunk grid roads
+  if (wz + halfD >= ROAD_NETWORK.gridMinZ - 8 && wz - halfD <= ROAD_NETWORK.gridMaxZ + 8) {
+    for (let i = 0; i < ROAD_NETWORK.verticalX.length; i++) {
+      if (Math.abs(wx - ROAD_NETWORK.verticalX[i]) < roadHalf + 4.8 + halfW) {
+        return false;
+      }
+    }
+  }
+  if (wx + halfW >= ROAD_NETWORK.gridMinX - 8 && wx - halfW <= ROAD_NETWORK.gridMaxX + 8) {
+    for (let i = 0; i < ROAD_NETWORK.horizontalZ.length; i++) {
+      if (Math.abs(wz - ROAD_NETWORK.horizontalZ[i]) < roadHalf + 4.8 + halfD) {
+        return false;
+      }
+    }
+  }
+
+  // 2. Statewide intercity highway corridors & roundabouts
+  const nearCorr = getNearestHighwayCorridor(wx, wz, 42 + padR);
+  if (nearCorr) {
+    if (nearCorr.dist <= nearCorr.corridor.width * 0.5 + 5.0 + padR) {
+      return false;
+    }
+    for (let i = 0; i < nearCorr.corridor.points.length; i++) {
+      const pt = nearCorr.corridor.points[i];
+      if (
+        pt.isRoundabout &&
+        Math.hypot(wx - pt.x, wz - pt.z) < (pt.roundaboutRadius ?? 32) + 6.0 + padR
+      ) {
+        return false;
+      }
+    }
+  }
+
+  // 3. Curved ghat hairpin bypass roads
+  for (let i = 0; i < CURVED_ROADS.length; i++) {
+    const cr = CURVED_ROADS[i];
+    const clearSq = (cr.width * 0.5 + 4.8 + padR) ** 2;
+    for (let j = 0; j < cr.points.length - 1; j++) {
+      const a = cr.points[j];
+      const b = cr.points[j + 1];
+      if (distToSegmentSq(wx, wz, a.x, a.z, b.x, b.z) < clearSq) {
+        return false;
+      }
+    }
+  }
+
+  // 4. Highway toll plazas, petrol bunks, bridges, crossings & rest stops
+  for (let i = 0; i < HIGHWAY_FACILITIES.length; i++) {
+    const fac = HIGHWAY_FACILITIES[i];
+    if (Math.hypot(wx - fac.x, wz - fac.z) < Math.max(20, fac.radius + 4) + padR) {
+      return false;
+    }
+  }
+
+  // 5. All 43 bus stops, passenger bays, and terminal concourse footprints
+  for (let i = 0; i < TERMINAL_CLEARANCE_ZONES.length; i++) {
+    const tz = TERMINAL_CLEARANCE_ZONES[i];
+    if (Math.hypot(wx - tz.stopX, wz - tz.stopZ) < 22 + padR) {
+      return false;
+    }
+    if (Math.hypot(wx - tz.termX, wz - tz.termZ) < tz.termRadius + padR) {
+      return false;
+    }
+  }
+
+  // 6. Rivers, canals, coastal ocean surf, dam reservoirs, bridge ramps & tunnel portals
+  if (isInWaterOrStructureZone(wx, wz, padR + 2)) {
+    return false;
+  }
+
+  return true;
 }
 
 export function buildCoimbatoreCity(
@@ -308,6 +460,18 @@ export function buildCoimbatoreCity(
   setGraphicsOptions: (opts: {
     buildingDetail?: 'low' | 'medium' | 'high';
     reflectionQuality?: 'off' | 'low' | 'high';
+    graphicsQuality?: GraphicsQuality;
+    particleEffects?: boolean;
+    shadowQuality?: 'off' | 'low' | 'medium' | 'high';
+  }) => void;
+  setSeasonAndWeather?: (opts: {
+    season: SeasonId;
+    weather: WeatherId;
+    wetness: number;
+    rainIntensity: number;
+    fogIntensity: number;
+    postRainBloom?: number;
+    isNight: boolean;
   }) => void;
   getActiveChunkCount: () => number;
   preloadInitialChunksAsync: (
@@ -345,6 +509,7 @@ export function buildCoimbatoreCity(
     timeOfDay: TimeOfDayId,
     isNight: boolean
   ) => void;
+  ensureCenterChunkLoaded?: (busX: number, busZ: number) => void;
   dispose: () => void;
 } {
   const CHUNK_SIZE = 360;
@@ -456,6 +621,22 @@ export function buildCoimbatoreCity(
     })
   );
 
+  const geoShaders = createGeographyShaderMaterials(false);
+  let currentWaterRainLevel = 0;
+  let currentWaterIsNight = false;
+  let currentWaterIsTwilight = false;
+  let currentWaterSunHex = 0xfffbeb;
+  let currentWaterFogHex = 0xcbd5e1;
+
+  const geoSteelMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.36 }));
+  const geoStoneMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.92 }));
+  const geoSandMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xe7d8b1, roughness: 0.94 }));
+  const geoCableMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65, roughness: 0.3 }));
+  const geoRockMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x44403c, roughness: 0.95 }));
+  const geoHazardMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }));
+  const geoRailWoodMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 }));
+  const geoRailSteelMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.3 }));
+
   const asphaltTex = createAsphaltTextures(anisotropy);
   trackSharedTex(asphaltTex.map);
   trackSharedTex(asphaltTex.bumpMap);
@@ -467,38 +648,64 @@ export function buildCoimbatoreCity(
     clone.needsUpdate = true;
     return trackSharedTex(clone);
   };
+  const makeRoadDataTex = (base: THREE.CanvasTexture, rx: number, ry: number) => {
+    const clone = base.clone();
+    clone.repeat.set(rx, ry);
+    clone.needsUpdate = true;
+    return trackSharedTex(clone);
+  };
+
+  let buildingDetailLevel: 'low' | 'medium' | 'high' = 'medium';
+  let roadEnvQualityScale = 1.0;
+  let currentGraphicsQuality: GraphicsQuality = 'high';
+  let currentParticleEffects = true;
+  let currentShadowQuality: 'off' | 'low' | 'medium' | 'high' = 'medium';
+  let vegQualityCfg = getVegetationQualityConfig(
+    currentGraphicsQuality,
+    buildingDetailLevel,
+    currentParticleEffects,
+    currentShadowQuality
+  );
+  let currentSeason: SeasonId = 'summer';
+  let currentVegWeather: WeatherId = 'sunny';
+  let currentVegWetness = 0;
+  let currentVegPostRainBloom = 0;
+  let currentVegFog = 0;
+  let lastVegTimeSec = 0;
+  const vegetationPool = createVegetationResourcePool(trackSharedGeom, trackSharedMat, trackSharedTex);
+  const fallingLeaves = createFallingLeafSystem(scene, vegetationPool, 220);
 
   const roadMatV = trackSharedMat(
     new THREE.MeshStandardMaterial({
       map: makeRoadTex(1.25, 20),
-      bumpMap: asphaltTex.bumpMap,
-      bumpScale: 0.035,
-      roughnessMap: asphaltTex.roughnessMap,
+      bumpMap: makeRoadDataTex(asphaltTex.bumpMap, 1.25, 20),
+      bumpScale: 0.042,
+      roughnessMap: makeRoadDataTex(asphaltTex.roughnessMap, 1.25, 20),
       roughness: 0.84,
       metalness: 0.08,
-      envMapIntensity: 0.65,
+      envMapIntensity: 0.72,
     })
   );
   const roadMatH = trackSharedMat(
     new THREE.MeshStandardMaterial({
       map: makeRoadTex(20, 1.25),
-      bumpMap: asphaltTex.bumpMap,
-      bumpScale: 0.035,
-      roughnessMap: asphaltTex.roughnessMap,
+      bumpMap: makeRoadDataTex(asphaltTex.bumpMap, 20, 1.25),
+      bumpScale: 0.042,
+      roughnessMap: makeRoadDataTex(asphaltTex.roughnessMap, 20, 1.25),
       roughness: 0.84,
       metalness: 0.08,
-      envMapIntensity: 0.65,
+      envMapIntensity: 0.72,
     })
   );
   const ghatRoadMat = trackSharedMat(
     new THREE.MeshStandardMaterial({
       map: makeRoadTex(0.9, 1),
-      bumpMap: asphaltTex.bumpMap,
-      bumpScale: 0.035,
-      roughnessMap: asphaltTex.roughnessMap,
+      bumpMap: makeRoadDataTex(asphaltTex.bumpMap, 0.9, 1),
+      bumpScale: 0.042,
+      roughnessMap: makeRoadDataTex(asphaltTex.roughnessMap, 0.9, 1),
       roughness: 0.84,
       metalness: 0.08,
-      envMapIntensity: 0.65,
+      envMapIntensity: 0.72,
       side: THREE.DoubleSide,
     })
   );
@@ -661,13 +868,7 @@ export function buildCoimbatoreCity(
   const ebCrossArmGeom = trackSharedGeom(new THREE.BoxGeometry(1.8, 0.14, 0.14));
   const ebPoleMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 }));
 
-  // Pooled roadside tree geometries & materials (3 draw calls total per chunk via InstancedMesh!)
-  const treeTrunkGeom = trackSharedGeom(new THREE.CylinderGeometry(0.26, 0.44, 4.8, 7));
-  const treeCanopyGeom = trackSharedGeom(new THREE.DodecahedronGeometry(2.15, 1));
-  const palmCrownGeom = trackSharedGeom(new THREE.ConeGeometry(2.6, 1.4, 7));
-  const treeTrunkMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x45220b, roughness: 0.92 }));
-  const treeGreenMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.82 }));
-  const treeFlameMat = trackSharedMat(new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.82 }));
+  // Vegetation is now built per-chunk with 14 realistic 3D tree species, 11 ground grass/shrub types, and 8 flower species via vegetationPool.
 
   // Pooled Street Lamp geometries & shared atmospheric bulb/pool materials
   const lampPoleGeom = trackSharedGeom(new THREE.CylinderGeometry(0.08, 0.11, 6.4, 7));
@@ -1188,6 +1389,19 @@ export function buildCoimbatoreCity(
     { x: 14382.5, z: 20060, rotY: -Math.PI / 2, kind: 'silks', ta: 'சுங்கடி சில்க்ஸ்', en: 'MADURAI SUNGUDI SILKS', color: 0xbe185d },
     { x: 28817.5, z: -26435, rotY: -Math.PI / 2, kind: 'supermarket', ta: 'சரவணா சூப்பர் மார்க்கெட்', en: 'CHENNAI GRAND PLAZA', color: 0x1d4ed8 },
     { x: 28817.5, z: -26365, rotY: -Math.PI / 2, kind: 'pharmacy', ta: 'மெட் பிளஸ் பார்மசி', en: 'MEDPLUS 24/7 CARE', color: 0x059669 },
+    // Expanded Urban Retail Corridors (Tea Kadai, Mobile, Auto Spares, Showroom, ATM, Clinic)
+    { x: -14380, z: -9780, rotY: -Math.PI / 2, kind: 'tea_kadai', ta: 'கோவை டீ கடை', en: 'KOVAI MASTER TEA KADAI', color: 0xb45309 },
+    { x: -14380, z: -9750, rotY: -Math.PI / 2, kind: 'mobile_shop', ta: 'சக்தி மொபைல் வேர்ல்ட்', en: 'SAKTHI MOBILES & 5G', color: 0x0284c7 },
+    { x: -14420, z: -9720, rotY: Math.PI / 2, kind: 'bank_atm', ta: 'பாரத ஸ்டேட் வங்கி ATM', en: 'SBI 24x7 ATM & BANK', color: 0x1d4ed8 },
+    { x: -14420, z: -9685, rotY: Math.PI / 2, kind: 'clinic', ta: 'அருள் மருத்துவமனை', en: 'ARUL POLYCLINIC', color: 0x0ea5e9 },
+    { x: -14380, z: -7080, rotY: -Math.PI / 2, kind: 'auto_spares', ta: 'லக்ஷ்மி டயர் & ஸ்பேர்ஸ்', en: 'LAKSHMI BUS SPARES', color: 0x334155 },
+    { x: -14380, z: 3740, rotY: -Math.PI / 2, kind: 'showroom', ta: 'சென்னை சில்க்ஸ் ஷோரூம்', en: 'THE CHENNAI SILKS PLAZA', color: 0x9f1239 },
+    { x: -14420, z: 3760, rotY: Math.PI / 2, kind: 'tea_kadai', ta: 'உக்கடம் நைட் டீ ஸ்டால்', en: 'UKKADAM 24H TEA', color: 0xd97706 },
+    { x: -4565, z: -15620, rotY: 0, kind: 'showroom', ta: 'திருப்பூர் எக்ஸ்போர்ட் மால்', en: 'KONGU TEXTILE SHOWROOM', color: 0x0284c7 },
+    { x: 24, z: -9760, rotY: -Math.PI / 2, kind: 'bank_atm', ta: 'இந்தியன் வங்கி ATM', en: 'INDIAN BANK ATM', color: 0x1e40af },
+    { x: 14380, z: -9840, rotY: -Math.PI / 2, kind: 'clinic', ta: 'காவேரி கிளினிக்', en: 'KAVERI DENTAL & CLINIC', color: 0x0ea5e9 },
+    { x: 28820, z: -26220, rotY: -Math.PI / 2, kind: 'mobile_shop', ta: 'சென்னை மொபைல் பஜார்', en: 'CMBT DIGITAL HUB', color: 0x0284c7 },
+    { x: 28780, z: -26220, rotY: Math.PI / 2, kind: 'showroom', ta: 'போத்தீஸ் கிராண்ட் ஷோரூம்', en: 'POTHYS GRAND BAZAAR', color: 0xbe185d },
     // Pollachi Village Market
     { x: -28817.5, z: 10530, rotY: Math.PI / 2, kind: 'fruit_stall', ta: 'பொள்ளாச்சி தேங்காய் கடை', en: 'POLLACHI TENDER COCONUT', color: 0x15803d },
   ];
@@ -1214,6 +1428,76 @@ export function buildCoimbatoreCity(
     { x: -14424, z: 11040, rotY: Math.PI / 2, kind: 'village_house', en: 'PALANI PILGRIM REST', ta: 'பழனி மடம்', halfW: 5, halfD: 4 },
   ];
 
+  // Traditional Tamil Nadu Dravidian Temples (Grand Gopuram landmarks & Town temples)
+  const dravidianTemples: Array<{
+    x: number;
+    z: number;
+    rotY: number;
+    size: 'grand' | 'town';
+    festivalLit: boolean;
+    ta: string;
+    en: string;
+  }> = [
+    { x: -14438, z: -2820, rotY: Math.PI / 2, size: 'grand', festivalLit: true, ta: 'அருள்மிகு கோனியம்மன் கோவில்', en: 'KONIAMMAN TEMPLE · KOVAI' },
+    { x: -14362, z: -10180, rotY: -Math.PI / 2, size: 'town', festivalLit: false, ta: 'ஸ்ரீ விநாயகர் ஆலயம்', en: 'GANDHIPURAM VINAYAGAR' },
+    { x: -14362, z: 4120, rotY: -Math.PI / 2, size: 'grand', festivalLit: true, ta: 'ஈச்சனாரி விநாயகர் கோவில்', en: 'EACHANARI TEMPLE' },
+    { x: 24056, z: -22058, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'அவிநாசியப்பர் திருக்கோவில்', en: 'AVINASHI LINGESWARAR' },
+    { x: 74060, z: -34060, rotY: -Math.PI * 0.75, size: 'town', festivalLit: false, ta: 'திண்டல் முருகன் கோவில்', en: 'THINDAL MURUGAN TEMPLE' },
+    { x: 136064, z: -64062, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'சுகவனேஸ்வரர் திருக்கோவில்', en: 'SALEM SUGAVANESWARAR' },
+    { x: 194060, z: 42062, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'ஸ்ரீரங்கம் ரங்கநாதர் கோவில்', en: 'SRIRANGAM RAJA GOPURAM' },
+    { x: 248058, z: 46060, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'தஞ்சாவூர் பெரிய கோவில்', en: 'BRIHADEESWARAR BIG TEMPLE' },
+    { x: 42060, z: 60060, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'பழனி தண்டாயுதபாணி', en: 'PALANI HILL TEMPLE' },
+    { x: 122060, z: 140066, rotY: Math.PI, size: 'grand', festivalLit: true, ta: 'மதுரை மீனாட்சி அம்மன்', en: 'MEENAKSHI AMMAN TEMPLE' },
+    { x: 248054, z: 166052, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'ராமநாதசுவாமி திருக்கோவில்', en: 'RAMESWARAM TEMPLE' },
+    { x: 82058, z: 368048, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'பகவதி அம்மன் ஆலயம்', en: 'KANYAKUMARI AMMAN TEMPLE' },
+    { x: 208052, z: -166054, rotY: -Math.PI * 0.75, size: 'town', festivalLit: false, ta: 'ஜலகண்டேஸ்வரர் கோவில்', en: 'VELLORE FORT TEMPLE' },
+    { x: 318056, z: -260054, rotY: -Math.PI * 0.75, size: 'grand', festivalLit: true, ta: 'வடபழனி முருகன் கோவில்', en: 'VADAPALANI MURUGAN' },
+  ];
+
+  // Compact Tamil Nadu Roadside & Village Shrines
+  const roadsideShrines: Array<{
+    x: number;
+    z: number;
+    rotY: number;
+    variant: 'pillaiyar' | 'amman' | 'murugan';
+  }> = [
+    { x: -14378, z: -22140, rotY: -Math.PI / 2, variant: 'amman' },
+    { x: -8120, z: -24, rotY: 0, variant: 'pillaiyar' },
+    { x: -26534, z: -47516, rotY: Math.PI / 2, variant: 'pillaiyar' },
+    { x: -38532, z: -64524, rotY: Math.PI / 2, variant: 'murugan' },
+    { x: -18034, z: 39028, rotY: Math.PI / 2, variant: 'murugan' },
+    { x: -16230, z: 26816, rotY: Math.PI / 2, variant: 'pillaiyar' },
+    { x: 135938, z: -64050, rotY: Math.PI / 4, variant: 'pillaiyar' },
+    { x: 124050, z: 134040, rotY: -Math.PI * 0.75, variant: 'amman' },
+  ];
+
+  // Electric Bus & Car DC Fast Charging Hubs
+  const evChargingHubs: Array<{ x: number; z: number; rotY: number; brand: string }> = [
+    { x: -14374, z: -12080, rotY: -Math.PI / 2, brand: 'TANGEDCO EV HUB' },
+    { x: 136052, z: -64015, rotY: -Math.PI * 0.65, brand: 'ZEON SALEM FAST DC' },
+    { x: 124054, z: 133952, rotY: -Math.PI * 0.7, brand: 'TNSTC MADURAI E-HUB' },
+    { x: 193946, z: 42048, rotY: Math.PI * 0.65, brand: 'TRICHY E-BUS CHARGE' },
+    { x: 317946, z: -260050, rotY: Math.PI * 0.65, brand: 'CHENNAI CMBT E-HUB' },
+  ];
+
+  // Grand City Welcome Archways (>23.6m clear span over highways)
+  const welcomeArches: Array<{
+    x: number;
+    z: number;
+    rotY: number;
+    ta: string;
+    en: string;
+    accent: number;
+  }> = [
+    { x: -14400, z: -13800, rotY: 0, ta: 'கோயம்புத்தூர் மாநகராட்சி', en: 'WELCOME TO COIMBATORE', accent: 0x168bff },
+    { x: -14400, z: 6200, rotY: 0, ta: 'கொங்கு மண்டல நெடுஞ்சாலை', en: 'KONGU CORRIDOR · NH-83', accent: 0x059669 },
+    { x: -14400, z: -28600, rotY: 0, ta: 'நீலகிரி மலைப்பாதை', en: 'WELCOME TO NILGIRIS · OOTY', accent: 0x15803d },
+    { x: 20500, z: -20400, rotY: Math.atan2(5500, -2500), ta: 'திருப்பூர் – அவிநாசி', en: 'WELCOME TO TEXTILE BELT', accent: 0x0284c7 },
+    { x: 131000, z: -61800, rotY: Math.atan2(20000, -8500), ta: 'சேலம் மாநகராட்சி', en: 'WELCOME TO SALEM', accent: 0xd97706 },
+    { x: 123400, z: 135200, rotY: -0.69, ta: 'தூங்கா நகரம் மதுரை', en: 'WELCOME TO MADURAI', accent: 0x9f1239 },
+    { x: 315500, z: -252000, rotY: -0.35, ta: 'சென்னை பெருநகரம்', en: 'WELCOME TO CHENNAI METRO', accent: 0x168bff },
+  ];
+
   // Roadside Tamil Nadu Commercial Billboards
   const billboards = [
     { x: -14384, z: -9450, rotY: -Math.PI / 3, head: 'நெல்லை சில்க்ஸ் · KOVAI', sub: 'GRAND WEDDING SILK SAREE BAZAAR', bg: '#7f1d1d', acc: '#fde047' },
@@ -1224,6 +1508,17 @@ export function buildCoimbatoreCity(
   ];
 
   const terminalDetailGroups: Array<{ group: THREE.Group; wx: number; wz: number }> = [];
+
+  // Public Parks & Botanical Gardens across Tamil Nadu Cities
+  const publicParks: Array<{ x: number; z: number; radius: number }> = [
+    { x: -14358, z: -9640, radius: 24 }, // Coimbatore VOC Park
+    { x: -14448, z: -10260, radius: 22 }, // Gandhipuram Urban Garden
+    { x: 318060, z: -259920, radius: 26 }, // Chennai Semmozhi Poonga
+    { x: 122060, z: 139880, radius: 24 }, // Madurai Rajaji Garden
+    { x: 194065, z: 41920, radius: 24 }, // Trichy Teppakulam Park
+    { x: -50940, z: -77940, radius: 28 }, // Ooty Botanical Park
+    { x: -17935, z: 38930, radius: 24 }, // Pollachi Coconut Park
+  ];
 
   const speedBreakerCoords: Array<{ x: number; z: number; rotY: number }> = [
     { x: -14400, z: -9750, rotY: 0 },
@@ -1305,15 +1600,21 @@ export function buildCoimbatoreCity(
       group.add(im);
     };
 
-    // A. Displaced Multi-Biome Terrain Tile (18x18 segments = seamless chunk borders)
-    const terrainGeom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 18, 18);
+    const chunk = {
+      lighthouses: [] as THREE.Object3D[],
+      bobbingBoats: [] as Array<{ obj: THREE.Object3D; baseY: number; phase: number }>,
+      underpassTrains: [] as Array<{ group: THREE.Group; spanM: number; phase: number }>,
+    };
+
+    // A. Displaced Multi-Biome Terrain Tile with Carved Riverbeds, Canals, Seabeds & Dam Basins
+    const terrainGeom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 20, 20);
     ownedGeometries.push(terrainGeom);
     const tPos = terrainGeom.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(tPos.count * 3);
     for (let i = 0; i < tPos.count; i++) {
       const wx = centerX + tPos.getX(i);
       const wz = centerZ - tPos.getY(i);
-      const h = getTerrainHeight(wx, wz);
+      const h = getGroundTerrainHeight(wx, wz);
       tPos.setZ(i, h - 0.08);
 
       const biome = getDistrictBiomeAt(wx, wz);
@@ -1334,8 +1635,16 @@ export function buildCoimbatoreCity(
                       ? colCoast
                       : colPlain;
 
-      const hillBlend = Math.min(1, h / 72.0);
+      const hillBlend = Math.min(1, Math.max(0, h) / 72.0);
       colTemp.copy(baseBiomeCol).lerp(colGhat, hillBlend * 0.55);
+
+      const waterSample = getWaterSurfaceAt(wx, wz);
+      if (waterSample.isBeachZone) {
+        colTemp.lerp(colCoast, 0.88);
+      } else if (waterSample.isWater) {
+        colTemp.setHex(0x3b4d5e);
+      }
+
       colors[i * 3 + 0] = colTemp.r;
       colors[i * 3 + 1] = colTemp.g;
       colors[i * 3 + 2] = colTemp.b;
@@ -1347,27 +1656,42 @@ export function buildCoimbatoreCity(
     terrainMesh.receiveShadow = true;
     group.add(terrainMesh);
 
-    // B. Coastal Bay of Bengal / Indian Ocean / Pamban Strait & Cauvery River Planes
-    const isOceanZone =
-      maxX > 322000 || // Chennai Bay of Bengal coast
-      maxZ > 368200 || // Kanyakumari Indian Ocean tip
-      (maxX > 224000 && minX < 258000 && maxZ > 152000 && minZ < 178000); // Pamban Strait / Rameswaram Island
-    const isRiverCrossing =
-      (maxX > 240000 && minX < 248000 && maxZ > 43000 && minZ < 48000) || // Thanjavur Vennar Cauvery Bridge
-      (maxX > -58000 && minX < -52000 && maxZ > -172000 && minZ < -166000) || // Nanjangud Kabini River Bridge
-      (maxX > 205000 && minX < 211000 && maxZ > 12000 && minZ < 16500) || // Cauvery Grand Viaduct near Trichy
-      (maxX > 138000 && minX < 144000 && maxZ > 12000 && minZ < 16000) || // Cauvery Velur Bridge
-      (maxX > 92000 && minX < 100000 && maxZ > -36000 && minZ < -30000) || // Erode Cauvery Bhavani
-      (maxX > -4000 && minX < 18000 && maxZ > 2200 && minZ < 2900); // Inner Noyyal/Cauvery channel
-
-    if (isOceanZone || isRiverCrossing) {
-      const waterGeom = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
-      ownedGeometries.push(waterGeom);
-      const waterMesh = new THREE.Mesh(waterGeom, waterMat);
-      waterMesh.rotation.x = -Math.PI / 2;
-      waterMesh.position.set(0, isOceanZone ? -0.04 : -0.02, 0);
-      group.add(waterMesh);
+    // B. Animated Rivers, Canals, Ocean Waves, Harbours, Lighthouses, Dams, Bridges, Flyovers, Underpasses & Tunnels
+    const infraBuilt = populateChunkGeographyAndInfrastructure(
+      group,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      centerX,
+      centerZ,
+      {
+        concreteMat: bridgeConcreteMat,
+        asphaltMat: ghatRoadMat,
+        steelMat: geoSteelMat,
+        guardrailMat,
+        postMat: poleMat,
+        stoneMat: geoStoneMat,
+        sandMat: geoSandMat,
+        lampBulbMat: sharedLampBulbMat,
+        lampPoolMat: poolMat,
+        cableMat: geoCableMat,
+        rockMat: geoRockMat,
+        hazardMat: geoHazardMat,
+        railWoodMat: geoRailWoodMat,
+        railSteelMat: geoRailSteelMat,
+        shaders: geoShaders,
+      },
+      ownedGeometries,
+      ownedMaterials,
+      ownedTextures
+    );
+    for (let ic = 0; ic < infraBuilt.colliders.length; ic++) {
+      chunkColliders.push(infraBuilt.colliders[ic] as AABBCollider);
     }
+    chunk.lighthouses.push(...infraBuilt.rotatingLighthouses);
+    chunk.bobbingBoats.push(...infraBuilt.bobbingBoats);
+    chunk.underpassTrains.push(...infraBuilt.tunnelTrainUnits);
 
     // C. Mountain Ridges overlapping this chunk
     for (const m of mountainSpecs) {
@@ -1400,10 +1724,7 @@ export function buildCoimbatoreCity(
     const drainGrateMatrices: THREE.Matrix4[] = [];
     const ghatPostMatrices: THREE.Matrix4[] = [];
     const ghatRailMatrices: THREE.Matrix4[] = [];
-    const treeTrunkMatrices: THREE.Matrix4[] = [];
-    const treeGreenMatrices: THREE.Matrix4[] = [];
-    const treeFlameMatrices: THREE.Matrix4[] = [];
-    const palmCrownMatrices: THREE.Matrix4[] = [];
+    const vegAnchors: VegetationAnchor[] = [];
 
     const roadW = ROAD_NETWORK.roadWidth;
     const halfRoad = roadW / 2;
@@ -1595,34 +1916,15 @@ export function buildCoimbatoreCity(
         }
       }
 
-      // Chunk-instanced avenue trees along vertical highways (every 60m)
+      // Street lighting & EB poles along vertical highways (vegetation handled by vegetationSystem)
       if (isVertical) {
-        const firstTree = Math.ceil(startAlong / 60) * 60;
-        for (let z = firstTree; z < endAlong; z += 60) {
-          if (ROAD_NETWORK.horizontalZ.some((hz) => Math.abs(z - hz) < 24)) continue;
-          const isPalm = centerAxisCoord >= 14400 || z > 10800 || centerAxisCoord === -28800;
-
-          const tx1 = centerAxisCoord + 13.0;
-          const ty1 = getTerrainHeight(tx1, z);
-          pushLocalBoxMatrix(treeTrunkMatrices, tx1, ty1 + 2.4, z, 0.9, 1.0, 0.9);
-          if (isPalm && z > -12000) {
-            pushLocalBoxMatrix(palmCrownMatrices, tx1, ty1 + 5.1, z, 1.15, 1.1, 1.15);
-          } else {
-            pushLocalBoxMatrix(treeFlameMatrices, tx1, ty1 + 5.2, z, 1.25, 0.78, 1.25);
-          }
-
-          const tx2 = centerAxisCoord - 13.0;
-          const tz2 = Math.min(endAlong - 2, z + 18);
-          const ty2 = getTerrainHeight(tx2, tz2);
-          pushLocalBoxMatrix(treeTrunkMatrices, tx2, ty2 + 2.4, tz2, 0.9, 1.0, 0.9);
-          pushLocalBoxMatrix(treeGreenMatrices, tx2, ty2 + 5.1, tz2, 1.3, 0.82, 1.3);
-        }
 
         // Chunk-instanced street lamps (every 72m along main corridors)
         const firstLamp = Math.ceil(startAlong / 72) * 72;
         for (let z = firstLamp; z < endAlong; z += 72) {
           if (ROAD_NETWORK.horizontalZ.some((hz) => Math.abs(z - hz) < 20)) continue;
           const lx = centerAxisCoord + 11.0;
+          if (getWaterSurfaceAt(lx, z).isWater) continue;
           const gy = getTerrainHeight(lx, z);
           pushLocalBoxMatrix(lampPoleMatrices, lx, gy + 3.2, z, 1, 1, 1);
           pushLocalBoxMatrix(lampArmMatrices, lx - 1.1, gy + 6.3, z, 1, 1, 1);
@@ -1635,6 +1937,7 @@ export function buildCoimbatoreCity(
         for (let z = firstEb; z < endAlong; z += 96) {
           if (ROAD_NETWORK.horizontalZ.some((hz) => Math.abs(z - hz) < 22)) continue;
           const ex = centerAxisCoord - 13.8;
+          if (isInWaterOrStructureZone(ex, z, 2.0)) continue;
           const gy = getTerrainHeight(ex, z);
           pushLocalBoxMatrix(ebPoleMatrices, ex, gy + 3.8, z, 1, 1, 1);
           pushLocalBoxMatrix(ebCrossMatrices, ex, gy + 7.1, z, 1, 1, 1);
@@ -1859,19 +2162,8 @@ export function buildCoimbatoreCity(
                 pushLocalBoxMatrix(lampPoolMatrices, lxPos - rxDir * 2.6, lgy + 0.05, lzPos - rzDir * 2.6, 1, 1, 1, -Math.PI / 2);
               }
 
-              // Roadside Avenue Trees, Palms, or Windmills by Biome
+              // Roadside industrial/windmill corridor landmarks (roadside vegetation handled by vegetationSystem)
               if (st % 2 === 1 && flyY < 0.8) {
-                const txPos = mx - rxDir * (halfW + 4.8);
-                const tzPos = mz - rzDir * (halfW + 4.8);
-                const tgy = getTerrainHeight(txPos, tzPos);
-                pushLocalBoxMatrix(treeTrunkMatrices, txPos, tgy + 2.4, tzPos, 0.9, 1.0, 0.9);
-                if (corr.biome === 'coconut_grove' || corr.biome === 'farmland_delta') {
-                  pushLocalBoxMatrix(palmCrownMatrices, txPos, tgy + 5.1, tzPos, 1.2, 1.15, 1.2);
-                } else if (st % 3 === 0) {
-                  pushLocalBoxMatrix(treeFlameMatrices, txPos, tgy + 5.2, tzPos, 1.25, 0.8, 1.25);
-                } else {
-                  pushLocalBoxMatrix(treeGreenMatrices, txPos, tgy + 5.1, tzPos, 1.3, 0.85, 1.3);
-                }
 
                 // Textile mill / depot sheds along NH-544 & NH-381 textile belt
                 if (corr.biome === 'textile_kongu' && i % 6 === 0 && st === 1) {
@@ -1922,30 +2214,117 @@ export function buildCoimbatoreCity(
                   rotatingWindTurbines.push(rotor);
                 }
 
-                // Rural Village Houses & Roadside Tea Stalls along Village/Rural Roads
-                if (corr.roadCategory === 'village' && i % 5 === 0 && st === 1) {
-                  const side = i % 10 === 0 ? 1 : -1;
-                  const vx = mx + rxDir * side * (halfW + 16);
-                  const vz = mz + rzDir * side * (halfW + 16);
-                  const vgy = getTerrainHeight(vx, vz);
-                  const vHouse = createInstitutionalBuilding('village_house', 'KONGU VILLAGE', 'கிராம இல்லம்');
-                  vHouse.position.set(vx - centerX, vgy, vz - centerZ);
-                  vHouse.rotation.y = yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
-                  group.add(vHouse);
-                  chunkColliders.push({
-                    minX: vx - 5.5,
-                    maxX: vx + 5.5,
-                    minZ: vz - 5.5,
-                    maxZ: vz + 5.5,
-                    kind: 'building',
-                  });
+                // Rural Village Houses, Highway Hamlets, Hill Cottages & Roadside Shrines/Tea Stalls along Corridors
+                if (st === 1 && flyY < 0.8 && !nearHub) {
+                  const corridorMod = buildingDetailLevel === 'low' ? 7 : 4;
+                  const isNearTown = BUS_STOPS.some(
+                    (stop) => Math.abs(mx - stop.x) < 420 && Math.abs(mz - stop.z) < 420
+                  );
+                  const spawnHere = isNearTown ? i % 2 === 0 : i % corridorMod === 0;
+                  if (spawnHere) {
+                    const side = i % 2 === 0 ? 1 : -1;
+                    const hHash = Math.abs((Math.round(mx) * 73856093) ^ (Math.round(mz) * 19349663) ^ (i * 83492791));
+                    const setback = halfW + (isNearTown ? 19.5 : 18.0);
+                    const vx = mx + rxDir * side * setback;
+                    const vz = mz + rzDir * side * setback;
+                    if (isLotClearOfRoadsAndTerminals(vx, vz, 6.8, 6.8)) {
+                      const vgy = getTerrainHeight(vx, vz);
+                      const slopeDelta = Math.max(
+                        Math.abs(getTerrainHeight(vx + 4, vz) - vgy),
+                        Math.abs(getTerrainHeight(vx, vz + 4) - vgy)
+                      );
+                      if (slopeDelta < 3.6) {
+                        const facingRot = yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+                        const accentPalette = [0x0284c7, 0x059669, 0xd97706, 0x9f1239, 0x1e40af];
+                        const accent = accentPalette[hHash % accentPalette.length];
 
-                  const stallX = mx - rxDir * side * (halfW + 7.5);
-                  const stallZ = mz - rzDir * side * (halfW + 7.5);
-                  const stall = createTeaStall();
-                  stall.position.set(stallX - centerX, getTerrainHeight(stallX, stallZ), stallZ - centerZ);
-                  stall.rotation.y = yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
-                  group.add(stall);
+                        let propGroup: THREE.Group;
+                        let colR = 5.5;
+                        if (corr.zone === 'hill' || vgy > 22) {
+                          if (hHash % 7 === 0) {
+                            propGroup = createRoadsideShrine(hHash % 2 === 0 ? 'murugan' : 'pillaiyar');
+                            colR = 2.0;
+                          } else {
+                            propGroup = createTamilHouse('hill_cottage', accent);
+                            colR = 5.2;
+                          }
+                        } else if (corr.roadCategory === 'village' || corr.zone === 'village' || corr.zone === 'coastal') {
+                          if (hHash % 8 === 0) {
+                            propGroup = createRoadsideShrine(hHash % 2 === 0 ? 'amman' : 'pillaiyar');
+                            colR = 2.0;
+                          } else if (hHash % 5 === 1) {
+                            propGroup = createCommercialShopfront('tea_kadai', 'நெடுஞ்சாலை டீ', 'HIGHWAY TEA KADAI', accent);
+                            colR = 4.6;
+                          } else {
+                            propGroup = createTamilHouse(hHash % 3 === 0 ? 'mixed_shop_flat' : 'tiled_village', accent);
+                            colR = 5.2;
+                          }
+                        } else {
+                          const urbanMod = hHash % 6;
+                          if (urbanMod === 0 && isNearTown) {
+                            propGroup = createTamilHouse('apartment', accent);
+                            colR = 6.8;
+                          } else if (urbanMod === 1) {
+                            propGroup = createTamilHouse('mixed_shop_flat', accent);
+                            colR = 5.4;
+                          } else if (urbanMod === 2) {
+                            propGroup = createTamilHouse('modern_independent', accent);
+                            colR = 5.2;
+                          } else if (urbanMod === 3) {
+                            propGroup = createCommercialShopfront(
+                              hHash % 2 === 0 ? 'auto_spares' : 'showroom',
+                              'நெடுஞ்சாலை வணிகம்',
+                              hHash % 2 === 0 ? 'HIGHWAY TYRES & SPARES' : 'TAMIL NADU BAZAAR',
+                              accent
+                            );
+                            colR = 5.4;
+                          } else if (urbanMod === 4) {
+                            propGroup = createTamilHouse('tiled_village', accent);
+                            colR = 5.0;
+                          } else {
+                            propGroup = createCommercialShopfront('tea_kadai', 'ஆனந்தம் டீ ஸ்டால்', 'CHAI & SNACKS 24H', accent);
+                            colR = 4.4;
+                          }
+                        }
+
+                        propGroup.position.set(vx - centerX, vgy, vz - centerZ);
+                        propGroup.rotation.y = facingRot;
+                        group.add(propGroup);
+                        chunkColliders.push({
+                          minX: vx - colR,
+                          maxX: vx + colR,
+                          minZ: vz - colR,
+                          maxZ: vz + colR,
+                          kind: 'building',
+                        });
+
+                        if (buildingDetailLevel !== 'low' && hHash % 4 === 0) {
+                          const pvx = mx + rxDir * side * (halfW + 9.2);
+                          const pvz = mz + rzDir * side * (halfW + 9.2);
+                          if (isLotClearOfRoadsAndTerminals(pvx, pvz, 1.5, 2.2)) {
+                            const pv = createParkedVehicleProp(
+                              hHash % 2 === 0 ? 'scooter' : 'car',
+                              accent
+                            );
+                            pv.position.set(pvx - centerX, getTerrainHeight(pvx, pvz), pvz - centerZ);
+                            pv.rotation.y = yaw;
+                            group.add(pv);
+                          }
+                        }
+                      }
+                    }
+
+                    if (corr.roadCategory === 'village' && i % 5 === 0) {
+                      const stallX = mx - rxDir * side * (halfW + 8.5);
+                      const stallZ = mz - rzDir * side * (halfW + 8.5);
+                      if (isLotClearOfRoadsAndTerminals(stallX, stallZ, 2.5, 2.5)) {
+                        const stall = createTeaStall();
+                        stall.position.set(stallX - centerX, getTerrainHeight(stallX, stallZ), stallZ - centerZ);
+                        stall.rotation.y = yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+                        group.add(stall);
+                      }
+                    }
+                  }
                 }
               }
 
@@ -2366,11 +2745,6 @@ export function buildCoimbatoreCity(
     addInstancedBatch(shrubGeom, medianBushMat, shrubMatrices);
     addInstancedBatch(unitPlaneGeom, lineMat, zebraMatrices);
 
-    addInstancedBatch(treeTrunkGeom, treeTrunkMat, treeTrunkMatrices, true, false);
-    addInstancedBatch(treeCanopyGeom, treeGreenMat, treeGreenMatrices, true, false);
-    addInstancedBatch(treeCanopyGeom, treeFlameMat, treeFlameMatrices, true, false);
-    addInstancedBatch(palmCrownGeom, treeGreenMat, palmCrownMatrices, true, false);
-
     addInstancedBatch(lampPoleGeom, lampMat, lampPoleMatrices);
     addInstancedBatch(lampArmGeom, lampMat, lampArmMatrices);
     addInstancedBatch(lampHeadGeom, sharedLampBulbMat, lampHeadMatrices);
@@ -2484,39 +2858,7 @@ export function buildCoimbatoreCity(
           if (fac.axis === 'horizontal') gantry.rotation.y = Math.PI / 2;
           group.add(gantry);
         } else if (fac.type === 'bridge') {
-          const bridgeG = new THREE.Group();
-          bridgeG.position.set(lx, gy, lz);
-          if (fac.axis === 'horizontal') bridgeG.rotation.y = Math.PI / 2;
-
-          const wallGeom = new THREE.BoxGeometry(0.75, 1.42, 46);
-          const steelRailGeom = new THREE.BoxGeometry(0.26, 0.22, 46.2);
-          const girderGeom = new THREE.BoxGeometry(0.95, 1.85, 46);
-          const pierGeom = new THREE.CylinderGeometry(0.9, 1.05, 6.5, 10);
-          const expJointGeom = new THREE.BoxGeometry(20.6, 0.06, 0.42);
-          ownedGeometries.push(wallGeom, steelRailGeom, girderGeom, pierGeom, expJointGeom);
-
-          for (const offset of [-10.6, 10.6]) {
-            const wall = new THREE.Mesh(wallGeom, bridgeConcreteMat);
-            wall.position.set(offset, 0.71, 0);
-            wall.castShadow = true;
-            const topRail = new THREE.Mesh(steelRailGeom, guardrailMat);
-            topRail.position.set(offset, 1.54, 0);
-            const girder = new THREE.Mesh(girderGeom, ebPoleMat);
-            girder.position.set(offset + Math.sign(offset) * 0.28, -0.82, 0);
-            bridgeG.add(wall, topRail, girder);
-
-            for (const pz of [-15, 0, 15]) {
-              const pier = new THREE.Mesh(pierGeom, bridgeConcreteMat);
-              pier.position.set(offset, -3.55, pz);
-              bridgeG.add(pier);
-            }
-          }
-          for (const jz of [-22.6, 22.6]) {
-            const joint = new THREE.Mesh(expJointGeom, guardrailPostMat);
-            joint.position.set(0, 0.045, jz);
-            bridgeG.add(joint);
-          }
-          group.add(bridgeG);
+          // Multi-span rivers, viaducts & dams are now procedurally built via worldGeography + infrastructureBuilder
         } else if (fac.type === 'rest_stop') {
           const tea = createTeaStall();
           tea.position.set(lx, gy, lz - 6.5);
@@ -2904,6 +3246,12 @@ export function buildCoimbatoreCity(
           maxZ: placement.worldZ + colHalfZ,
           kind: 'terminal',
         });
+        vegAnchors.push({
+          x: placement.worldX,
+          z: placement.worldZ,
+          kind: 'terminal',
+          radius: Math.max(colHalfX, colHalfZ),
+        });
 
         // Numbered Platform Bay ground markers along stop bay apron
         const bays = getTerminalBaySlots(stop, termSpec);
@@ -3095,8 +3443,288 @@ export function buildCoimbatoreCity(
       }
     }
 
+    // O. Curated Dravidian Temples, Roadside Shrines, EV Hubs & Welcome Arches
+    for (const tm of dravidianTemples) {
+      if (tm.x >= minX && tm.x < maxX && tm.z >= minZ && tm.z < maxZ) {
+        const halfW = tm.size === 'grand' ? 11 : 7;
+        const halfD = tm.size === 'grand' ? 9.5 : 6.5;
+        if (!isLotClearOfRoadsAndTerminals(tm.x, tm.z, halfW, halfD)) continue;
+        const gy = getTerrainHeight(tm.x, tm.z);
+        const tGroup = createDravidianTemple(tm.ta, tm.en, tm.size, tm.festivalLit);
+        tGroup.position.set(tm.x - centerX, gy, tm.z - centerZ);
+        tGroup.rotation.y = tm.rotY;
+        group.add(tGroup);
+        chunkColliders.push({
+          minX: tm.x - halfW,
+          maxX: tm.x + halfW,
+          minZ: tm.z - halfD,
+          maxZ: tm.z + halfD,
+          kind: 'building',
+        });
+        vegAnchors.push({ x: tm.x, z: tm.z, kind: 'temple', radius: Math.max(halfW, halfD) });
+      }
+    }
+
+    for (const sh of roadsideShrines) {
+      if (sh.x >= minX && sh.x < maxX && sh.z >= minZ && sh.z < maxZ) {
+        if (!isLotClearOfRoadsAndTerminals(sh.x, sh.z, 2.0, 2.0)) continue;
+        const gy = getTerrainHeight(sh.x, sh.z);
+        const sGroup = createRoadsideShrine(sh.variant);
+        sGroup.position.set(sh.x - centerX, gy, sh.z - centerZ);
+        sGroup.rotation.y = sh.rotY;
+        group.add(sGroup);
+        chunkColliders.push({
+          minX: sh.x - 1.9,
+          maxX: sh.x + 1.9,
+          minZ: sh.z - 1.9,
+          maxZ: sh.z + 1.9,
+          kind: 'building',
+        });
+        vegAnchors.push({ x: sh.x, z: sh.z, kind: 'shrine', radius: 3.5 });
+      }
+    }
+
+    for (const ev of evChargingHubs) {
+      if (ev.x >= minX && ev.x < maxX && ev.z >= minZ && ev.z < maxZ) {
+        if (!isLotClearOfRoadsAndTerminals(ev.x, ev.z, 7.5, 5.2)) continue;
+        const gy = getTerrainHeight(ev.x, ev.z);
+        const evGroup = createEVChargingStation(ev.brand);
+        evGroup.position.set(ev.x - centerX, gy, ev.z - centerZ);
+        evGroup.rotation.y = ev.rotY;
+        group.add(evGroup);
+        chunkColliders.push({
+          minX: ev.x - 7.2,
+          maxX: ev.x + 7.2,
+          minZ: ev.z - 4.8,
+          maxZ: ev.z + 4.8,
+          kind: 'building',
+        });
+      }
+    }
+
+    for (const wa of welcomeArches) {
+      if (wa.x >= minX && wa.x < maxX && wa.z >= minZ && wa.z < maxZ) {
+        const gy = getTerrainHeight(wa.x, wa.z);
+        const waGroup = createWelcomeArch(wa.ta, wa.en, wa.accent);
+        waGroup.position.set(wa.x - centerX, gy, wa.z - centerZ);
+        waGroup.rotation.y = wa.rotY;
+        group.add(waGroup);
+        const cosR = Math.cos(wa.rotY);
+        const sinR = Math.sin(wa.rotY);
+        for (const pSign of [-1, 1]) {
+          const px = wa.x + cosR * (12.2 * pSign);
+          const pz = wa.z - sinR * (12.2 * pSign);
+          chunkColliders.push({
+            minX: px - 1.2,
+            maxX: px + 1.2,
+            minZ: pz - 1.2,
+            maxZ: pz + 1.2,
+            kind: 'barrier',
+          });
+        }
+      }
+    }
+
+    // P. Zone-Aware Procedural Tamil Nadu City Blocks, Homes & Living Streets along Grid Roads
+    const gridLotStep = buildingDetailLevel === 'low' ? 68 : 36;
+    const urbanShopKinds: CommercialShopKind[] = [
+      'tea_kadai',
+      'mobile_shop',
+      'bank_atm',
+      'clinic',
+      'auto_spares',
+      'bakery',
+      'pharmacy',
+      'tiffin',
+    ];
+    const urbanShopLabels: Array<[string, string]> = [
+      ['ஸ்ரீ முருகன் டீ கடை', 'MURUGAN TEA & COFFEE'],
+      ['தமிழ்நாடு மொபைல்ஸ்', 'TN MOBILES & RECHARGE'],
+      ['கரூர் வைஸ்யா ATM', 'KVB 24x7 ATM'],
+      ['அன்னை மெடிக்கல் & கிளினிக்', 'ANNAI CLINIC & CARE'],
+      ['கொங்கு ஆட்டோ ஸ்பேர்ஸ்', 'KONGU AUTO & TYRES'],
+      ['அய்யங்கார் பேக்கரி', 'IYENGAR BAKERY'],
+      ['கற்பகம் பார்மசி', 'KARPAGAM PHARMACY'],
+      ['சரவணா டிபன் சென்டர்', 'SARAVANA TIFFIN'],
+    ];
+    const urbanAccents = [0x168bff, 0x059669, 0xd97706, 0x0284c7, 0x9f1239, 0x0f766e];
+
+    const spawnZoneLot = (bx: number, bz: number, rotY: number, isUrbanArea: boolean, hash: number) => {
+      const gy = getTerrainHeight(bx, bz);
+      const slopeDelta = Math.max(
+        Math.abs(getTerrainHeight(bx + 4, bz) - gy),
+        Math.abs(getTerrainHeight(bx, bz + 4) - gy)
+      );
+      if (slopeDelta > 3.8) return;
+
+      const accent = urbanAccents[hash % urbanAccents.length];
+      let built: THREE.Group;
+      let halfW = 5.4;
+      let halfD = 5.4;
+
+      if (gy > 16) {
+        if (!isLotClearOfRoadsAndTerminals(bx, bz, 5.2, 4.6)) return;
+        built = hash % 6 === 0 ? createRoadsideShrine('murugan') : createTamilHouse('hill_cottage', accent);
+        halfW = hash % 6 === 0 ? 1.8 : 5.0;
+        halfD = hash % 6 === 0 ? 1.8 : 4.2;
+      } else if (isUrbanArea) {
+        const roll = hash % 10;
+        if (roll < 3) {
+          halfW = 7.0;
+          halfD = 6.0;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createTamilHouse('apartment', accent);
+        } else if (roll < 6) {
+          halfW = 5.6;
+          halfD = 4.6;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createTamilHouse('mixed_shop_flat', accent);
+        } else if (roll < 8) {
+          halfW = 5.4;
+          halfD = 4.8;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createTamilHouse('modern_independent', accent);
+        } else {
+          const sIdx = hash % urbanShopKinds.length;
+          const [ta, en] = urbanShopLabels[sIdx];
+          halfW = 5.0;
+          halfD = 4.4;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createCommercialShopfront(urbanShopKinds[sIdx], ta, en, accent);
+        }
+      } else {
+        const roll = hash % 8;
+        if (roll === 0) {
+          halfW = 2.0;
+          halfD = 2.0;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createRoadsideShrine(hash % 2 === 0 ? 'pillaiyar' : 'amman');
+        } else if (roll <= 4) {
+          halfW = 5.0;
+          halfD = 4.2;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createTamilHouse('tiled_village', accent);
+        } else if (roll <= 6) {
+          halfW = 5.4;
+          halfD = 4.6;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createTamilHouse('modern_independent', accent);
+        } else {
+          halfW = 5.5;
+          halfD = 4.6;
+          if (!isLotClearOfRoadsAndTerminals(bx, bz, halfW, halfD)) return;
+          built = createTamilHouse('mixed_shop_flat', accent);
+        }
+      }
+
+      built.position.set(bx - centerX, gy, bz - centerZ);
+      built.rotation.y = rotY;
+      group.add(built);
+      chunkColliders.push({
+        minX: bx - halfW,
+        maxX: bx + halfW,
+        minZ: bz - halfD,
+        maxZ: bz + halfD,
+        kind: 'building',
+      });
+      vegAnchors.push({ x: bx, z: bz, kind: 'building', radius: Math.max(halfW, halfD) });
+    };
+
+    if (maxZ >= ROAD_NETWORK.gridMinZ && minZ <= ROAD_NETWORK.gridMaxZ) {
+      for (const vx of ROAD_NETWORK.verticalX) {
+        if (vx + 45 < minX || vx - 45 > maxX) continue;
+        const startZ = Math.max(ROAD_NETWORK.gridMinZ + 40, minZ);
+        const endZ = Math.min(ROAD_NETWORK.gridMaxZ - 40, maxZ);
+        const firstZ = Math.ceil(startZ / gridLotStep) * gridLotStep;
+        for (let pz = firstZ; pz < endZ; pz += gridLotStep) {
+          if (ROAD_NETWORK.horizontalZ.some((hz) => Math.abs(pz - hz) < 42)) continue;
+          const nearCityStop = BUS_STOPS.some(
+            (st) => st.environment === 'city' && Math.hypot(vx - st.x, pz - st.z) < 2200
+          );
+          for (const side of [-1, 1]) {
+            const hash = Math.abs(
+              (Math.imul(Math.round(vx + side * 97), 73856093) ^ Math.imul(Math.round(pz), 19349663)) | 0
+            );
+            const bx = vx + side * (nearCityStop ? 24 : 22);
+            if (bx >= minX && bx < maxX) {
+              spawnZoneLot(bx, pz, side > 0 ? -Math.PI / 2 : Math.PI / 2, nearCityStop, hash);
+              if (buildingDetailLevel !== 'low' && hash % 3 === 0) {
+                const pvx = vx + side * 16.0;
+                const pvz = pz + 6.5;
+                if (isLotClearOfRoadsAndTerminals(pvx, pvz, 1.3, 2.1)) {
+                  const pv = createParkedVehicleProp(hash % 2 === 0 ? 'scooter' : 'car', accentColorPick(hash));
+                  pv.position.set(pvx - centerX, getTerrainHeight(pvx, pvz), pvz - centerZ);
+                  pv.rotation.y = side > 0 ? 0 : Math.PI;
+                  group.add(pv);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (maxX >= ROAD_NETWORK.gridMinX && minX <= ROAD_NETWORK.gridMaxX) {
+      for (const hz of ROAD_NETWORK.horizontalZ) {
+        if (hz + 45 < minZ || hz - 45 > maxZ) continue;
+        const startX = Math.max(ROAD_NETWORK.gridMinX + 40, minX);
+        const endX = Math.min(ROAD_NETWORK.gridMaxX - 40, maxX);
+        const firstX = Math.ceil(startX / gridLotStep) * gridLotStep;
+        for (let px = firstX; px < endX; px += gridLotStep) {
+          if (ROAD_NETWORK.verticalX.some((vx) => Math.abs(px - vx) < 42)) continue;
+          const nearCityStop = BUS_STOPS.some(
+            (st) => st.environment === 'city' && Math.hypot(px - st.x, hz - st.z) < 2200
+          );
+          for (const side of [-1, 1]) {
+            const hash = Math.abs(
+              (Math.imul(Math.round(px), 73856093) ^ Math.imul(Math.round(hz + side * 113), 19349663)) | 0
+            );
+            const bz = hz + side * (nearCityStop ? 24 : 22);
+            if (bz >= minZ && bz < maxZ) {
+              spawnZoneLot(px, bz, side > 0 ? Math.PI : 0, nearCityStop, hash);
+              if (buildingDetailLevel !== 'low' && hash % 3 === 1) {
+                const pvx = px + 6.5;
+                const pvz = hz + side * 16.0;
+                if (isLotClearOfRoadsAndTerminals(pvx, pvz, 2.1, 1.3)) {
+                  const pv = createParkedVehicleProp(hash % 2 === 0 ? 'scooter' : 'car', accentColorPick(hash));
+                  pv.position.set(pvx - centerX, getTerrainHeight(pvx, pvz), pvz - centerZ);
+                  pv.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+                  group.add(pv);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    function accentColorPick(h: number): number {
+      const cols = [0x0ea5e9, 0xe2e8f0, 0xef4444, 0xf59e0b, 0x10b981, 0x64748b];
+      return cols[h % cols.length];
+    }
+
+    for (const pk of publicParks) {
+      if (pk.x >= minX - pk.radius && pk.x < maxX + pk.radius && pk.z >= minZ - pk.radius && pk.z < maxZ + pk.radius) {
+        vegAnchors.push({ x: pk.x, z: pk.z, kind: 'park', radius: pk.radius });
+      }
+    }
+
+    const chunkVegetation = populateChunkVegetation({
+      group,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      centerX,
+      centerZ,
+      chunkColliders,
+      anchors: vegAnchors,
+      pool: vegetationPool,
+      qualityCfg: vegQualityCfg,
+    });
+
     scene.add(group);
-    const chunk: WorldChunk = {
+    const chunkObj: WorldChunk = {
       key,
       cx,
       cz,
@@ -3112,14 +3740,18 @@ export function buildCoimbatoreCity(
       railCrossings: chunkRailCrossings,
       stopTrackers: chunkStops,
       walkers: chunkWalkers,
+      lighthouses: chunk.lighthouses,
+      bobbingBoats: chunk.bobbingBoats,
+      underpassTrains: chunk.underpassTrains,
       ownedGeometries,
       ownedMaterials,
       ownedTextures,
+      vegetation: chunkVegetation,
     };
-    loadedChunks.set(key, chunk);
-    if (chunkSignals.length > 0) activeSignalChunks.add(chunk);
-    if (chunkRailCrossings.length > 0) activeRailChunks.add(chunk);
-    return chunk;
+    loadedChunks.set(key, chunkObj);
+    if (chunkSignals.length > 0) activeSignalChunks.add(chunkObj);
+    if (chunkRailCrossings.length > 0) activeRailChunks.add(chunkObj);
+    return chunkObj;
   };
 
   // Orient shared lampArmGeom horizontally along X so rotation 0 works cleanly in InstancedMesh
@@ -3275,18 +3907,92 @@ export function buildCoimbatoreCity(
     stopTrackers: [],
     getNearbyColliders,
     checkPedestrianHazard,
-    setGraphicsOptions: (opts: { buildingDetail?: 'low' | 'medium' | 'high'; reflectionQuality?: 'off' | 'low' | 'high' }) => {
-      const envMult = opts.reflectionQuality === 'off' ? 0.15 : opts.reflectionQuality === 'low' ? 0.5 : 1.05;
+    setGraphicsOptions: (opts: {
+      buildingDetail?: 'low' | 'medium' | 'high';
+      reflectionQuality?: 'off' | 'low' | 'high';
+      graphicsQuality?: GraphicsQuality;
+      particleEffects?: boolean;
+      shadowQuality?: 'off' | 'low' | 'medium' | 'high';
+    }) => {
+      if (opts.buildingDetail) {
+        buildingDetailLevel = opts.buildingDetail;
+      }
+      if (opts.graphicsQuality) {
+        currentGraphicsQuality = opts.graphicsQuality;
+      }
+      if (typeof opts.particleEffects === 'boolean') {
+        currentParticleEffects = opts.particleEffects;
+      }
+      if (opts.shadowQuality) {
+        currentShadowQuality = opts.shadowQuality;
+      }
+      vegQualityCfg = getVegetationQualityConfig(
+        currentGraphicsQuality,
+        buildingDetailLevel,
+        currentParticleEffects,
+        currentShadowQuality
+      );
+      if (opts.reflectionQuality) {
+        roadEnvQualityScale =
+          opts.reflectionQuality === 'off' ? 0.25 : opts.reflectionQuality === 'low' ? 0.72 : 1.15;
+        waterMat.envMapIntensity =
+          opts.reflectionQuality === 'off' ? 0.35 : opts.reflectionQuality === 'low' ? 0.85 : 1.35;
+      }
+      const simpleWaterVal = opts.reflectionQuality === 'off' || buildingDetailLevel === 'low' ? 1.0 : 0.0;
+      const geoWaterMats = [
+        geoShaders.riverWaterMat,
+        geoShaders.canalWaterMat,
+        geoShaders.oceanWaterMat,
+        geoShaders.spillwayWaterMat,
+      ];
+      for (let i = 0; i < geoWaterMats.length; i++) {
+        if (geoWaterMats[i].uniforms?.uSimpleMode) {
+          geoWaterMats[i].uniforms.uSimpleMode.value = simpleWaterVal;
+        }
+      }
+      const envMult = opts.reflectionQuality === 'off' ? 0.15 : opts.reflectionQuality === 'low' ? 0.55 : 1.12;
       for (let i = 0; i < buildingMaterials.length; i++) {
         buildingMaterials[i].envMapIntensity = envMult;
       }
-      if (opts.buildingDetail === 'low') {
-        cloudInst.visible = false;
-      } else {
-        cloudInst.visible = true;
+      cloudInst.visible = buildingDetailLevel !== 'low';
+    },
+    setSeasonAndWeather: (opts: {
+      season: SeasonId;
+      weather: WeatherId;
+      wetness: number;
+      rainIntensity: number;
+      fogIntensity: number;
+      postRainBloom?: number;
+      isNight: boolean;
+    }) => {
+      currentSeason = opts.season;
+      currentVegWeather = opts.weather;
+      currentVegWetness = opts.wetness;
+      currentVegFog = opts.fogIntensity;
+      if (typeof opts.postRainBloom === 'number') {
+        currentVegPostRainBloom = opts.postRainBloom;
       }
+      vegetationPool.updateAtmosphereState({
+        timeSec: lastVegTimeSec,
+        season: currentSeason,
+        weather: currentVegWeather,
+        rainIntensity: opts.rainIntensity,
+        wetness: currentVegWetness,
+        postRainBloom: currentVegPostRainBloom,
+        fogIntensity: currentVegFog,
+        isNight: opts.isNight,
+      });
     },
     getActiveChunkCount: () => loadedChunks.size,
+    ensureCenterChunkLoaded: (busX: number, busZ: number) => {
+      const cx = Math.floor(busX / CHUNK_SIZE);
+      const cz = Math.floor(busZ / CHUNK_SIZE);
+      if (!loadedChunks.has(`${cx}_${cz}`)) {
+        buildChunk(cx, cz);
+      }
+      lastChunkScanX = NaN;
+      lastChunkScanZ = NaN;
+    },
     preloadInitialChunksAsync,
     setFloodLevel: (level01: number) => {
       const clamped = Math.max(0, Math.min(1, level01));
@@ -3522,6 +4228,71 @@ export function buildCoimbatoreCity(
           }
         }
       });
+
+      // 5. Animate coastal lighthouse beacons, bobbing harbour boats, underpass trains & flowing water shaders
+      geoShaders.updateUniforms(
+        timeSec,
+        currentWaterRainLevel,
+        currentWaterIsNight,
+        currentWaterSunHex,
+        currentWaterFogHex,
+        currentWaterIsTwilight
+      );
+      const dtVeg = lastVegTimeSec > 0 ? Math.max(0.001, Math.min(0.08, timeSec - lastVegTimeSec)) : 0.016;
+      lastVegTimeSec = timeSec;
+      vegetationPool.updateAtmosphereState({
+        timeSec,
+        season: currentSeason,
+        weather: currentVegWeather,
+        rainIntensity: currentWaterRainLevel,
+        wetness: currentVegWetness,
+        postRainBloom: currentVegPostRainBloom,
+        fogIntensity: currentVegFog,
+        isNight: currentWaterIsNight,
+      });
+
+      let localForestDensity = 0.22;
+      loadedChunks.forEach((chunk) => {
+        for (let i = 0; i < chunk.lighthouses.length; i++) {
+          chunk.lighthouses[i].rotation.y = timeSec * 0.85;
+        }
+        for (let i = 0; i < chunk.bobbingBoats.length; i++) {
+          const b = chunk.bobbingBoats[i];
+          b.obj.position.y = b.baseY + Math.sin(timeSec * 1.9 + b.phase) * 0.14;
+          b.obj.rotation.z = Math.sin(timeSec * 1.4 + b.phase) * 0.04;
+        }
+        for (let i = 0; i < chunk.underpassTrains.length; i++) {
+          const ut = chunk.underpassTrains[i];
+          const cycle = ((timeSec * 0.14 + ut.phase) % 1.0) * 2 - 1;
+          ut.group.position.x = cycle * ut.spanM;
+        }
+        if (chunk.vegetation) {
+          updateVegetationChunkLOD(chunk.vegetation, busX, busZ, vegQualityCfg);
+          const dx = chunk.centerX - busX;
+          const dz = chunk.centerZ - busZ;
+          if (dx * dx + dz * dz <= 320 * 320) {
+            localForestDensity = Math.max(localForestDensity, 0.25 + chunk.vegetation.forestDensityScore * 0.75);
+          }
+        }
+      });
+
+      const leavesEnabled =
+        vegQualityCfg.particleEffects &&
+        vegQualityCfg.quality !== 'low' &&
+        (localForestDensity > 0.38 || currentSeason === 'monsoon' || currentVegWeather === 'thunderstorm');
+      fallingLeaves.update(
+        dtVeg,
+        timeSec,
+        busX,
+        busY,
+        busZ,
+        renderOriginX,
+        renderOriginZ,
+        leavesEnabled,
+        localForestDensity * (currentSeason === 'monsoon' ? 1.0 : 0.7),
+        vegetationPool.uniforms.uWindDir.value.x,
+        vegetationPool.uniforms.uWindDir.value.y
+      );
     },
     setAtmosphere: (timeOfDay: TimeOfDayId, weather: WeatherId, isNight: boolean) => {
       const oldTex = skyDomeMat.map;
@@ -3533,11 +4304,19 @@ export function buildCoimbatoreCity(
       const isStorm = weather === 'thunderstorm';
       const isFog = weather === 'fog';
       const isCloudy = weather === 'cloudy';
-      const targetRoughness = isRain ? 0.11 : isFog ? 0.52 : isCloudy ? 0.62 : 0.84;
-      const targetEnv = isStorm ? 2.25 : isRain ? 2.0 : isFog ? 1.1 : isCloudy ? 0.92 : 0.7;
+      currentWaterRainLevel = isStorm ? 1.0 : isRain ? 0.75 : 0;
+      currentWaterIsNight = isNight;
+      currentWaterIsTwilight = timeOfDay === 'sunset' || timeOfDay === 'sunrise';
+      currentWaterSunHex = timeOfDay === 'sunset' ? 0xf97316 : timeOfDay === 'sunrise' ? 0xfbbf24 : 0xfffbeb;
+      currentWaterFogHex = isNight ? 0x0b1120 : timeOfDay === 'sunset' ? 0xc2410c : isRain ? 0x475569 : 0xcbd5e1;
+
+      const targetRoughness = isStorm ? 0.08 : isRain ? 0.10 : isFog ? 0.48 : isCloudy ? 0.62 : 0.84;
+      const targetMetal = isStorm ? 0.22 : isRain ? 0.18 : 0.08;
+      const targetEnv = (isStorm ? 2.45 : isRain ? 2.15 : isFog ? 1.15 : isCloudy ? 0.92 : 0.72) * roadEnvQualityScale;
       const roadTint = isStorm ? 0x0f141c : isRain ? 0x181a1f : isFog ? 0x334155 : isCloudy ? 0x94a3b8 : 0xffffff;
       roadMaterials.forEach((rm) => {
         rm.roughness = targetRoughness;
+        rm.metalness = targetMetal;
         rm.envMapIntensity = targetEnv;
         rm.color.setHex(roadTint);
       });
@@ -3572,16 +4351,21 @@ export function buildCoimbatoreCity(
       const wet = Math.max(0, Math.min(1, roadWetness));
       const mist = Math.max(0, Math.min(1, mistIntensity));
       const rain = Math.max(0, Math.min(1, rainIntensity));
+      currentWaterRainLevel = rain;
+      currentWaterIsNight = isNight;
+      currentWaterIsTwilight = timeOfDay === 'sunset' || timeOfDay === 'sunrise';
 
-      const targetRoughness = 0.84 - mist * 0.22 - wet * 0.72;
-      const targetEnv = 0.7 + mist * 0.35 + wet * 1.45;
+      const targetRoughness = 0.84 - mist * 0.22 - wet * 0.74;
+      const targetMetal = 0.08 + wet * 0.14;
+      const targetEnv = (0.72 + mist * 0.35 + wet * 1.68) * roadEnvQualityScale;
       roadColorScratch
         .copy(dryRoadColor)
         .lerp(mistRoadColor, mist * 0.72)
         .lerp(wetRoadColor, wet);
       for (let i = 0; i < roadMaterials.length; i++) {
         const rm = roadMaterials[i];
-        rm.roughness = Math.max(0.11, targetRoughness);
+        rm.roughness = Math.max(0.08, targetRoughness);
+        rm.metalness = targetMetal;
         rm.envMapIntensity = targetEnv;
         rm.color.copy(roadColorScratch);
       }
@@ -3615,6 +4399,8 @@ export function buildCoimbatoreCity(
       cloudTintScratch.lerp(cloudRainCol, Math.min(1, rain * 0.9 + mist * 0.45));
       cloudMat.color.copy(cloudTintScratch);
       cloudMat.opacity = isNight ? 0.38 : 0.62 + rain * 0.24;
+      currentVegWetness = wet;
+      currentVegFog = mist;
     },
     dispose: () => {
       const allKeys = Array.from(loadedChunks.keys());
@@ -3623,6 +4409,9 @@ export function buildCoimbatoreCity(
       scene.remove(skyDome);
       scene.remove(cloudInst);
       scene.remove(wildlifeRoot);
+      fallingLeaves.dispose();
+      vegetationPool.dispose();
+      geoShaders.dispose();
       if (skyDomeMat.map) skyDomeMat.map.dispose();
       sharedGeoms.forEach((g) => g.dispose());
       sharedMats.forEach((m) => m.dispose());

@@ -53,31 +53,31 @@ export function DailyMissionsPanel({
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0 flex items-center gap-2">
-          <Target className="w-4 h-4 text-[#C8A45B] shrink-0" />
+          <Target className="w-4 h-4 text-[#00D4E8] shrink-0" />
           <div className="min-w-0">
             <h2
-              className={`font-black text-[#F5F3ED] tracking-tight truncate leading-tight ${
+              className={`font-black text-[#F8FAFC] tracking-tight truncate leading-tight ${
                 variant === 'compact' ? 'text-xs lg:text-sm' : 'text-xs sm:text-sm lg:text-base'
               }`}
             >
               Daily Driver Missions
             </h2>
-            <div className="flex items-center gap-1.5 text-[10px] lg:text-[11px] text-slate-400 font-mono tabular-nums leading-tight">
+            <div className="flex items-center gap-1.5 text-[10px] lg:text-[11px] text-[#94A3B8] font-mono tabular-nums leading-tight">
               <span>
                 {completedCount}/{synced.missions.length} Completed
               </span>
               {claimableCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-amber-400 font-bold">{claimableCount} Ready</span>
+                  <span className="text-[#00D4E8] font-bold">{claimableCount} Ready</span>
                 </>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 text-[10px] lg:text-[11px] text-slate-400 font-mono tabular-nums shrink-0">
-          <Clock className="w-3 h-3 text-amber-400" />
+        <div className="flex items-center gap-1 text-[10px] lg:text-[11px] text-[#94A3B8] font-mono tabular-nums shrink-0">
+          <Clock className="w-3 h-3 text-[#168BFF]" />
           <span>{resetLabel}</span>
         </div>
       </div>
@@ -100,9 +100,9 @@ export function DailyMissionsPanel({
                   : 'p-2.5 short:p-2 lg:p-3 flex flex-col justify-between gap-1.5 lg:gap-2'
               } ${
                 entry.claimed
-                  ? 'bg-[#0b0e14]/70 border-white/5 opacity-75'
+                  ? 'bg-[#101318]/80 border-white/5 opacity-75'
                   : isComplete
-                    ? 'bg-[#222329] border-[#C8A45B]/55'
+                    ? 'bg-[#222B38] border-[#00D4E8]/55'
                     : 'sim-card'
               }`}
             >
@@ -110,7 +110,7 @@ export function DailyMissionsPanel({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div
-                      className={`font-bold text-white leading-tight truncate ${
+                      className={`font-bold text-[#F8FAFC] leading-tight truncate ${
                         variant === 'compact' ? 'text-[11px] lg:text-xs' : 'text-xs lg:text-sm'
                       }`}
                     >
@@ -118,8 +118,8 @@ export function DailyMissionsPanel({
                     </div>
                     {variant === 'full' && (
                       <>
-                        <div className="text-[10px] lg:text-[11px] text-amber-300/90 mt-0.5 truncate">{def.titleTa}</div>
-                        <p className="hidden lg:block text-[11px] text-slate-400 mt-1 leading-snug line-clamp-2">
+                        <div className="text-[10px] lg:text-[11px] text-[#00D4E8] mt-0.5 truncate">{def.titleTa}</div>
+                        <p className="hidden lg:block text-[11px] text-[#94A3B8] mt-1 leading-snug line-clamp-2">
                           {def.description}
                         </p>
                       </>
@@ -127,14 +127,14 @@ export function DailyMissionsPanel({
                   </div>
 
                   {entry.claimed ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 shrink-0">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#10B981] shrink-0">
                       <Check className="w-3 h-3" />
                       Claimed
                     </span>
                   ) : isComplete ? (
                     <button
                       onClick={() => onClaimMission(entry.id)}
-                      className="min-h-[28px] sm:min-h-[32px] px-2.5 py-1 rounded-lg sim-btn-amber text-[11px] font-black transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                      className="min-h-[28px] sm:min-h-[32px] px-2.5 py-1 rounded-lg sim-btn-primary text-[11px] font-black cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       Claim
                     </button>
@@ -146,16 +146,16 @@ export function DailyMissionsPanel({
                   <div className="h-1 rounded-full bg-white/10 overflow-hidden">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        isComplete ? 'bg-emerald-400' : 'bg-gradient-to-r from-[#A98A4E] to-[#C8A45B]'
+                        isComplete ? 'bg-[#10B981]' : 'bg-gradient-to-r from-[#168BFF] to-[#00D4E8]'
                       }`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-slate-400">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[#94A3B8]">
                     <span>
                       {progressDisplay}/{def.target} {def.unit}
                     </span>
-                    <span className="text-amber-300 font-bold">
+                    <span className="text-[#CBD5E1] font-bold">
                       +₹{def.rewardCash} · +{def.rewardXp} XP
                     </span>
                   </div>
@@ -169,17 +169,17 @@ export function DailyMissionsPanel({
       {/* Daily Shift Sweep Bonus Bar */}
       <div className="pt-1.5 border-t border-white/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[11px] min-w-0">
-          <Award className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="text-slate-300 truncate">
+          <Award className="w-3.5 h-3.5 text-[#00D4E8] shrink-0" />
+          <span className="text-[#CBD5E1] truncate">
             Shift Sweep:{' '}
-            <strong className="text-amber-300 font-mono tabular-nums">
+            <strong className="text-[#F8FAFC] font-mono tabular-nums">
               +₹{DAILY_SWEEP_BONUS.cash} · +{DAILY_SWEEP_BONUS.xp} XP
             </strong>
           </span>
         </div>
 
         {synced.sweepBonusClaimed ? (
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 shrink-0">
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#10B981] shrink-0">
             <Check className="w-3.5 h-3.5" />
             Claimed
           </span>
@@ -187,7 +187,7 @@ export function DailyMissionsPanel({
           <button
             disabled={!allCompleted}
             onClick={onClaimSweepBonus}
-            className="min-h-[30px] sm:min-h-[34px] px-2.5 py-1 rounded-lg sim-btn-amber disabled:bg-[#222329] disabled:bg-none disabled:text-[#A6A6A6]/60 disabled:cursor-not-allowed text-[11px] font-black transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[30px] sm:min-h-[34px] px-2.5 py-1 rounded-lg sim-btn-primary disabled:bg-[#222B38] disabled:bg-none disabled:border-white/10 disabled:shadow-none disabled:text-[#94A3B8]/60 disabled:cursor-not-allowed text-[11px] font-black cursor-pointer whitespace-nowrap shrink-0"
           >
             {allCompleted ? 'Claim Bonus' : `${completedCount}/3 Done`}
           </button>

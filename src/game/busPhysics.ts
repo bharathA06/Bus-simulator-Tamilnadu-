@@ -6,6 +6,7 @@ import {
   TRAFFIC_RULES,
   WeatherId,
   WEATHER_PRESETS,
+  getDrivableSurfaceInfo,
   getRoadSurfaceAt,
   getTerrainHeight,
 } from './constants';
@@ -103,6 +104,11 @@ export interface BusPhysicsState {
   luggageKg: number;
   luggageBalance: 'balanced' | 'front' | 'rear';
   waterDepthCm: number;
+  underBridgeFactor: number;
+  inTunnelFactor: number;
+  overheadClearanceM: number;
+  structureLabel: string;
+  inDeepWater: boolean;
 }
 
 export interface LocalizedCollisionInput {
@@ -228,6 +234,11 @@ export class BusPhysics {
     luggageKg: 0,
     luggageBalance: 'balanced',
     waterDepthCm: 0,
+    underBridgeFactor: 0,
+    inTunnelFactor: 0,
+    overheadClearanceM: 99,
+    structureLabel: '',
+    inDeepWater: false,
   };
 
   public condition: VehicleConditionState = createDefaultVehicleCondition(100);
@@ -282,14 +293,16 @@ export class BusPhysics {
   private _tyreWearAccum = 0;
   private _brakeWearAccum = 0;
   private _roadSurfacePhysics = true;
+  private _floodZoneDepthCm = 0;
+  private _wasOnExpansionJoint = false;
 
   constructor() {
     this.reset(-14394.8, -9900, 0);
   }
 
-  public reset(x: number, z: number, heading: number = 0) {
+  public reset(x: number, z: number, heading: number = 0, initialY?: number) {
     this.state.x = x;
-    this.state.y = getTerrainHeight(x, z) + this._rideHeightOffset;
+    this.state.y = (initialY !== undefined ? initialY : getTerrainHeight(x, z)) + this._rideHeightOffset;
     this.state.z = z;
     this.state.speedKmh = 0;
     this.state.rpm = 0;
@@ -356,6 +369,13 @@ export class BusPhysics {
     this.state.luggageKg = 0;
     this.state.luggageBalance = 'balanced';
     this.state.waterDepthCm = 0;
+    this.state.underBridgeFactor = 0;
+    this.state.inTunnelFactor = 0;
+    this.state.overheadClearanceM = 99;
+    this.state.structureLabel = '';
+    this.state.inDeepWater = false;
+    this._floodZoneDepthCm = 0;
+    this._wasOnExpansionJoint = false;
     this.latestCollisionReport = null;
     this._wasBraking = false;
     this._wasFootBraking = false;
@@ -469,7 +489,7 @@ export class BusPhysics {
   }
 
   public setFloodWaterDepth(depthCm: number) {
-    this.state.waterDepthCm = Math.max(0, Math.min(55, Math.round(depthCm)));
+    this._floodZoneDepthCm = Math.max(0, Math.min(55, Math.round(depthCm)));
   }
 
   public triggerMechanicalBreakdown() {
@@ -1199,7 +1219,7 @@ export class BusPhysics {
 
   public update(
     dt: number,
-    colliders: { minX: number; maxX: number; minZ: number; maxZ: number; kind?: string }[] = []
+    colliders: { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number; kind?: string }[] = []
   ): { hitObstacle: boolean; collisionApplied: boolean; obstacleOutcome: LocalizedCollisionOutcome | null } {
     if (this._hitCooldown > 0) this._hitCooldown -= dt;
     if (this._shiftDelayTimer > 0) this._shiftDelayTimer = Math.max(0, this._shiftDelayTimer - dt);
@@ -1326,12 +1346,29 @@ export class BusPhysics {
       }
     }
 
-    // Terrain slope calculation (climb resistance on Nilgiri ghats)
+    // Multi-level drivable surface, overhead enclosure & terrain slope calculation
+    const baseBusY = s.y - this._rideHeightOffset;
+    const surfInfo = getDrivableSurfaceInfo(s.x, s.z, baseBusY);
+    s.underBridgeFactor = Number(surfInfo.shadowFactor.toFixed(3));
+    s.inTunnelFactor = Number(surfInfo.tunnelFactor.toFixed(3));
+    s.overheadClearanceM = Number(surfInfo.clearanceM.toFixed(2));
+    s.structureLabel = surfInfo.structureName;
+    s.inDeepWater = surfInfo.inDeepWater;
+    const structureWaterCm =
+      surfInfo.waterDepthM > 0.02 ? Math.min(55, Math.round(surfInfo.waterDepthM * 100)) : 0;
+    s.waterDepthCm = Math.max(this._floodZoneDepthCm, structureWaterCm);
+
+    if (surfInfo.isExpansionJoint && !this._wasOnExpansionJoint && Math.abs(s.speedKmh) > 12) {
+      busAudio.playSuspensionThud(Math.min(0.65, 0.22 + (Math.abs(s.speedKmh) / 80) * 0.28));
+      s.suspensionBounce += 0.016;
+    }
+    this._wasOnExpansionJoint = surfInfo.isExpansionJoint;
+
     const fxTmp = Math.sin(s.heading);
     const fzTmp = Math.cos(s.heading);
-    const yFront = getTerrainHeight(s.x + fxTmp * 2.5, s.z + fzTmp * 2.5);
-    const yBack = getTerrainHeight(s.x - fxTmp * 2.5, s.z - fzTmp * 2.5);
-    const slope = (yFront - yBack) / 5.0; // tangent of hill grade
+    const yFront = getDrivableSurfaceInfo(s.x + fxTmp * 2.5, s.z + fzTmp * 2.5, baseBusY).y;
+    const yBack = getDrivableSurfaceInfo(s.x - fxTmp * 2.5, s.z - fzTmp * 2.5, baseBusY).y;
+    const slope = (yFront - yBack) / 5.0; // tangent of hill / flyover ramp grade
     s.terrainPitch += (Math.atan(slope) - s.terrainPitch) * Math.min(1, 8 * dt);
 
     const massRatio = 11500 / Math.max(5500, s.totalMassKg);
@@ -1792,7 +1829,16 @@ export class BusPhysics {
     const sphereRadius = 1.28;
     const spineOffsets = [3.1, 0, -2.9];
 
+    const busBottomY = baseBusY - 0.25;
+    const busTopY = baseBusY + 3.6;
+
     for (const c of colliders) {
+      if (
+        (c.maxY !== undefined && busBottomY > c.maxY) ||
+        (c.minY !== undefined && busTopY < c.minY)
+      ) {
+        continue;
+      }
       for (const offset of spineOffsets) {
         const sx = nextX + this._forward.x * offset;
         const sz = nextZ + this._forward.z * offset;
@@ -1898,7 +1944,8 @@ export class BusPhysics {
     }
 
     s.suspensionBounce += (roadRipple + loadSag - s.suspensionBounce) * Math.min(1, 14 * dt) + bumpImpulse;
-    s.y = getTerrainHeight(s.x, s.z) + this._rideHeightOffset + s.suspensionBounce;
+    const postMoveSurf = getDrivableSurfaceInfo(s.x, s.z, baseBusY);
+    s.y = postMoveSurf.y + this._rideHeightOffset + s.suspensionBounce;
 
     const loadRollMult = (1.0 + Math.min(0.32, (s.passengersOnboard / 60) * 0.25)) * (1 + (100 - this.condition.suspension) * 0.004) * this._suspensionRollMult;
     const targetRoll = (-s.steerAngle * (speedMs / 11.5) * 0.13 + s.driftAngle * 0.09) * loadRollMult;

@@ -3,24 +3,19 @@
 @custom-variant short (@media (max-height: 480px));
 
 :root {
-  --surface-base: #0b0e14;
-  --surface-graphite: #101114;
-  --surface-navy: #191A1F;
-  --surface-elevated: #222329;
-  --accent-amber: #f59e0b;
-  --accent-orange: #ea580c;
-  --lux-bg: #101114;
-  --lux-panel: #191A1F;
-  --lux-card: #222329;
-  --lux-gold: #C8A45B;
-  --lux-gold-muted: #A98A4E;
-  --lux-white: #F5F3ED;
-  --lux-grey: #A6A6A6;
-  --lux-amber: #E09F3E;
-  --lux-crimson: #D9534F;
-  --text-primary: #F5F3ED;
-  --text-secondary: #d6d3cb;
-  --text-muted: #A6A6A6;
+  --surface-base: #101318;
+  --surface-graphite: #1B222C;
+  --surface-navy: #1B222C;
+  --surface-elevated: #222B38;
+  --accent-blue: #168BFF;
+  --accent-cyan: #00D4E8;
+  --accent-silver: #CBD5E1;
+  --accent-amber: #F59E0B;
+  --accent-emerald: #10B981;
+  --accent-red: #EF4444;
+  --text-primary: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
 }
 
 @layer base {
@@ -45,8 +40,8 @@
     overflow: hidden;
     overscroll-behavior: none;
     touch-action: none;
-    background-color: #101114;
-    color: #F5F3ED;
+    background-color: #101318;
+    color: #F8FAFC;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 }
@@ -77,39 +72,56 @@
   font-family: 'Noto Sans Tamil', 'Plus Jakarta Sans', sans-serif;
 }
 
-/* Luxury Matte Charcoal + Champagne Gold HUD surfaces (zero blur to keep WebGL at 60 FPS) */
+/* Deep Charcoal + Dark Graphite + Electric Blue / Cyan / Metallic Silver HUD surfaces (zero blur for 60 FPS WebGL) */
 .hud-panel {
-  background: linear-gradient(180deg, rgba(25, 26, 31, 0.9) 0%, rgba(16, 17, 20, 0.94) 100%);
-  border: 1px solid rgba(200, 164, 91, 0.24);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(245, 243, 237, 0.06);
+  background: linear-gradient(180deg, rgba(27, 34, 44, 0.90) 0%, rgba(16, 19, 24, 0.94) 100%);
+  border: 1px solid rgba(203, 213, 225, 0.16);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(203, 213, 225, 0.08);
 }
 
-/* Unified Luxury Black & Champagne Gold Simulator Panels */
 .aaa-panel,
 .sim-panel,
 .lux-panel {
-  background: linear-gradient(180deg, rgba(25, 26, 31, 0.96) 0%, rgba(16, 17, 20, 0.98) 100%);
-  border: 1px solid rgba(200, 164, 91, 0.26);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(200, 164, 91, 0.14);
+  background: linear-gradient(180deg, rgba(27, 34, 44, 0.95) 0%, rgba(16, 19, 24, 0.98) 100%);
+  border: 1px solid rgba(22, 139, 255, 0.24);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(203, 213, 225, 0.12);
 }
 
 .sim-card,
 .lux-card {
-  background: linear-gradient(180deg, rgba(34, 35, 41, 0.94) 0%, rgba(22, 23, 28, 0.96) 100%);
-  border: 1px solid rgba(200, 164, 91, 0.16);
+  background: linear-gradient(180deg, rgba(34, 43, 56, 0.94) 0%, rgba(22, 28, 37, 0.96) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: inset 0 1px 0 rgba(203, 213, 225, 0.06);
 }
 
+.sim-btn-primary,
 .sim-btn-amber,
 .lux-btn-gold {
-  background: linear-gradient(135deg, #d7b46b 0%, #c8a45b 52%, #a98a4e 100%);
-  color: #101114;
-  border: 1px solid rgba(245, 243, 237, 0.35);
-  box-shadow: 0 8px 22px rgba(200, 164, 91, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  background: linear-gradient(135deg, #168BFF 0%, #0EA5E9 55%, #00D4E8 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(0, 212, 232, 0.55);
+  box-shadow: 0 8px 22px rgba(22, 139, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease, box-shadow 160ms ease;
 }
 
+.sim-btn-primary:hover,
 .sim-btn-amber:hover,
 .lux-btn-gold:hover {
-  background: linear-gradient(135deg, #e2c27f 0%, #d4b066 55%, #b89656 100%);
+  background: linear-gradient(135deg, #339CFF 0%, #22B8F8 55%, #1CE2F5 100%);
+  box-shadow: 0 10px 26px rgba(0, 212, 232, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+.sim-btn-silver {
+  background: linear-gradient(180deg, rgba(34, 43, 56, 0.96) 0%, rgba(24, 30, 40, 0.98) 100%);
+  color: #F8FAFC;
+  border: 1px solid rgba(203, 213, 225, 0.24);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(203, 213, 225, 0.1);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.sim-btn-silver:hover {
+  border-color: rgba(0, 212, 232, 0.48);
+  background: linear-gradient(180deg, rgba(43, 54, 70, 0.98) 0%, rgba(27, 34, 44, 0.98) 100%);
 }
 
 @keyframes aaaEnter {
@@ -125,6 +137,43 @@
 
 .aaa-enter {
   animation: aaaEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Luxury Automotive Main Menu Surfaces (Deep Charcoal, Metallic Silver & Warm Amber/Orange — zero blur for 60 FPS WebGL) */
+.menu-auto-panel {
+  background: linear-gradient(180deg, rgba(18, 21, 27, 0.93) 0%, rgba(10, 12, 16, 0.96) 100%);
+  border: 1px solid rgba(203, 213, 225, 0.16);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.menu-auto-card {
+  background: linear-gradient(180deg, rgba(26, 31, 40, 0.92) 0%, rgba(15, 18, 24, 0.95) 100%);
+  border: 1px solid rgba(203, 213, 225, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.menu-amber-cta {
+  background: linear-gradient(135deg, #EA580C 0%, #F59E0B 100%);
+  color: #0B0D11;
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  box-shadow: 0 10px 26px rgba(234, 88, 12, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.menu-amber-cta:hover {
+  background: linear-gradient(135deg, #F97316 0%, #FBBF24 100%);
+  box-shadow: 0 12px 30px rgba(245, 158, 11, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.menu-amber-pill {
+  background: linear-gradient(135deg, rgba(234, 88, 12, 0.24) 0%, rgba(245, 158, 11, 0.18) 100%);
+  color: #FBBF24;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.menu-silver-rule {
+  height: 1px;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.65) 0%, rgba(203, 213, 225, 0.28) 55%, rgba(203, 213, 225, 0) 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {
